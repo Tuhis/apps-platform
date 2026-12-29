@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -50,11 +51,12 @@ func untrusted(what, s string) string {
 }
 
 func (p *Publisher) mcpHandler() http.Handler {
+	log := slog.New(problems{p.log.Handler()})
 	s := mcp.NewServer(&mcp.Implementation{Name: "apps", Title: "Publish apps", Version: "1"},
-		&mcp.ServerOptions{Logger: p.log, Instructions: strings.ReplaceAll(instructions, "{{DOMAIN}}", p.cfg.AppsDomain)})
+		&mcp.ServerOptions{Logger: log, Instructions: strings.ReplaceAll(instructions, "{{DOMAIN}}", p.cfg.AppsDomain)})
 	p.addTools(s)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
-		Stateless: true, JSONResponse: true, Logger: p.log, MaxRequestBodyBytes: 2 << 20})
+		Stateless: true, JSONResponse: true, Logger: log, MaxRequestBodyBytes: 2 << 20})
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		u, ok := userFrom(r.Header)
 		if !ok {
@@ -284,7 +286,8 @@ If the command can't connect, use put_files instead. If it prints another error,
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("curl -sS --fail-with-body -o %s-%d.tar.gz -H 'Download-Token: %s' %s/downloads/%s", in.App, in.Version, token, p.cfg.PublicURL, id), nil
+			// Not --fail-with-body: a second try would write the refusal over the file.
+			return fmt.Sprintf("curl -sS --fail -o %s-%d.tar.gz -H 'Download-Token: %s' %s/downloads/%s", in.App, in.Version, token, p.cfg.PublicURL, id), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "delete_app", Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no},
@@ -313,3 +316,15 @@ func (p *Publisher) describe(app string, v *Version) string {
 	}
 	return fmt.Sprintf("Version %d of %s is still running (%s). Call get_deployment with this version.", v.Version, app, v.State)
 }
+
+// problems passes on warnings and errors only. The SDK logs three lines of
+// information per request, which would bury ours.
+type problems struct{ slog.Handler }
+
+func (h problems) Enabled(ctx context.Context, l slog.Level) bool {
+	return l >= slog.LevelWarn && h.Handler.Enabled(ctx, l)
+}
+
+func (h problems) WithAttrs(a []slog.Attr) slog.Handler { return problems{h.Handler.WithAttrs(a)} }
+
+func (h problems) WithGroup(name string) slog.Handler { return problems{h.Handler.WithGroup(name)} }

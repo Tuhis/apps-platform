@@ -21,6 +21,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -495,6 +496,45 @@ func TestTokensWorkOnce(t *testing.T) {
 	}
 	if status, _ := e.request("GET", path, h, nil); status != 400 {
 		t.Fatal("a download token worked twice")
+	}
+}
+
+func TestDownloadCommandTwiceKeepsTheFile(t *testing.T) {
+	e := setup(t)
+	src := pack("Dockerfile", "FROM scratch")
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
+	command := strings.Replace(e.must(anna, "download_source", args{"app": "todo", "version": 1}), e.cfg.PublicURL, e.url, 1)
+	dir := t.TempDir()
+	for _, works := range []bool{true, false} {
+		c := exec.Command("sh", "-c", command)
+		c.Dir = dir
+		if out, err := c.CombinedOutput(); (err == nil) != works {
+			t.Fatalf("%v: %s", err, out)
+		}
+		if got, _ := os.ReadFile(dir + "/todo-1.tar.gz"); !bytes.Equal(got, src) {
+			t.Fatalf("the file holds %.80q", got)
+		}
+	}
+}
+
+func TestMCPLogsOnlyProblems(t *testing.T) {
+	e := setup(t)
+	var log bytes.Buffer
+	e.p.log = slog.New(slog.NewTextHandler(&log, nil))
+	s := httptest.NewServer(e.p.Handler())
+	e.url = s.URL
+	e.must(anna, "list_apps", nil)
+	e.must(anna, "create_app", args{"name": "todo"})
+	s.Close()
+	if strings.Contains(log.String(), "session") || !strings.Contains(log.String(), "app.created") {
+		t.Fatal(log.String())
+	}
+	l := slog.New(problems{e.p.log.Handler()}).With("a", 1).WithGroup("b")
+	l.Info("quiet")
+	l.Warn("loud")
+	if strings.Contains(log.String(), "quiet") || !strings.Contains(log.String(), "loud") {
+		t.Fatal(log.String())
 	}
 }
 
