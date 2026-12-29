@@ -119,7 +119,14 @@ in
       ];
       services.dnsmasq = {
         enable = true;
-        settings.address = "/example.com/${internet}";
+        # `address` covers only the A record. Without `local` the AAAA query goes
+        # to an upstream that a sandboxed build doesn't have, and times out.
+        resolveLocalQueries = false;
+        settings = {
+          address = "/example.com/${internet}";
+          local = "/example.com/";
+          no-resolv = true;
+        };
       };
     }
   ];
