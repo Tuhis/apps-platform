@@ -1,6 +1,11 @@
 # Builds and tests the VM (nixos/).
 #
-# - check (pull requests and main): builds the whole system and runs
+# - changes: says whether a pull request touches the VM. The workflow runs on
+#   every pull request, without path filters, because main's ruleset requires
+#   changes and check: a workflow that is filtered out never reports, and the
+#   pull request waits forever, while a skipped job counts as passed. Both are
+#   required, or a failed changes job would skip check and let it through.
+# - check (pull requests that touch the VM, and main): builds the whole system and runs
 #   tests/isolation.nix, which boots it.
 # - image (main only): pushes the disk image as ghcr.io/tuhis/apps-vm:<UTC time>.
 #   It is used only for a new or reset root disk. A running VM gets changes from
@@ -16,7 +21,6 @@ on:
     branches: [main]
     paths: [nixos/**, .github/workflows/vm.yml]
   pull_request:
-    paths: [nixos/**, .github/workflows/vm.yml]
 
 permissions:
   contents: read
@@ -30,7 +34,31 @@ defaults:
     working-directory: nixos
 
 jobs:
+  changes:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      vm: ${{ steps.diff.outputs.vm }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # A pull request checks out its merge commit; the first parent is main.
+          fetch-depth: 2
+      - id: diff
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          vm=true
+          if [ "$EVENT" = pull_request ]; then
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/nixos :/.github/workflows/vm.yml)
+            [ -n "$files" ] || vm=false
+          fi
+          echo "vm=$vm" | tee -a "$GITHUB_OUTPUT"
+
   check:
+    needs: changes
+    if: needs.changes.outputs.vm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
