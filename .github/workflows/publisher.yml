@@ -1,0 +1,68 @@
+# Tests the publisher (publisher/) and builds its image.
+#
+# main pushes the image as ghcr.io/tuhis/apps-publisher:<UTC time>. Unlike the
+# VM, nothing here deploys it: the private repo decides which tag runs.
+#
+# GitHub's own runners, never self-hosted ones: this repo is public, so anyone
+# can open a pull request that changes what runs here.
+name: publisher
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [publisher/**, .github/workflows/publisher.yml]
+  pull_request:
+    paths: [publisher/**, .github/workflows/publisher.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publisher-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: publisher
+
+jobs:
+  publisher-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: publisher/go.mod
+          cache-dependency-path: publisher/go.sum
+      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: go mod tidy -diff
+
+  publisher-image:
+    needs: publisher-test
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: docker build -t publisher --label org.opencontainers.image.source=https://github.com/${{ github.repository }} .
+      - name: Push
+        if: github.ref == 'refs/heads/main'
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          image=ghcr.io/tuhis/apps-publisher:$(date -u +%Y%m%d%H%M%S)
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker tag publisher "$image"
+          docker push "$image"
+          echo "Pushed \`$image\`" >> "$GITHUB_STEP_SUMMARY"

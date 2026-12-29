@@ -1,0 +1,218 @@
+package publisher
+
+import (
+	"context"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+	"unicode"
+)
+
+// workerClient talks to the worker, which runs beside friends' code. So its
+// answers are claims: they are cut to size, cleaned, and never decide who owns
+// what.
+type workerClient struct {
+	base string
+	http *http.Client
+}
+
+// maxAnswer is well above what an honest worker sends: it cuts logs to 64 KB.
+const maxAnswer = 2 << 20
+
+type workerError struct {
+	status int
+	text   string
+	output string
+}
+
+func (e *workerError) Error() string { return e.text }
+
+func isStatus(err error, status int) bool {
+	var w *workerError
+	return errors.As(err, &w) && w.status == status
+}
+
+func newWorkerClient(cfg *Config) *workerClient {
+	dial := func(ctx context.Context, network, addr string) (net.Conn, error) {
+		// Read for each connection, so that a renewed certificate needs no
+		// restart.
+		cert, err := tls.LoadX509KeyPair(cfg.WorkerCert, cfg.WorkerKey)
+		if err != nil {
+			return nil, err
+		}
+		ca, err := os.ReadFile(cfg.WorkerCA)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(ca) {
+			return nil, fmt.Errorf("%s: no certificate", cfg.WorkerCA)
+		}
+		d := tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: &tls.Config{
+			MinVersion: tls.VersionTLS13, Certificates: []tls.Certificate{cert}, RootCAs: pool}}
+		return d.DialContext(ctx, network, addr)
+	}
+	return &workerClient{base: strings.TrimSuffix(cfg.WorkerURL, "/"), http: &http.Client{
+		Transport:     &http.Transport{DialTLSContext: dial, DisableCompression: true, ExpectContinueTimeout: 5 * time.Second, IdleConnTimeout: time.Minute, MaxConnsPerHost: 32},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("the worker redirected") },
+	}}
+}
+
+func (c *workerClient) do(ctx context.Context, timeout time.Duration, method, path string, body io.Reader, answer any) error {
+	ctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, c.base+"/v1/apps"+path, body)
+	if err != nil {
+		return err
+	}
+	if body != nil {
+		// So that a refusal arrives instead of a broken connection.
+		req.Header.Set("Expect", "100-continue")
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	if err != nil {
+		return err
+	}
+	if len(b) > maxAnswer {
+		return errors.New("the worker's answer is too long")
+	}
+	if resp.StatusCode >= 300 {
+		var e struct{ Error, Output string }
+		if json.Unmarshal(b, &e) != nil || e.Error == "" {
+			e.Error = "the app server answered " + strconv.Itoa(resp.StatusCode)
+		}
+		return &workerError{status: resp.StatusCode, text: tail(clean(e.Error), 1000), output: tail(clean(e.Output), maxKeptLog)}
+	}
+	if answer == nil {
+		return nil
+	}
+	return json.Unmarshal(b, answer)
+}
+
+func appPath(app string) string { return "/" + url.PathEscape(app) }
+
+func versionPath(app string, version int) string {
+	return fmt.Sprintf("%s/deployments/%d", appPath(app), version)
+}
+
+func (c *workerClient) deploy(ctx context.Context, app string, version int, source io.Reader) error {
+	return c.do(ctx, 5*time.Minute, http.MethodPut, versionPath(app, version), source, nil)
+}
+
+type workerDeployment struct{ State, Error, Log, Output string }
+
+func (c *workerClient) deployment(ctx context.Context, app string, version int) (*workerDeployment, error) {
+	d := &workerDeployment{}
+	if err := c.do(ctx, 20*time.Second, http.MethodGet, versionPath(app, version), nil, d); err != nil {
+		return nil, err
+	}
+	switch d.State {
+	case "queued", "building", "starting", "live", "failed":
+	default:
+		return nil, errors.New("the worker answered with an unknown state")
+	}
+	d.Error, d.Log, d.Output = tail(clean(d.Error), 1000), tail(clean(d.Log), maxKeptLog), tail(clean(d.Output), maxKeptLog)
+	return d, nil
+}
+
+// These wait until the app answers, which the worker allows 30 s, perhaps
+// twice.
+const changeTimeout = 2 * time.Minute
+
+func (c *workerClient) rollback(ctx context.Context, app string, version int) error {
+	return c.do(ctx, changeTimeout, http.MethodPost, fmt.Sprintf("%s/rollback/%d", appPath(app), version), nil, nil)
+}
+
+func (c *workerClient) delete(ctx context.Context, app string) error {
+	return c.do(ctx, changeTimeout, http.MethodDelete, appPath(app), nil, nil)
+}
+
+func (c *workerClient) logs(ctx context.Context, app string, lines int) (string, error) {
+	var a struct{ Log string }
+	err := c.do(ctx, 20*time.Second, http.MethodGet, fmt.Sprintf("%s/logs?lines=%d", appPath(app), lines), nil, &a)
+	return clean(a.Log), err
+}
+
+type workerApp struct {
+	Name     string
+	State    string
+	Current  int
+	Last     int
+	Versions []int
+	Secrets  []string
+}
+
+func (c *workerClient) apps(ctx context.Context) (map[string]workerApp, error) {
+	var a struct{ Apps []workerApp }
+	if err := c.do(ctx, 10*time.Second, http.MethodGet, "", nil, &a); err != nil {
+		return nil, err
+	}
+	all := map[string]workerApp{}
+	for _, app := range a.Apps {
+		switch app.State {
+		case "new", "running", "stopped":
+		default:
+			app.State = "unknown"
+		}
+		names := app.Secrets[:0]
+		for _, s := range app.Secrets {
+			if secretRE.MatchString(s) {
+				names = append(names, s)
+			}
+		}
+		app.Secrets = names
+		all[app.Name] = app
+	}
+	return all, nil
+}
+
+const maxKeptLog = 64 << 10
+
+var escapes = regexp.MustCompile(`\x1b(\[[0-9;?]*[ -/]*[@-~]|\][^\x07\x1b]*(\x07|\x1b\\)|[@-Z\\-_])`)
+
+// clean makes a log safe to show: no terminal escapes, no control or invisible
+// characters.
+func clean(s string) string {
+	s = escapes.ReplaceAllString(strings.ToValidUTF8(s, "\uFFFD"), "")
+	s = strings.ReplaceAll(s, "\r\n", "\n")
+	return strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r == '\r' {
+			return '\n'
+		}
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// tail keeps the end of s, from the start of a line if there is one.
+func tail(s string, max int) string {
+	if len(s) <= max {
+		return s
+	}
+	s = s[len(s)-max:]
+	if _, rest, ok := strings.Cut(s, "\n"); ok && rest != "" {
+		s = rest
+	}
+	return "[…]\n" + strings.ToValidUTF8(s, "")
+}
