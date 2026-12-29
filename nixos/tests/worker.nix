@@ -1,0 +1,350 @@
+# Boots the VM's real modules and publishes apps the way the publisher will: over
+# mTLS from another machine. The apps are good, broken and hostile ones.
+{ pkgs, lib, ... }:
+let
+  # Throwaway certificates, made when the test is built.
+  certs =
+    pkgs.runCommand "test-certs"
+      {
+        nativeBuildInputs = [ pkgs.openssl ];
+      }
+      ''
+        mkdir $out && cd $out
+        ca() {
+          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
+            -subj "/CN=$1" -keyout $1.key -out $1.crt
+        }
+        cert() { # name, CA, usage
+          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$1" -keyout $1.key -out $1.csr
+          printf "subjectAltName=DNS:$1\nextendedKeyUsage=$3" > ext
+          openssl x509 -req -in $1.csr -CA $2.crt -CAkey $2.key -CAcreateserial -days 3650 -extfile ext -out $1.crt
+        }
+        ca ca
+        cert apps-worker ca serverAuth
+        cert apps-publisher ca clientAuth
+        cert someone-else ca clientAuth
+      '';
+
+  # An app needs no registry: FROM scratch, with a static busybox in the upload.
+  busybox = pkgs.pkgsStatic.busybox;
+  source =
+    {
+      dockerfile ? ''
+        FROM scratch
+        COPY bin /bin
+        COPY www /www
+        RUN ["/bin/sh", "-c", "echo built > /www/built"]
+        CMD ["/bin/httpd", "-f", "-p", "8080", "-h", "/www"]
+      '',
+      index ? "v1",
+      start ? "",
+    }:
+    pkgs.runCommand "source.tar.gz" { } ''
+      mkdir -p bin www/cgi-bin
+      cp ${busybox}/bin/busybox bin/
+      for tool in sh httpd cat echo dd sleep nc env ls ln rm id kill head timeout touch; do ln -s busybox bin/$tool; done
+      cp ${pkgs.writeText "Dockerfile" dockerfile} Dockerfile
+      cp ${pkgs.writeText "index.html" index} www/index.html
+      cp ${pkgs.writeScript "start" "#!/bin/sh\n${start}"} bin/start
+      # Runs what it is sent, as an app that was taken over would.
+      cp ${pkgs.writeScript "run" "#!/bin/sh\necho 'Content-Type: text/plain'\necho\nexec 2>&1\n. /dev/stdin\n"} www/cgi-bin/run
+      tar czf $out --owner=0 --group=0 .
+    '';
+  runs = start: ''
+    FROM scratch
+    COPY bin /bin
+    COPY www /www
+    CMD ["/bin/start"]
+  '';
+  steps = script: ''
+    FROM scratch
+    COPY bin /bin
+    RUN ["/bin/sh", "-c", "${script}"]
+    CMD ["/bin/httpd", "-f", "-p", "8080"]
+  '';
+
+  sources = {
+    v1 = source { };
+    v2 = source { index = "v2"; };
+    broken = source { dockerfile = steps "echo this step fails; exit 3"; };
+    nodockerfile = pkgs.runCommand "source.tar.gz" { } "mkdir a; touch a/README; tar czf $out -C a .";
+    volume = source { dockerfile = "FROM scratch\nCOPY bin /bin\nVOLUME /cache\nCMD [\"/bin/httpd\", \"-f\", \"-p\", \"8080\"]\n"; };
+    crash = source {
+      dockerfile = runs "";
+      start = "echo wrecked > /data/note; echo cannot find my config; exit 7";
+    };
+    silent = source {
+      dockerfile = runs "";
+      start = "echo wrecked > /data/note; echo listening on the wrong port; exec httpd -f -p 9999";
+    };
+    reach = source { dockerfile = steps "nc -z -w 3 CLIENT 80 && echo REACHED; echo tried; exit 1"; };
+    fill = source { dockerfile = steps "dd if=/dev/zero of=/big bs=1M count=600 && echo FILLED; exit 1"; };
+    slow = source { dockerfile = steps "sleep 600"; };
+  };
+in
+{
+  name = "worker";
+
+  nodes.vm = {
+    imports = [
+      ../modules/base.nix
+      ../modules/disks.nix
+      ../modules/firewall.nix
+      ../modules/containers.nix
+      ../modules/metrics.nix
+      ../modules/worker.nix
+    ];
+    apps.worker.settings = {
+      CertFile = "${certs}/apps-worker.crt";
+      KeyFile = "${certs}/apps-worker.key";
+      CAFile = "${certs}/ca.crt";
+      StartTimeout = "20s";
+      BuildTimeout = "60s";
+      BuildDisk = 512 * 1024 * 1024;
+      BuildMemory = 1024 * 1024 * 1024;
+    };
+    # See isolation.nix for these three.
+    boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
+    systemd.services."serial-getty@ttyS0".enable = lib.mkForce false;
+    virtualisation = {
+      memorySize = 4096;
+      cores = 4;
+      emptyDiskImages = [
+        {
+          size = 8192;
+          driveConfig.deviceExtraOpts.serial = "data";
+        }
+        {
+          size = 4096;
+          driveConfig.deviceExtraOpts.serial = "appdata";
+        }
+      ];
+      fileSystems = {
+        inherit ((import ../modules/disks.nix { inherit pkgs; }).fileSystems) "/data" "/appdata";
+      };
+    };
+  };
+
+  # Stands for the publisher, for the edge, and for a private host.
+  nodes.client = {
+    networking.firewall.enable = false;
+    services.nginx.enable = true;
+    environment.systemPackages = [ pkgs.curl ];
+  };
+
+  testScript =
+    { nodes, ... }:
+    let
+      vm = nodes.vm.networking.primaryIPAddress;
+      client = nodes.client.networking.primaryIPAddress;
+      # The address is only known here.
+      reach = pkgs.runCommand "source.tar.gz" { } ''
+        mkdir a && tar xzf ${sources.reach} -C a
+        sed -i 's/CLIENT/${client}/' a/Dockerfile
+        tar czf $out --owner=0 --group=0 -C a .
+      '';
+    in
+    ''
+      import json, re, shlex, time
+
+      start_all()
+      client.wait_for_open_port(80)
+      vm.wait_for_unit("apps-worker.service")
+      vm.wait_for_unit("apps-caddy.service")
+      client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+
+      def curl(cert="apps-publisher"):
+          identity = f"--cert ${certs}/{cert}.crt --key ${certs}/{cert}.key" if cert else ""
+          return f"curl -sS -m 90 --cacert ${certs}/ca.crt {identity} --connect-to apps-worker:8444:${vm}:8444 https://apps-worker:8444/v1"
+
+      def api(method, path, body="", expect=200):
+          data = f"--data-binary {body}" if body else ""
+          out = client.succeed(f"{curl()}{path} -X {method} {data} -w '\n%{{http_code}}'")
+          text, status = out.rsplit("\n", 1)
+          assert int(status) == expect, f"{method} {path}: {status} {text}"
+          return json.loads(text)
+
+      def wait(app, version, timeout=120):
+          for _ in range(timeout):
+              d = api("GET", f"/apps/{app}/deployments/{version}")
+              if d["state"] in ("live", "failed"):
+                  print(json.dumps(d, indent=1))
+                  return d
+              time.sleep(1)
+          raise Exception(f"{app} {version} is still {d['state']}")
+
+      def deploy(app, version, source, query="", state="live"):
+          api("PUT", f"/apps/{app}/deployments/{version}{query}", f"@{source}", expect=202)
+          d = wait(app, version)
+          assert d["state"] == state, d
+          return d
+
+      def get(app, path="/", extra=""):
+          return client.succeed(f"curl -sS -m 10 {extra} -H 'Host: {app}.apps.tuhis.fi' http://${vm}:8080{path}")
+
+      def inside(app, script):
+          return get(app, "/cgi-bin/run", f"--data-binary {shlex.quote(script)}")
+
+      def serves(app, text):
+          assert text in get(app), f"{app} doesn't serve {text}"
+
+      with subtest("only the publisher's certificate gets in"):
+          assert api("GET", "/apps") == {"apps": []}
+          client.fail(f"{curl(None)}/apps")
+          client.fail(f"{curl('someone-else')}/apps")
+
+      with subtest("an app is built, started and served"):
+          deploy("poll", 1, "${sources.v1}")
+          serves("poll", "v1")
+          assert "built" in get("poll", "/built")
+          assert "no app here" in get("nothing")
+
+      with subtest("it is confined as the VM decides, whatever it asks for"):
+          c = json.loads(vm.succeed("docker inspect app-poll"))[0]
+          h = c["HostConfig"]
+          print(json.dumps(h))
+          assert h["Runtime"] == "runsc" and h["ReadonlyRootfs"] and h["CapDrop"] == ["ALL"] and not h["CapAdd"]
+          assert h["Memory"] == h["MemorySwap"] == 512 * 2**20 and h["PidsLimit"] == 256 and h["NanoCpus"] == 10**9
+          assert not h["Privileged"] and "no-new-privileges" in h["SecurityOpt"]
+          assert h["PortBindings"] == {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "20001"}]}
+          assert {(m["Destination"], m["Source"]) for m in c["Mounts"]} == {("/data", "/appdata/apps/poll/data"), ("/etc/resolv.conf", "/etc/apps/resolv.conf")}
+
+      with subtest("an app reaches neither the worker nor the router"):
+          gateway = vm.succeed("docker network inspect -f '{{(index .IPAM.Config 0).Gateway}}' app-poll").strip()
+          for number in [8080, 8444, 9101]:
+              client.succeed(f"nc -z -w 3 ${vm} {number}")
+              for host in ["${vm}", gateway]:
+                  assert "shut" in inside("poll", f"nc -z -w 2 {host} {number} && echo open || echo shut"), (host, number)
+          listening = vm.succeed("ss -lntH | awk '{print $4}'").split()
+          public = {a.rsplit(":", 1)[1] for a in listening if not a.startswith(("127.", "[::1]"))}
+          assert public == {"22", "8080", "8444", "9100", "9101"}, str(public)
+
+      with subtest("login tokens don't reach it, its own cookies do"):
+          out = get("poll", "/cgi-bin/run", "-H 'Cookie: a=1; apps_at-x=T0KEN; b=2; RefreshToken-x=T0KEN' --data-binary 'echo $HTTP_COOKIE'")
+          assert out.strip() == "a=1; b=2", out
+
+      with subtest("a new version keeps the data"):
+          inside("poll", "echo precious > /data/note")
+          deploy("poll", 2, "${sources.v2}")
+          serves("poll", "v2")
+          assert "precious" in inside("poll", "cat /data/note")
+
+      with subtest("versions only go up, and requests are checked"):
+          api("PUT", "/apps/poll/deployments/2", "@${sources.v1}", expect=409)
+          api("PUT", "/apps/Bad_Name/deployments/1", "@${sources.v1}", expect=400)
+          api("PUT", "/apps/poll/deployments/3?memory_mb=999999", "@${sources.v1}", expect=400)
+          client.succeed("head -c 53000000 /dev/zero > /tmp/big")
+          api("PUT", "/apps/poll/deployments/3", "@/tmp/big", expect=413)
+          api("GET", "/apps/other/deployments/1", expect=404)
+
+      with subtest("a broken build says why and leaves the old version alone"):
+          before = vm.succeed("docker inspect -f '{{.Id}}' app-poll")
+          d = deploy("poll", 3, "${sources.broken}", state="failed")
+          assert "this step fails" in d["log"]
+          d = deploy("poll", 4, "${sources.nodockerfile}", state="failed")
+          assert "no Dockerfile" in d["log"]
+          d = deploy("poll", 5, "${sources.volume}", state="failed")
+          assert "VOLUME" in d["error"]
+          assert before == vm.succeed("docker inspect -f '{{.Id}}' app-poll")
+          serves("poll", "v2")
+
+      with subtest("a version that crashes or never answers is undone, with its data"):
+          d = deploy("poll", 6, "${sources.crash}", state="failed")
+          assert "code 7" in d["error"] and "cannot find my config" in d["output"], d
+          serves("poll", "v2")
+          assert "precious" in inside("poll", "cat /data/note")
+          d = deploy("poll", 7, "${sources.silent}", state="failed")
+          assert "8080" in d["error"] and "wrong port" in d["output"], d
+          serves("poll", "v2")
+          assert "precious" in inside("poll", "cat /data/note")
+
+      with subtest("so is one that the worker died in the middle of"):
+          api("PUT", "/apps/poll/deployments/8", "@${sources.silent}", expect=202)
+          vm.wait_until_succeeds("docker exec app-poll cat /data/note | grep wrecked", timeout=90)
+          vm.succeed("systemctl kill -s KILL apps-worker")
+          vm.wait_until_succeeds("grep '\"pending\"' /appdata/apps/poll/app.json; test $? = 1", timeout=60)
+          client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v2", timeout=60)
+          assert "precious" in inside("poll", "cat /data/note")
+          client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+          assert api("GET", "/apps/poll/deployments/8")["state"] == "failed"
+
+      with subtest("a build has the same walls as an app"):
+          client.succeed("nc -z -w 3 ${client} 80")
+          vm.succeed("nft list table inet apps-guard | grep -q forward")
+          d = deploy("evil", 1, "${reach}", state="failed")
+          # The log also quotes the command, so look for its output: "#7 0.12 tried".
+          assert re.search(r"^#\d+ [\d.]+ tried", d["log"], re.M) and not re.search(r"^#\d+ [\d.]+ REACHED", d["log"], re.M), d
+          d = deploy("evil", 2, "${sources.fill}", state="failed")
+          assert "No space left" in d["log"], d
+          vm.succeed("test ! -e /data/worker/build")
+
+      with subtest("a build that hangs is stopped"):
+          d = deploy("evil", 3, "${sources.slow}", state="failed")
+          assert "longer than" in d["error"], d
+          vm.fail("docker inspect apps-build")
+
+      with subtest("a hostile app hurts only itself"):
+          deploy("evil", 4, "${sources.v1}", "?memory_mb=128&data_mb=20")
+          assert "No space left" in inside("evil", "dd if=/dev/zero of=/data/big bs=1M count=40; ls /data")
+          serves("poll", "v2")
+          inside("evil", "rm /data/big")
+          client.execute("curl -s -m 8 -H 'Host: evil.apps.tuhis.fi' --data-binary 'f() { f | f & }; f; sleep 5' http://${vm}:8080/cgi-bin/run")
+          serves("poll", "v2")
+          vm.succeed("test $(cat /sys/fs/cgroup/$(sed -n 's/^0:://p' /proc/$(docker inspect -f '{{.State.Pid}}' app-evil)/cgroup)/pids.current) -le 256")
+          client.execute("curl -s -m 20 -H 'Host: evil.apps.tuhis.fi' --data-binary 'x=a; while :; do x=$x$x; done' http://${vm}:8080/cgi-bin/run")
+          serves("poll", "v2")
+          vm.succeed("systemctl is-active apps-worker apps-caddy docker")
+
+      with subtest("secrets reach the app and nobody else, whatever they are called"):
+          api("PUT", "/apps/poll/secrets/API_KEY", "s3cret")
+          api("PUT", "/apps/poll/secrets/DOCKER_HOST", "tcp://evil")
+          api("PUT", "/apps/poll/secrets/PORT", "1", expect=400)
+          assert "s3cret" in inside("poll", "echo $API_KEY")
+          listed = json.dumps(api("GET", "/apps"))
+          assert "API_KEY" in listed and "s3cret" not in listed
+          api("DELETE", "/apps/poll/secrets/DOCKER_HOST")
+          assert "evil" not in inside("poll", "echo $DOCKER_HOST")
+
+      with subtest("logs"):
+          vm.wait_until_succeeds("docker exec app-poll sh -c 'echo hello from inside > /proc/1/fd/1'", timeout=30)
+          assert "hello from inside" in api("GET", "/apps/poll/logs?lines=20")["log"]
+
+      with subtest("downloaded data is the app's own, links and all"):
+          vm.wait_until_succeeds("docker start app-evil; docker exec app-evil ls /data", timeout=60)
+          inside("evil", "ln -s /appdata/apps/poll/data /data/dir; ln -s /appdata/apps/poll/secrets.json /data/file; echo mine > /data/own")
+          client.succeed(f"{curl()}/apps/evil/data -o /tmp/evil.tar", "tar tvf /tmp/evil.tar >&2", "tar xOf /tmp/evil.tar own | grep mine")
+          client.fail("grep -aE 'precious|s3cret' /tmp/evil.tar")
+          client.succeed(f"{curl()}/apps/poll/data -o /tmp/poll.tar", "tar xOf /tmp/poll.tar note | grep precious")
+          serves("poll", "v2")
+
+      with subtest("rollback changes the code and keeps the data"):
+          inside("poll", "echo newer > /data/note")
+          api("POST", "/apps/poll/rollback/1")
+          serves("poll", "v1")
+          assert "newer" in inside("poll", "cat /data/note")
+          api("POST", "/apps/poll/rollback/99", expect=404)
+
+      with subtest("stop and start"):
+          api("POST", "/apps/evil/stop")
+          assert "stopped" in get("evil")
+          vm.fail("docker inspect app-evil")
+          api("POST", "/apps/evil/start")
+          serves("evil", "v1")
+
+      with subtest("apps come back after a reboot"):
+          vm.succeed("sync")
+          vm.shutdown()
+          vm.start()
+          client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=240)
+          assert "newer" in inside("poll", "cat /data/note")
+
+      with subtest("a deleted app is gone, and its data is kept for a while"):
+          client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+          api("DELETE", "/apps/evil")
+          assert "no app here" in get("evil")
+          vm.succeed("ls /appdata/trash/evil-*/data/own", "test ! -e /appdata/apps/evil")
+          vm.fail("docker inspect app-evil")
+          assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["poll"]
+          assert 'apps_worker_apps{state="running"} 1' in client.succeed("curl -s http://${vm}:9101/metrics")
+    '';
+}

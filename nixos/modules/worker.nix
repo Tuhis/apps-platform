@@ -1,0 +1,218 @@
+# The worker (cmd/worker), which builds and runs apps, and Caddy, which leads
+# visitors to them. Both are ours; what they handle is not.
+{
+  config,
+  lib,
+  pkgs,
+  ...
+}:
+let
+  inherit (import ../packages.nix { inherit pkgs; }) worker builderImage;
+  cfg = config.apps.worker;
+
+  # Certificates for the publisher's connection, from outside the VM. They are
+  # read for each connection, so renewing them needs nothing here. Without them
+  # nobody can connect, and apps keep running.
+  tls = "/run/apps-tls";
+
+  settings = {
+    Listen = ":8444";
+    CertFile = "${tls}/tls.crt";
+    KeyFile = "${tls}/tls.key";
+    CAFile = "${tls}/ca.crt";
+    ClientName = "apps-publisher";
+    Metrics = ":9101";
+
+    Domain = "apps.tuhis.fi";
+    AppData = "/appdata";
+    Scratch = "/data/worker";
+    DockerSocket = "/run/docker.sock";
+    CaddySocket = "/run/apps-caddy/admin.sock";
+    CaddyConfig = "/var/lib/apps-caddy/config.json";
+    ResolvConf = "/etc/apps/resolv.conf";
+    Runtime = "runsc";
+    BuilderImage = "apps-builder:${builderImage.imageTag}";
+
+    FirstPort = 20001;
+    LastPort = 20200;
+
+    StartTimeout = "30s";
+    BuildTimeout = "10m";
+    TrashFor = "336h"; # 14 days
+    KeepVersions = 3;
+    MaxUpload = 50 * mib;
+    MaxImage = 1536 * mib;
+    BuildDisk = 8192 * mib;
+    BuildMemory = 4096 * mib;
+    BuildCPUs = 4;
+    MaxLog = 64 * 1024;
+    MaxSecret = 32 * 1024;
+    DefaultLimits = {
+      memory_mb = 512;
+      milli_cpu = 1000;
+      data_mb = 1024;
+    };
+    MaxLimits = {
+      memory_mb = 2048;
+      milli_cpu = 4000;
+      data_mb = 10240;
+    };
+  }
+  // cfg.settings;
+  mib = 1024 * 1024;
+in
+{
+  options.apps.worker.settings = lib.mkOption {
+    type = lib.types.attrs;
+    default = { };
+    description = "Overrides, for the tests.";
+  };
+
+  config = {
+    environment.etc."apps/worker.json".text = builtins.toJSON settings;
+
+    systemd.services.apps-worker = {
+      description = "Builds and runs friends' apps";
+      wantedBy = [ "multi-user.target" ];
+      requires = [ "docker.service" ];
+      after = [
+        "docker.service"
+        "apps-caddy.service"
+        "apps-tls.service"
+        "network-online.target"
+      ];
+      wants = [
+        "apps-caddy.service"
+        "network-online.target"
+      ];
+      # Never without the disk: it would start afresh on the root disk.
+      unitConfig.RequiresMountsFor = [
+        "/data"
+        "/appdata"
+      ];
+      restartTriggers = [ config.environment.etc."apps/worker.json".source ];
+      path = [
+        config.virtualisation.docker.package
+        pkgs.coreutils
+        pkgs.xfsprogs
+      ];
+      preStart = ''
+        install -d -m 0700 /data/worker
+        docker load -q < ${builderImage}
+      '';
+      serviceConfig = {
+        ExecStart = "${lib.getExe worker} -config /etc/apps/worker.json";
+        Restart = "always";
+        RestartSec = 2;
+        # Root, because it needs Docker's socket, which is the same as root.
+        # This keeps its mistakes away from the rest of the system.
+        ProtectSystem = "strict";
+        ReadWritePaths = [
+          "/appdata"
+          "/data"
+          "/var/lib/apps-caddy"
+        ];
+        ProtectHome = true;
+        PrivateTmp = true;
+        NoNewPrivileges = true;
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectControlGroups = true;
+        RestrictAddressFamilies = [
+          "AF_UNIX"
+          "AF_INET"
+          "AF_INET6"
+        ];
+      };
+    };
+
+    users.users.apps-caddy = {
+      isSystemUser = true;
+      group = "apps-caddy";
+    };
+    users.groups.apps-caddy = { };
+    # Root's directory: Caddy only reads what the worker writes there.
+    systemd.tmpfiles.rules = [ "d /var/lib/apps-caddy 0755 root root" ];
+    systemd.services.apps-caddy = {
+      description = "Leads visitors to friends' apps";
+      wantedBy = [ "multi-user.target" ];
+      after = [ "network.target" ];
+      environment = {
+        XDG_DATA_HOME = "/tmp";
+        XDG_CONFIG_HOME = "/tmp";
+      };
+      serviceConfig = {
+        # The worker's last config, so that a restart of Caddy alone brings the
+        # apps back. The very first time there is none yet.
+        ExecStart = pkgs.writeShellScript "apps-caddy" ''
+          config=/var/lib/apps-caddy/config.json
+          [ -s "$config" ] || config=${pkgs.writeText "empty.json" (builtins.toJSON { admin.listen = "unix//run/apps-caddy/admin.sock"; })}
+          exec ${lib.getExe pkgs.caddy} run --config "$config"
+        '';
+        Restart = "always";
+        RestartSec = 2;
+        User = "apps-caddy";
+        Group = "apps-caddy";
+        RuntimeDirectory = "apps-caddy";
+        MemoryMax = "1G";
+        ProtectSystem = "strict";
+        ProtectHome = true;
+        PrivateTmp = true;
+        PrivateDevices = true;
+        NoNewPrivileges = true;
+        CapabilityBoundingSet = "";
+        ProtectKernelModules = true;
+        ProtectKernelTunables = true;
+        ProtectControlGroups = true;
+      };
+    };
+
+    # The certificates come as a virtiofs share. They are copied and the share is
+    # unmounted again, because KubeVirt stops its virtiofs server at the same
+    # moment as it asks the VM to shut down, and unmounting would then hang.
+    systemd.services.apps-tls = {
+      description = "Copies the worker's certificates into the VM";
+      wantedBy = [ "multi-user.target" ];
+      path = [
+        pkgs.coreutils
+        pkgs.util-linux
+      ];
+      script = ''
+        mkdir -p /run/apps-tls-share
+        if ! mount -t virtiofs -o ro worker-tls /run/apps-tls-share; then
+          echo "No certificates: the VM has no share named worker-tls." >&2
+          exit 0
+        fi
+        # One rename, so the worker never sees a certificate beside the key of
+        # another.
+        new=$(mktemp -d /run/apps-tls.XXXXXX)
+        cp -L /run/apps-tls-share/{tls.crt,tls.key,ca.crt} "$new"
+        umount /run/apps-tls-share
+        ln -sfn "$new" /run/apps-tls.new
+        old=$(readlink /run/apps-tls || true)
+        mv -T /run/apps-tls.new ${tls}
+        [ -z "$old" ] || rm -r "$old"
+      '';
+      serviceConfig = {
+        Type = "oneshot";
+        PrivateMounts = true;
+        UMask = "0077";
+      };
+    };
+    # Certificates are renewed long before they expire.
+    systemd.timers.apps-tls = {
+      wantedBy = [ "timers.target" ];
+      timerConfig = {
+        OnCalendar = "hourly";
+        RandomizedDelaySec = "5m";
+      };
+    };
+
+    # Who may connect from outside is the network policy's decision.
+    networking.firewall.allowedTCPPorts = [
+      8080
+      8444
+      9101
+    ];
+  };
+}

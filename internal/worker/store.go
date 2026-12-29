@@ -1,0 +1,220 @@
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"strconv"
+	"time"
+)
+
+var (
+	// Also a DNS label, a directory name and part of a container name.
+	appRE    = regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}[a-z0-9]$`)
+	secretRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+)
+
+// App is what the worker knows about one app. It lives on the appdata disk
+// beside the data, so it survives a reset of everything else.
+type App struct {
+	Name     string           `json:"name"`
+	Port     int              `json:"port"`    // on the VM's loopback
+	Project  int              `json:"project"` // XFS project ID of its data
+	Limits   Limits           `json:"limits"`
+	Current  int              `json:"current"` // the version that runs, 0 for none
+	Stopped  bool             `json:"stopped"`
+	Last     int              `json:"last"` // the highest version ever deployed
+	Versions map[int]*Version `json:"versions"`
+	Pending  *Pending         `json:"pending,omitempty"`
+}
+
+type Version struct {
+	Image string    `json:"image"` // the digest: names are never trusted
+	Built time.Time `json:"built"`
+}
+
+// Pending is set while the running version is being replaced. Found at start,
+// it means that the worker died halfway, and what it did is undone.
+type Pending struct {
+	Version  int  `json:"version"`
+	Snapshot bool `json:"snapshot"` // the copy of the data is complete
+}
+
+func (w *Worker) appDir(name string) string { return filepath.Join(w.cfg.AppData, "apps", name) }
+func (w *Worker) dataDir(name string) string {
+	return filepath.Join(w.appDir(name), "data")
+}
+func (w *Worker) snapshotDir(name string, version int) string {
+	return filepath.Join(w.appDir(name), "snapshots", strconv.Itoa(version))
+}
+
+func (w *Worker) save(a *App) error {
+	return writeJSON(filepath.Join(w.appDir(a.Name), "app.json"), a)
+}
+
+func (w *Worker) loadApps() (map[string]*App, error) {
+	files, err := filepath.Glob(filepath.Join(w.cfg.AppData, "apps", "*", "app.json"))
+	if err != nil {
+		return nil, err
+	}
+	apps := map[string]*App{}
+	for _, f := range files {
+		a := &App{}
+		if err := readJSON(f, a); err != nil {
+			return nil, err
+		}
+		if a.Name != filepath.Base(filepath.Dir(f)) || !appRE.MatchString(a.Name) {
+			return nil, fmt.Errorf("%s: wrong name %q", f, a.Name)
+		}
+		apps[a.Name] = a
+	}
+	return apps, nil
+}
+
+// create makes the directories of a new app, with its quota.
+func (w *Worker) create(ctx context.Context, a *App) error {
+	if err := os.MkdirAll(w.appDir(a.Name), 0o700); err != nil {
+		return err
+	}
+	data := w.dataDir(a.Name)
+	if err := os.Mkdir(data, 0o777); err != nil && !errors.Is(err, os.ErrExist) {
+		return err
+	}
+	// Whatever user the image runs as must be able to write. Only root gets as
+	// far as this directory from outside.
+	if err := os.Chmod(data, 0o777); err != nil {
+		return err
+	}
+	if err := w.quota(ctx, fmt.Sprintf("project -s -p %s %d", data, a.Project)); err != nil {
+		return err
+	}
+	return w.applyQuota(ctx, a)
+}
+
+func (w *Worker) applyQuota(ctx context.Context, a *App) error {
+	// Files are limited too: empty ones take no blocks.
+	return w.quota(ctx, fmt.Sprintf("limit -p bhard=%dm ihard=%d %d", a.Limits.DataMB, 10000+100*a.Limits.DataMB, a.Project))
+}
+
+func (w *Worker) quota(ctx context.Context, command string) error {
+	return run(ctx, "xfs_quota", "-x", "-c", command, w.cfg.AppData)
+}
+
+// nextProject returns an ID that was never used: files in the trash still count
+// towards theirs.
+func (w *Worker) nextProject() (int, error) {
+	file := filepath.Join(w.cfg.AppData, "last-project")
+	last := 1000
+	if b, err := os.ReadFile(file); err == nil {
+		if last, err = strconv.Atoi(string(b)); err != nil {
+			return 0, err
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	return last + 1, writeFile(file, []byte(strconv.Itoa(last+1)), 0o600)
+}
+
+// clone copies a directory's contents. Reflinks make it take no time or space.
+// The app must not be running: cp can be led astray by a tree that changes.
+func clone(ctx context.Context, from, to string) error {
+	if err := os.MkdirAll(to, 0o700); err != nil {
+		return err
+	}
+	return run(ctx, "cp", "-a", "--reflink=always", from+"/.", to)
+}
+
+func (w *Worker) snapshot(ctx context.Context, a *App, version int) error {
+	dir := w.snapshotDir(a.Name, version)
+	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	return clone(ctx, w.dataDir(a.Name), dir)
+}
+
+func (w *Worker) restore(ctx context.Context, a *App, version int) error {
+	// The directory itself stays: its project ID is what enforces the quota.
+	data := w.dataDir(a.Name)
+	entries, err := os.ReadDir(data)
+	if err != nil {
+		return err
+	}
+	for _, e := range entries {
+		if err := os.RemoveAll(filepath.Join(data, e.Name())); err != nil {
+			return err
+		}
+	}
+	return clone(ctx, w.snapshotDir(a.Name, version), data)
+}
+
+func (w *Worker) secrets(app string) (map[string]string, error) {
+	s := map[string]string{}
+	err := readJSON(filepath.Join(w.appDir(app), "secrets.json"), &s)
+	if errors.Is(err, os.ErrNotExist) {
+		err = nil
+	}
+	return s, err
+}
+
+func (w *Worker) saveSecrets(app string, s map[string]string) error {
+	return writeJSON(filepath.Join(w.appDir(app), "secrets.json"), s)
+}
+
+func readJSON(path string, v any) error {
+	b, err := os.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	if err := json.Unmarshal(b, v); err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	return nil
+}
+
+func writeJSON(path string, v any) error {
+	b, err := json.MarshalIndent(v, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFile(path, append(b, '\n'), 0o600)
+}
+
+// writeFile replaces a file in one step, so a crash leaves the old one or the
+// new one.
+func writeFile(path string, b []byte, mode os.FileMode) error {
+	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
+	if err != nil {
+		return err
+	}
+	defer os.Remove(f.Name())
+	if err := f.Chmod(mode); err != nil {
+		f.Close()
+		return err
+	}
+	if _, err := f.Write(b); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		f.Close()
+		return err
+	}
+	if err := f.Close(); err != nil {
+		return err
+	}
+	return os.Rename(f.Name(), path)
+}
+
+func run(ctx context.Context, name string, args ...string) error {
+	out, err := exec.CommandContext(ctx, name, args...).CombinedOutput()
+	if err != nil {
+		return fmt.Errorf("%s: %w: %s", name, err, bytes.TrimSpace(out))
+	}
+	return nil
+}
