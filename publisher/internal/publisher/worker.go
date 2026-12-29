@@ -216,3 +216,20 @@ func tail(s string, max int) string {
 	}
 	return "[…]\n" + strings.ToValidUTF8(s, "")
 }
+
+func (c *workerClient) stop(ctx context.Context, app string) error {
+	return c.do(ctx, changeTimeout, http.MethodPost, appPath(app)+"/stop", nil, nil)
+}
+
+func (c *workerClient) start(ctx context.Context, app string) error {
+	return c.do(ctx, changeTimeout, http.MethodPost, appPath(app)+"/start", nil, nil)
+}
+
+// setSecret removes the secret if value is nil.
+func (c *workerClient) setSecret(ctx context.Context, app, name string, value *string) error {
+	path := appPath(app) + "/secrets/" + url.PathEscape(name)
+	if value == nil {
+		return c.do(ctx, changeTimeout, http.MethodDelete, path, nil, nil)
+	}
+	return c.do(ctx, changeTimeout, http.MethodPut, path, strings.NewReader(*value), nil)
+}

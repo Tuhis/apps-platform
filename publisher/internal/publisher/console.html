@@ -1,0 +1,68 @@
+{{define "top"}}<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{.Title}}</title>
+<link rel="stylesheet" href="/console.css">
+<header><a href="/">Your apps</a> <a href="/connect">Connect your agent</a> <span>{{.User.Name}} · <a href="/oauth2/logout">Sign out</a></span></header>
+<main>
+<h1>{{.Title}}</h1>
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{end}}
+
+{{define "apps"}}{{template "top" .}}
+{{if .Data}}<ul class="rows">
+{{range .Data}}<li><a href="/apps/{{.Name}}">{{.Name}}</a> <span class="soft">{{.State}}{{if .Live}}, version {{.Live}}{{end}}</span> <a class="end" href="{{.URL}}">Open</a></li>
+{{end}}</ul>
+{{else}}<p>You have no apps yet. <a href="/connect">Connect your agent</a>, then ask it to publish something.</p>{{end}}
+</main></html>{{end}}
+
+{{define "app"}}{{template "top" .}}{{$app := .Data.Name}}
+<p><a href="{{.Data.URL}}">{{.Data.URL}}</a><br><span class="soft">{{.Data.State}}{{if .Data.Live}}, version {{.Data.Live}}{{end}}</span></p>
+<h2>Secrets</h2>
+{{if .Data.Secrets}}<ul class="rows">
+{{range .Data.Secrets}}<li><a href="/apps/{{$app}}/secrets/{{.}}">{{.}}</a>
+<form method="post" action="/apps/{{$app}}/secrets/{{.}}"><button name="remove" value="1">Remove</button></form></li>
+{{end}}</ul>
+<p class="soft">Changing or removing one restarts the app.</p>
+{{else}}<p class="soft">None. When the app needs one, your agent gives you a link to enter it.</p>{{end}}
+<h2>Versions</h2>
+{{if .Data.Recent}}<ul class="rows">
+{{range .Data.Recent}}<li>{{.Version.Version}} <span class="soft">{{.State}}, {{ago .Created}}</span>{{if .Source}} <a class="end" href="/apps/{{$app}}/versions/{{.Version.Version}}/source">Source</a>{{end}}</li>
+{{end}}</ul>
+{{else}}<p class="soft">None yet.</p>{{end}}
+</main></html>{{end}}
+
+{{define "secret"}}{{template "top" .}}
+<p>{{.Data.App}} gets it as the environment variable {{.Data.Name}}, and restarts. Your agent never sees it, and nobody can read it back here. The app itself can, so enter it only if you trust what the app does with it.</p>
+<form method="post" action="/apps/{{.Data.App}}/secrets/{{.Data.Name}}">
+<label for="value">Value</label>
+<textarea id="value" name="value" rows="4" required autofocus autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
+<button>Save</button>
+</form>
+</main></html>{{end}}
+
+{{define "connect"}}{{template "top" .}}
+<h2>Claude Code</h2>
+<p>Run this once in a terminal:</p>
+<pre>claude mcp add --scope user --transport http --client-id {{.Data.CodeClientID}} --callback-port {{.Data.CodeCallbackPort}} apps {{.Data.PublicURL}}/mcp</pre>
+<p>Then start <code>claude</code>, type <code>/mcp</code>, choose <code>apps</code> and sign in.</p>
+<h2>claude.ai and Claude Desktop</h2>
+<p>In Settings, open Connectors and add a custom connector:</p>
+<ul>
+<li>URL: <code>{{.Data.PublicURL}}/mcp</code></li>
+<li>OAuth client ID, under the advanced settings: <code>{{.Data.WebClientID}}</code></li>
+<li>Leave the client secret empty.</li>
+</ul>
+<h2>Good to know</h2>
+<ul>
+<li>Everyone who is invited here can open your apps.</li>
+<li><strong>There are no backups.</strong> Don't keep the only copy of something in an app.</li>
+<li>The operator can read what your apps print to their logs.</li>
+</ul>
+</main></html>{{end}}
+
+{{define "failed"}}{{template "top" .}}
+<p class="error" role="alert">{{.Error}}</p>
+{{with .Output}}<p>What the app server said:</p><pre>{{.}}</pre>{{end}}
+</main></html>{{end}}

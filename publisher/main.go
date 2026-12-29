@@ -5,8 +5,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
 	"strings"
@@ -16,12 +18,54 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/publisher"
 )
 
+// Loopback: the admin commands have no login.
+const adminListen = "127.0.0.1:9091"
+
 func main() {
+	if len(os.Args) > 1 {
+		if err := admin(os.Args[1:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	log := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	if err := run(log); err != nil {
 		log.Error("stopping", "err", err)
 		os.Exit(1)
 	}
+}
+
+// admin passes a command on to the publisher that runs in the same pod, so that
+// only one process writes the database.
+func admin(args []string) error {
+	method, path := http.MethodPost, ""
+	switch {
+	case len(args) == 2 && args[0] == "admin" && args[1] == "list":
+		method, path = http.MethodGet, "/list"
+	case len(args) == 3 && args[0] == "admin" && (args[1] == "stop" || args[1] == "release" || args[1] == "delete"):
+		path = "/" + args[1] + "/" + url.PathEscape(args[2])
+	default:
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app>")
+	}
+	req, err := http.NewRequest(method, "http://"+adminListen+path, nil)
+	if err != nil {
+		return err
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		return err
+	}
+	if resp.StatusCode != http.StatusOK {
+		return errors.New(strings.TrimSpace(string(b)))
+	}
+	fmt.Print(string(b))
+	return nil
 }
 
 func run(log *slog.Logger) error {
@@ -35,9 +79,11 @@ func run(log *slog.Logger) error {
 	}
 	cfg := publisher.Config{
 		PublicURL: env("PUBLIC_URL"), Issuer: env("ISSUER"), Scope: env("SCOPE"), AppsDomain: env("APPS_DOMAIN"), DataDir: env("DATA_DIR"),
+		CodeClientID: env("CODE_CLIENT_ID"), CodeCallbackPort: env("CODE_CALLBACK_PORT"), WebClientID: env("WEB_CLIENT_ID"),
+		NtfyURL: env("NTFY_URL"), NtfyTokenFile: env("NTFY_TOKEN_FILE"),
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
-	listen := env("LISTEN")
+	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if missing != nil {
 		return fmt.Errorf("not set: %s", strings.Join(missing, ", "))
 	}
@@ -52,10 +98,14 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	go p.Housekeep(ctx)
+	go p.Notify(ctx)
+	go p.Watch(ctx)
 
 	s := publisher.Server(listen, p.Handler())
-	failed := make(chan error, 1)
+	failed := make(chan error, 3)
 	go func() { failed <- s.ListenAndServe() }()
+	go func() { failed <- publisher.Server(metrics, p.MetricsHandler()).ListenAndServe() }()
+	go func() { failed <- publisher.Server(adminListen, p.AdminHandler()).ListenAndServe() }()
 	log.Info("serving", "listen", listen)
 	select {
 	case err := <-failed:
