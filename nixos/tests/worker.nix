@@ -176,7 +176,7 @@ in
 
       def api(method, path, body="", expect=200):
           data = f"--data-binary {body}" if body else ""
-          out = client.succeed(f"{curl()}{path} -X {method} {data} -w '\n%{{http_code}}'")
+          out = client.succeed(f"{curl()}{shlex.quote(path)} -X {method} {data} -w '\n%{{http_code}}'")
           text, status = out.rsplit("\n", 1)
           assert int(status) == expect, f"{method} {path}: {status} {text}"
           return json.loads(text)
@@ -279,7 +279,7 @@ in
           api("PUT", "/apps/poll/deployments/8", "@${sources.silent}", expect=202)
           vm.wait_until_succeeds("docker exec app-poll cat /data/note | grep wrecked", timeout=90)
           vm.succeed("systemctl kill -s KILL apps-worker")
-          vm.wait_until_succeeds("grep '\"pending\"' /appdata/apps/poll/app.json; test $? = 1", timeout=60)
+          vm.wait_until_succeeds("cd /appdata/apps/poll && test -s app.json && ! grep -q pending app.json", timeout=60)
           client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v2", timeout=60)
           assert "precious" in inside("poll", "cat /data/note")
           client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
@@ -298,7 +298,7 @@ in
       with subtest("a build that hangs is stopped"):
           d = deploy("evil", 3, "${sources.slow}", state="failed")
           assert "longer than" in d["error"], d
-          vm.fail("docker inspect apps-build")
+          vm.fail("docker container inspect apps-build")
 
       with subtest("a hostile app hurts only itself"):
           deploy("evil", 4, "${sources.v1}", "?memory_mb=128&data_mb=20")
@@ -344,7 +344,7 @@ in
       with subtest("stop and start"):
           api("POST", "/apps/evil/stop")
           assert "stopped" in get("evil")
-          vm.fail("docker inspect app-evil")
+          vm.fail("docker container inspect app-evil")
           api("POST", "/apps/evil/start")
           serves("evil", "v1")
 
@@ -360,7 +360,7 @@ in
           api("DELETE", "/apps/evil")
           assert "no app here" in get("evil")
           vm.succeed("ls /appdata/trash/evil-*/data/own", "test ! -e /appdata/apps/evil")
-          vm.fail("docker inspect app-evil")
+          vm.fail("docker container inspect app-evil")
           assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["poll"]
           assert 'apps_worker_apps{state="running"} 1' in client.succeed("curl -s http://${vm}:9101/metrics")
       assert not failures, "KG FAILED: " + str(failures)
