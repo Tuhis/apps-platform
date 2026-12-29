@@ -8,7 +8,7 @@ agents, each behind a shared login, without trusting the code they publish.
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
 | `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use, by nobody yet |
 | `cmd/publisher` | The part outside it that decides who may do what | Planned |
-| `plugin/` | Claude Code plugin and app templates | Planned |
+| `plugin/` | App templates (`plugin/templates`), later also a Claude Code plugin | Templates only |
 
 The Kubernetes manifests and the design are in a private repo.
 
