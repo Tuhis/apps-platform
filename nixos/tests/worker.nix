@@ -128,7 +128,11 @@ in
   # Stands for the publisher, for the edge, and for a private host.
   nodes.client = {
     networking.firewall.enable = false;
-    services.nginx.enable = true;
+    services.nginx = {
+      enable = true;
+      # Without a virtual host, nginx listens on nothing.
+      virtualHosts.default.default = true;
+    };
     environment.systemPackages = [ pkgs.curl ];
   };
 
@@ -148,9 +152,9 @@ in
       import json, re, shlex, time
 
       start_all()
-      client.wait_for_open_port(80)
-      vm.wait_for_unit("apps-worker.service")
-      vm.wait_for_unit("apps-caddy.service")
+      client.wait_for_open_port(80, timeout=120)
+      vm.wait_for_unit("apps-worker.service", timeout=180)
+      vm.wait_for_unit("apps-caddy.service", timeout=180)
       client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
 
       def curl(cert="apps-publisher"):

@@ -41,6 +41,8 @@ func (w *Worker) caddyConfig(apps []App) m {
 	routes = append(routes, m{"handle": list{page(404, "There is no app here.")}})
 	return m{
 		"admin": m{"listen": "unix/" + w.cfg.CaddySocket},
+		// The worker repeats the config every minute, which is three lines at INFO.
+		"logging": m{"logs": m{"default": m{"level": "WARN"}}},
 		"apps": m{"http": m{"servers": m{"apps": m{
 			"listen":          list{":8080"},
 			"automatic_https": m{"disable": true},
