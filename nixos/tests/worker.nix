@@ -284,6 +284,7 @@ in
           assert "precious" in inside("poll", "cat /data/note")
           client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
           assert api("GET", "/apps/poll/deployments/8")["state"] == "failed"
+          api("POST", "/apps/poll/rollback/8", expect=404)
 
       with subtest("a build has the same walls as an app"):
           client.succeed("nc -z -w 3 ${client} 80")
@@ -307,8 +308,11 @@ in
           inside("evil", "rm /data/big")
           client.execute("curl -s -m 8 -H 'Host: evil.apps.tuhis.fi' --data-binary 'f() { f | f & }; f; sleep 5' http://${vm}:8080/cgi-bin/run")
           serves("poll", "v2")
-          vm.succeed("test $(cat /sys/fs/cgroup/$(sed -n 's/^0:://p' /proc/$(docker inspect -f '{{.State.Pid}}' app-evil)/cgroup)/pids.current) -le 256")
+          # gVisor dies when the kernel refuses it a thread. Docker starts it again.
+          vm.succeed("dmesg | grep 'fork rejected by pids controller in .*/docker-'")
+          client.wait_until_succeeds("curl -sf -H 'Host: evil.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=60)
           client.execute("curl -s -m 20 -H 'Host: evil.apps.tuhis.fi' --data-binary 'x=a; while :; do x=$x$x; done' http://${vm}:8080/cgi-bin/run")
+          vm.succeed("dmesg | grep 'Memory cgroup out of memory'")
           serves("poll", "v2")
           vm.succeed("systemctl is-active apps-worker apps-caddy docker")
 

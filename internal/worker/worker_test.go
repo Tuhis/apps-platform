@@ -10,9 +10,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/pem"
+	"errors"
 	"io"
 	"log/slog"
 	"math/big"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -258,4 +260,51 @@ func TestTailKeepsTheEnd(t *testing.T) {
 	if got := l.String(); got != "[earlier output cut]\nbcabc" {
 		t.Errorf("%q", got)
 	}
+}
+
+// A deploy that the worker died in the middle of has failed, however far it got.
+func TestInterruptedDeployIsForgotten(t *testing.T) {
+	for name, pending := range map[string]*Pending{"before the switch": nil, "during it": {Version: 2}} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			// Docker with nothing in it.
+			l, err := net.Listen("unix", filepath.Join(dir, "docker.sock"))
+			if err != nil {
+				t.Fatal(err)
+			}
+			srv := &http.Server{Handler: http.NotFoundHandler()}
+			go srv.Serve(l)
+			defer srv.Close()
+
+			app := &App{Name: "poll", Stopped: true, Current: 1, Last: 2, Pending: pending,
+				Versions: map[int]*Version{1: {Image: "one", Live: true}, 2: {Image: "two"}}}
+			if err := os.MkdirAll(filepath.Join(dir, "apps/poll"), 0o700); err != nil {
+				t.Fatal(err)
+			}
+			if err := writeJSON(filepath.Join(dir, "apps/poll/app.json"), app); err != nil {
+				t.Fatal(err)
+			}
+			w, err := New(t.Context(), &Config{AppData: dir, Scratch: dir, DockerSocket: filepath.Join(dir, "docker.sock")}, slog.New(slog.DiscardHandler))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err := w.recoverApp(t.Context(), "poll"); err != nil {
+				t.Fatal(err)
+			}
+			for version, state := range map[int]string{1: "live", 2: "failed"} {
+				d, err := w.deployment("poll", version)
+				if err != nil || d.State != state {
+					t.Errorf("version %d is %+v (%v), not %s", version, d, err, state)
+				}
+			}
+			if _, err := w.Rollback(t.Context(), "poll", 2); !isUserError(err) {
+				t.Errorf("rolling back to it: %v", err)
+			}
+		})
+	}
+}
+
+func isUserError(err error) bool {
+	var u *userError
+	return errors.As(err, &u)
 }

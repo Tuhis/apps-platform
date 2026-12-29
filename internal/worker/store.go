@@ -37,6 +37,7 @@ type App struct {
 type Version struct {
 	Image string    `json:"image"` // the digest: names are never trusted
 	Built time.Time `json:"built"`
+	Live  bool      `json:"live"` // it has run and answered
 }
 
 // Pending is set while the running version is being replaced. Found at start,

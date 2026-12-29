@@ -123,6 +123,11 @@ func (w *Worker) recoverApp(ctx context.Context, name string) error {
 			return err
 		}
 	}
+	for n, v := range a.Versions {
+		if !v.Live { // it was being deployed
+			w.forget(ctx, e, n)
+		}
+	}
 	if a.Stopped || a.Current == 0 {
 		return w.docker.remove(ctx, containerName(name))
 	}
@@ -317,7 +322,7 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 	if err := w.docker.tag(ctx, image, "apps/"+name, strconv.Itoa(d.Version)); err != nil {
 		return err
 	}
-	if err := w.update(e, func(a *App) { a.Versions[d.Version] = &Version{image, time.Now().UTC()} }); err != nil {
+	if err := w.update(e, func(a *App) { a.Versions[d.Version] = &Version{Image: image, Built: time.Now().UTC()} }); err != nil {
 		return err
 	}
 	a := w.get(e)
@@ -371,7 +376,12 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		return w.waitReady(ctx, w.get(e))
 	}()
 	if err == nil {
-		err = w.update(e, func(a *App) { a.Current, a.Stopped, a.Pending = version, false, nil })
+		err = w.update(e, func(a *App) {
+			a.Current, a.Stopped, a.Pending = version, false, nil
+			v := *a.Versions[version]
+			v.Live = true
+			a.Versions[version] = &v
+		})
 	}
 	if err == nil {
 		// The version runs either way, and housekeeping tries again.
