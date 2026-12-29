@@ -13,13 +13,14 @@ handing back in between, unless a stop condition below is hit.
 Verify them if something behaves unexpectedly, because they can drift:
 
 - **`main` ruleset**: squash merge only, linear history, and **every review
-  thread must be resolved** before merging. GitHub does not enforce every
-  check, so this skill waits for **every** one itself.
+  thread must be resolved** before merging. The required checks are
+  `changes` and `check`, but this skill waits for **every** check.
 - **Merging to `main` is deploying.** The VM polls `main` and switches to it
   within about a minute (`README.md`). Never merge past a failing or missing
   `vm` check on a PR that touches `nixos/`.
-- **The `vm` workflow** builds the VM and runs the isolation test. It has path
-  filters, so a PR that doesn't touch `nixos/` gets no `check` job.
+- **The `vm` workflow** builds the VM and runs the isolation test. On a
+  PR that doesn't touch `nixos/` or `vm.yml`, `check` is skipped, which
+  counts as passed.
 - **Every job runs on GitHub-hosted runners.** Never move one to a
   self-hosted runner: this repo is public.
 - **`claude-review`** (`.github/workflows/claude-code-review.yml`) runs
