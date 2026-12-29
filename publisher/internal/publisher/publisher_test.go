@@ -16,12 +16,14 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -48,6 +50,8 @@ type fakeWorker struct {
 type fakeApp struct {
 	last, current int
 	states        map[int]string
+	stopped       bool
+	secrets       map[string]string
 	files         map[int]map[string]string
 }
 
@@ -68,8 +72,10 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			state := "running"
 			if a.current == 0 {
 				state = "new"
+			} else if a.stopped {
+				state = "stopped"
 			}
-			all = append(all, map[string]any{"name": name, "state": state, "current": a.current, "last": a.last})
+			all = append(all, map[string]any{"name": name, "state": state, "current": a.current, "last": a.last, "secrets": slices.Collect(maps.Keys(a.secrets))})
 		}
 		json.NewEncoder(rw).Encode(map[string]any{"apps": all})
 		return
@@ -106,7 +112,7 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		files := untar(r.Body)
 		if a == nil {
-			a = &fakeApp{states: map[int]string{}, files: map[int]map[string]string{}}
+			a = &fakeApp{states: map[int]string{}, files: map[int]map[string]string{}, secrets: map[string]string{}}
 			f.apps[name] = a
 		}
 		if version <= a.last {
@@ -146,6 +152,16 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		json.NewEncoder(rw).Encode(map[string]string{"log": f.logs})
 	case "DELETE":
 		delete(f.apps, name)
+	case "POST stop", "POST start":
+		a.stopped = parts[2] == "stop"
+	case "PUT secrets":
+		b, _ := io.ReadAll(r.Body)
+		a.secrets[parts[3]] = string(b)
+		if f.logs == "needs another" {
+			fail(500, "<b>exited</b>")
+		}
+	case "DELETE secrets":
+		delete(a.secrets, parts[3])
 	default:
 		fail(500, "what is "+what)
 	}
@@ -212,6 +228,7 @@ func setup(t *testing.T) *env {
 	t.Cleanup(ws.Close)
 	e := &env{t: t, worker: f, cfg: Config{PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", Scope: "publish",
 		AppsDomain: "apps.example.com", DataDir: dir, WorkerURL: strings.Replace(ws.URL, "127.0.0.1", "localhost", 1),
+		CodeClientID: "code", CodeCallbackPort: "1234", WebClientID: "web", NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
 		WorkerCert: dir + "/client.crt", WorkerKey: dir + "/client.key", WorkerCA: dir + "/ca.crt"}}
 	e.start()
 	return e

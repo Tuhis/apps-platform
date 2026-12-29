@@ -1,0 +1,257 @@
+package publisher
+
+import (
+	"context"
+	"database/sql"
+	"embed"
+	"errors"
+	"fmt"
+	"html/template"
+	"net/http"
+	"net/url"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// The console is for what an agent shouldn't see or can't do: typing secrets,
+// and a look at one's apps. The proxy keeps out who isn't signed in.
+
+//go:embed console.html
+var consoleFiles embed.FS
+
+var pages = template.Must(template.New("").Funcs(template.FuncMap{
+	"ago": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+}).ParseFS(consoleFiles, "console.html"))
+
+const maxSecret = 32 << 10 // as in the worker
+
+type page struct {
+	User   User
+	Title  string
+	Notice string
+	Error  string
+	Output string // from the worker: untrusted, and escaped like everything
+	Data   any
+}
+
+func (p *Publisher) console() http.Handler {
+	mux := http.NewServeMux()
+	handle := func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
+		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
+			u, ok := userFrom(r.Header)
+			if !ok {
+				http.Error(rw, "sign in first", http.StatusUnauthorized)
+				return
+			}
+			err := p.Seen(r.Context(), u)
+			if err == nil {
+				err = f(rw, r, u)
+			}
+			if err != nil {
+				p.failPage(rw, r, u, err)
+			}
+		})
+	}
+	handle("GET /{$}", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		apps, err := p.Apps(r.Context(), u)
+		if err != nil {
+			return err
+		}
+		type row struct {
+			Status
+			URL string
+		}
+		var rows []row
+		for _, a := range apps {
+			rows = append(rows, row{a, p.appURL(a.Name)})
+		}
+		p.render(rw, http.StatusOK, "apps", page{User: u, Title: "Your apps", Data: rows})
+		return nil
+	})
+	handle("GET /connect", func(rw http.ResponseWriter, _ *http.Request, u User) error {
+		p.render(rw, http.StatusOK, "connect", page{User: u, Title: "Connect your agent", Data: p.cfg})
+		return nil
+	})
+	handle("GET /apps/{app}", p.appPage)
+	handle("GET /apps/{app}/versions/{version}/source", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		app := r.PathValue("app")
+		if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
+			return err
+		}
+		version, err := strconv.Atoi(r.PathValue("version"))
+		if err != nil {
+			return refuse("bad version")
+		}
+		if _, err := getVersion(r.Context(), p.db, app, version); err != nil {
+			return err
+		}
+		if _, err := os.Stat(p.sourcePath(app, version)); errors.Is(err, os.ErrNotExist) {
+			return refuse("the source of version %d is no longer kept", version)
+		}
+		p.sendSource(rw, r, app, version)
+		return nil
+	})
+	handle("GET /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		app, name := r.PathValue("app"), r.PathValue("name")
+		if _, err := p.RequestSecret(r.Context(), u, app, name); err != nil {
+			return err
+		}
+		p.render(rw, http.StatusOK, "secret", page{User: u, Title: name + " for " + app, Data: map[string]string{"App": app, "Name": name}})
+		return nil
+	})
+	handle("POST /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		r.Body = http.MaxBytesReader(rw, r.Body, 4*maxSecret) // encoded
+		if err := r.ParseForm(); err != nil {
+			return refuse("the form didn't arrive whole, or the value is too long")
+		}
+		app, name := r.PathValue("app"), r.PathValue("name")
+		if r.PostForm.Has("remove") {
+			if err := p.SetSecret(r.Context(), u, app, name, nil); err != nil {
+				return err
+			}
+			return done(rw, r, app, name+" is removed.")
+		}
+		// Browsers send line breaks as CRLF, and a pasted key often ends in one.
+		value := strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get("value"), "\r\n", "\n"))
+		if err := p.SetSecret(r.Context(), u, app, name, &value); err != nil {
+			return err
+		}
+		return done(rw, r, app, name+" is set.")
+	})
+	return http.NewCrossOriginProtection().Handler(mux)
+}
+
+func done(rw http.ResponseWriter, r *http.Request, app, notice string) error {
+	http.Redirect(rw, r, "/apps/"+url.PathEscape(app)+"?done="+url.QueryEscape(notice), http.StatusSeeOther)
+	return nil
+}
+
+// Only what done() writes: a link must not be able to put words in the
+// console's mouth.
+func notice(r *http.Request) string {
+	s := r.URL.Query().Get("done")
+	for _, end := range []string{" is set.", " is removed."} {
+		if name, ok := strings.CutSuffix(s, end); ok && secretRE.MatchString(name) {
+			return s
+		}
+	}
+	return ""
+}
+
+func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) error {
+	app := r.PathValue("app")
+	if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
+		return err
+	}
+	all, err := p.Apps(r.Context(), u)
+	if err != nil {
+		return err
+	}
+	var data struct {
+		Status
+		URL    string
+		Recent []recentVersion
+	}
+	for _, s := range all {
+		if s.Name == app {
+			data.Status = s
+		}
+	}
+	data.URL = p.appURL(app)
+	if data.Recent, err = p.recent(r.Context(), app); err != nil {
+		return err
+	}
+	p.render(rw, http.StatusOK, "app", page{User: u, Title: app, Notice: notice(r), Data: data})
+	return nil
+}
+
+type recentVersion struct {
+	Version
+	Source bool // still kept
+}
+
+func (p *Publisher) recent(ctx context.Context, app string) ([]recentVersion, error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT version, created, state, error FROM versions WHERE app = ? ORDER BY version DESC LIMIT 20`, app)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []recentVersion
+	for rows.Next() {
+		var v recentVersion
+		var created int64
+		if err := rows.Scan(&v.Version.Version, &created, &v.State, &v.Error); err != nil {
+			return nil, err
+		}
+		v.Created = time.Unix(created, 0)
+		_, err := os.Stat(p.sourcePath(app, v.Version.Version))
+		v.Source = err == nil
+		all = append(all, v)
+	}
+	return all, rows.Err()
+}
+
+// SetSecret passes the value to the worker, which keeps it. Here it is neither
+// stored nor logged. A nil value removes the secret.
+func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, value *string) error {
+	if _, err := p.RequestSecret(ctx, u, app, name); err != nil {
+		return err
+	}
+	if value != nil && (*value == "" || len(*value) > maxSecret || strings.ContainsRune(*value, 0)) {
+		return refuse("the value is empty, or longer than %d KB", maxSecret>>10)
+	}
+	unlock, err := p.lock(app)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := changeable(ctx, p.db, u, app); err != nil {
+		return err
+	}
+	ctx = context.WithoutCancel(ctx)
+	event := "secret.set"
+	if value == nil {
+		event = "secret.removed"
+	}
+	// Recorded first, because the worker keeps the change even if the app
+	// then doesn't start.
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.audit(ctx, tx, u, app, event, name, "") }); err != nil {
+		return err
+	}
+	err = p.worker.setSecret(ctx, app, name, value)
+	var w *workerError
+	if errors.As(err, &w) && w.status >= 500 {
+		return &userError{text: fmt.Sprintf("%s was changed, but %s may not have started with it. Look at its log", name, app), output: w.text}
+	}
+	return told(err)
+}
+
+func (p *Publisher) failPage(rw http.ResponseWriter, r *http.Request, u User, err error) {
+	pg := page{User: u, Title: "That didn't work", Error: "Something went wrong here. Try again later."}
+	status := http.StatusInternalServerError
+	var told *userError
+	if errors.As(err, &told) {
+		status, pg.Error, pg.Output = http.StatusBadRequest, told.text+".", told.output
+	}
+	if told == nil || err != error(told) {
+		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	p.render(rw, status, "failed", pg)
+}
+
+func (p *Publisher) render(rw http.ResponseWriter, status int, name string, pg page) {
+	var b strings.Builder
+	if err := pages.ExecuteTemplate(&b, name, pg); err != nil {
+		p.log.Error("rendering", "page", name, "err", err)
+		http.Error(rw, "something went wrong here", http.StatusInternalServerError)
+		return
+	}
+	h := rw.Header()
+	h.Set("Content-Type", "text/html; charset=utf-8")
+	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
+	h.Set("Referrer-Policy", "same-origin")
+	rw.WriteHeader(status)
+	rw.Write([]byte(b.String()))
+}

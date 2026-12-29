@@ -1,0 +1,212 @@
+package publisher
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"net/http"
+	"syscall"
+	"text/tabwriter"
+	"time"
+)
+
+var operator = User{ID: "operator", Name: "the operator"}
+
+// AdminHandler is for the operator, who reaches it with a command in the pod
+// (`publisher admin`). It has no login, so it must listen on loopback only.
+func (p *Publisher) AdminHandler() http.Handler {
+	mux := http.NewServeMux()
+	handle := func(pattern string, f func(ctx context.Context, app string) error) {
+		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
+			if err := f(context.WithoutCancel(r.Context()), r.PathValue("app")); err != nil {
+				http.Error(rw, err.Error(), http.StatusBadRequest)
+				return
+			}
+			fmt.Fprintln(rw, "done")
+		})
+	}
+	mux.HandleFunc("GET /list", p.adminList)
+	handle("POST /stop/{app}", p.AdminStop)
+	handle("POST /release/{app}", p.AdminRelease)
+	handle("POST /delete/{app}", p.AdminDelete)
+	return mux
+}
+
+func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
+	there, workerErr := p.worker.apps(r.Context())
+	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, live, last, stopped FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
+	if err != nil {
+		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	defer rows.Close()
+	w := tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "APP\tOWNER\tLIVE\tNEWEST\tSTATE")
+	for rows.Next() {
+		var app, owner string
+		var live, last int
+		var stopped bool
+		if err := rows.Scan(&app, &owner, &live, &last, &stopped); err != nil {
+			http.Error(rw, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		state := there[app].State
+		if stopped {
+			state += " (stopped by the operator)"
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\n", app, owner, live, last, state)
+		delete(there, app)
+	}
+	for app, a := range there {
+		fmt.Fprintf(w, "%.60q\t-\t%d\t-\t%s, but not in the record\n", app, a.Current, a.State)
+	}
+	w.Flush()
+	if err := errors.Join(workerErr, rows.Err()); err != nil {
+		fmt.Fprintln(rw, "error:", err)
+	}
+}
+
+// AdminStop stops an app until AdminRelease. The record comes first, so that
+// it holds even if the worker is away: Watch stops what should be stopped.
+func (p *Publisher) AdminStop(ctx context.Context, app string) error {
+	if err := p.setStopped(ctx, app, true); err != nil {
+		return err
+	}
+	if err := p.worker.stop(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
+		return fmt.Errorf("the author can't change %s any more, but it may still run. This is tried again every half a minute: %w", app, err)
+	}
+	return nil
+}
+
+func (p *Publisher) AdminRelease(ctx context.Context, app string) error {
+	if err := p.setStopped(ctx, app, false); err != nil {
+		return err
+	}
+	if err := p.worker.start(ctx, app); err != nil {
+		return fmt.Errorf("the author can change %s again, but it didn't start: %w", app, err)
+	}
+	return nil
+}
+
+func (p *Publisher) setStopped(ctx context.Context, app string, stopped bool) error {
+	event := "app.released"
+	if stopped {
+		event = "app.stopped"
+	}
+	return inTx(ctx, p.db, func(tx *sql.Tx) error {
+		r, err := tx.ExecContext(ctx, `UPDATE apps SET stopped = ? WHERE name = ? AND deleted IS NULL`, stopped, app)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return refuse("there is no app called %q", app)
+		}
+		return p.audit(ctx, tx, operator, app, event, "", "")
+	})
+}
+
+// AdminDelete also deletes an app that only the worker knows.
+func (p *Publisher) AdminDelete(ctx context.Context, app string) error {
+	if !appRE.MatchString(app) {
+		return refuse("bad app name")
+	}
+	unlock, err := p.lock(app)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if n, err := unfinished(ctx, p.db, app); err != nil {
+		return err
+	} else if n != 0 {
+		return refuse("version %d is still being deployed", n)
+	}
+	return p.remove(ctx, operator, app, "")
+}
+
+// Watch asks the worker for its apps twice a minute, for the metrics and to
+// stop what should be stopped.
+func (p *Publisher) Watch(ctx context.Context) {
+	for {
+		if err := p.check(ctx); err != nil && ctx.Err() == nil {
+			p.log.Warn("checking the worker", "err", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(30 * time.Second):
+		}
+	}
+}
+
+func (p *Publisher) check(ctx context.Context) error {
+	there, err := p.worker.apps(ctx)
+	p.workerUp.Store(err == nil)
+	if err != nil {
+		return err
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE stopped AND deleted IS NULL`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	var stop []string
+	for rows.Next() {
+		var app string
+		if err := rows.Scan(&app); err != nil {
+			return err
+		}
+		if there[app].State == "running" {
+			stop = append(stop, app)
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return err
+	}
+	for _, app := range stop {
+		p.log.Info("stopping an app that the operator has stopped", "app", app)
+		err = errors.Join(err, p.worker.stop(ctx, app))
+	}
+	return err
+}
+
+func (p *Publisher) MetricsHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /metrics", func(rw http.ResponseWriter, r *http.Request) {
+		var users, apps, unsent, oldest, live, failed int64
+		err := p.db.QueryRowContext(r.Context(), `SELECT
+			(SELECT count(*) FROM users),
+			(SELECT count(*) FROM apps WHERE deleted IS NULL),
+			(SELECT count(*) FROM outbox WHERE sent IS NULL),
+			(SELECT coalesce(unixepoch() - min(time), 0) FROM outbox WHERE sent IS NULL),
+			(SELECT count(*) FROM audit WHERE event IN ('app.published', 'app.updated')),
+			(SELECT count(*) FROM audit WHERE event = 'deploy.failed')`).Scan(&users, &apps, &unsent, &oldest, &live, &failed)
+		var disk syscall.Statfs_t
+		if err := errors.Join(err, syscall.Statfs(p.cfg.DataDir, &disk)); err != nil {
+			p.log.Error("metrics", "err", err)
+			http.Error(rw, "failed", http.StatusInternalServerError)
+			return
+		}
+		up := int64(0)
+		if p.workerUp.Load() {
+			up = 1
+		}
+		for _, m := range []struct {
+			name, kind, help string
+			value            int64
+		}{
+			{"worker_up", "gauge", "Whether the worker answered last time.", up},
+			{"users", "gauge", "People who have signed in.", users},
+			{"apps", "gauge", "Apps that aren't deleted.", apps},
+			{"notifications_unsent", "gauge", "Notifications ntfy hasn't accepted yet.", unsent},
+			{"notifications_oldest_seconds", "gauge", "Age of the oldest unsent notification.", oldest},
+			{"deployments_live_total", "counter", "Deployments that went live.", live},
+			{"deployments_failed_total", "counter", "Deployments that failed.", failed},
+			{"disk_free_bytes", "gauge", "Free space for sources and the database.", int64(disk.Bavail) * disk.Bsize},
+			{"disk_size_bytes", "gauge", "Size of that disk.", int64(disk.Blocks) * disk.Bsize},
+		} {
+			fmt.Fprintf(rw, "# HELP apps_publisher_%[1]s %[2]s\n# TYPE apps_publisher_%[1]s %[3]s\napps_publisher_%[1]s %[4]d\n", m.name, m.help, m.kind, m.value)
+		}
+	})
+	return mux
+}

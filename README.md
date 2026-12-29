@@ -7,7 +7,7 @@ agents, each behind a shared login, without trusting the code they publish.
 |---|---|---|
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
 | `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use |
-| `publisher/` | The part outside it that decides who may do what | Not deployed yet. Missing: the console, sending notifications |
+| `publisher/` | The part outside it that decides who may do what | Not deployed yet |
 | `plugin/` | App templates (`plugin/templates`), later also a Claude Code plugin | Templates only |
 
 The Kubernetes manifests and the design are in a private repo.
@@ -73,7 +73,8 @@ and a change to it doesn't restart the worker.
 
 | Path | Login |
 |---|---|
-| `/mcp` | The proxy checks the OAuth token and sets `X-Apps-User-Id` and `X-Apps-User` |
+| `/`, the console | The proxy signs the browser in and sets `X-Apps-User-Id` and `X-Apps-User` |
+| `/mcp` | The proxy checks the OAuth token and sets the same two headers |
 | `/uploads/<id>`, `/downloads/<id>` | A token in a header, good for one request within 10 minutes |
 | `/.well-known/oauth-protected-resource` | None. Tells agents where to sign in |
 
@@ -83,6 +84,19 @@ request before it sets its own, and nothing else may be able to connect.
 An upload is only ever read as a stream (`internal/publisher/archive.go`). What
 agents are told about apps is in `internal/publisher/instructions.md`: keep it
 in step with what the worker does.
+
+What the operator wants to know (a first sign-in, a new or deleted app, a limit
+reached) goes to an ntfy topic. It is written to the database with the change
+itself, and sent again until ntfy accepts it.
+
+The operator's commands run in the publisher's container:
+
+```bash
+/publisher admin list
+/publisher admin stop <app>      # until release: the author can't start or change it
+/publisher admin release <app>
+/publisher admin delete <app>
+```
 
 ```bash
 cd publisher && go test ./...

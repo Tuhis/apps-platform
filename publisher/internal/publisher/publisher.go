@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 )
@@ -26,6 +27,13 @@ type Config struct {
 	Scope      string // what they ask it for
 	AppsDomain string // apps are <name>.<AppsDomain>
 	DataDir    string
+
+	CodeClientID     string // the OAuth client for Claude Code, for the console
+	CodeCallbackPort string // the port in that client's redirect address
+	WebClientID      string // the one for claude.ai and Claude Desktop
+
+	NtfyURL       string // a topic
+	NtfyTokenFile string
 
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
@@ -47,8 +55,11 @@ type Publisher struct {
 
 	receiving map[string]int // uploads at the same time, by user
 	running   sync.WaitGroup // deployments being followed
+	workerUp  atomic.Bool
 	poll      time.Duration
-	wait      time.Duration // how long the deploy tool waits
+	// How often to look for a notification to send. Failures slow it down.
+	notifyEvery time.Duration
+	wait        time.Duration // how long the deploy tool waits
 }
 
 func New(cfg Config, log *slog.Logger) (*Publisher, error) {
@@ -62,7 +73,7 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 		return nil, err
 	}
 	return &Publisher{cfg: cfg, log: log, db: db, worker: newWorkerClient(&cfg), busy: map[string]bool{},
-		receiving: map[string]int{}, poll: time.Second, wait: 55 * time.Second}, nil
+		receiving: map[string]int{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second}, nil
 }
 
 func (p *Publisher) Close() error { return p.db.Close() }
@@ -391,7 +402,11 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 	if _, err := changeable(ctx, p.db, u, app); err != nil {
 		return err
 	}
-	ctx = context.WithoutCancel(ctx)
+	return p.remove(context.WithoutCancel(ctx), u, app, fmt.Sprintf("%s deleted %s", u.Name, app))
+}
+
+// remove needs the app's lock.
+func (p *Publisher) remove(ctx context.Context, u User, app, message string) error {
 	// First on the worker: if the record can't be written after that, deleting
 	// again works.
 	if err := p.worker.delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
@@ -399,7 +414,7 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		for _, q := range []string{
-			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = 0 WHERE name = ?`,
+			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = 0, stopped = 0 WHERE name = ?`,
 			`DELETE FROM versions WHERE app = ?`,
 			`DELETE FROM uploads WHERE app = ?`,
 			`DELETE FROM downloads WHERE app = ?`,
@@ -408,11 +423,14 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 				return err
 			}
 		}
-		return p.audit(ctx, tx, u, app, "app.deleted", "", fmt.Sprintf("%s deleted %s", u.Name, app))
+		return p.audit(ctx, tx, u, app, "app.deleted", "", message)
 	}); err != nil {
 		return err
 	}
-	return p.prune(ctx, app)
+	if err := p.prune(ctx, app); !errors.Is(err, sql.ErrNoRows) { // only the worker knew it
+		return err
+	}
+	return nil
 }
 
 // RequestSecret returns the page where the owner types the value. It never
