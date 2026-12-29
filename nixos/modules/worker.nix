@@ -98,7 +98,8 @@ in
       ];
       preStart = ''
         install -d -m 0700 /data/worker
-        docker load -q < ${builderImage}
+        # Loading takes most of a minute on a slow disk, and the tag is a hash.
+        docker image inspect ${settings.BuilderImage} >/dev/null 2>&1 || docker load -q < ${builderImage}
       '';
       serviceConfig = {
         ExecStart = "${lib.getExe worker} -config /etc/apps/worker.json";

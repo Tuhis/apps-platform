@@ -151,6 +151,19 @@ in
     ''
       import json, re, shlex, time
 
+      # TEMPORARY: go on after a failure, to see them all in one run.
+      import contextlib
+      strict, failures = subtest, []
+
+      @contextlib.contextmanager
+      def subtest(name):
+          try:
+              with strict(name):
+                  yield
+          except Exception as e:
+              failures.append(name)
+              print("KG FAIL", name, repr(e)[:3000])
+
       start_all()
       client.wait_for_open_port(80, timeout=120)
       vm.wait_for_unit("apps-worker.service", timeout=180)
@@ -350,5 +363,6 @@ in
           vm.fail("docker inspect app-evil")
           assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["poll"]
           assert 'apps_worker_apps{state="running"} 1' in client.succeed("curl -s http://${vm}:9101/metrics")
+      assert not failures, "KG FAILED: " + str(failures)
     '';
 }
