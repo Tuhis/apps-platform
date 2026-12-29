@@ -217,6 +217,18 @@ in
           vm.fail(f"docker run --rm --network app-a {flags} -v /appdata/apps/a/data:/data probe dd if=/dev/zero of=/data/big bs=1M count=40")
           vm.succeed("dd if=/dev/zero of=/appdata/outside bs=1M count=100")
 
+      # Without it these succeed, so the refusals above are this table's doing.
+      with subtest("control: without the guard table, private addresses are open"):
+          vm.succeed("nft delete table inet apps-guard")
+          vm.succeed(in_app(port("${lan}", 80)), "curl -sf -m 4 http://${lan}/")
+
+      # What comin does when a deploy changes the rules, under running containers.
+      with subtest("a firewall reload restores it and keeps apps connected"):
+          vm.succeed("systemctl reload nftables")
+          vm.fail(in_app(port("${lan}", 80)))
+          vm.succeed(in_app("wget -q -O /dev/null http://${internet}/"))
+          vm.succeed("curl -s -o /dev/null -m 5 http://127.0.0.1:20001/")
+
       with subtest("disks survive a reboot, formatted once"):
           vm.succeed("sync")
           vm.shutdown()
