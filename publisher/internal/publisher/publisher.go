@@ -409,10 +409,20 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 func (p *Publisher) remove(ctx context.Context, u User, app, message string) error {
 	// First on the worker: if the record can't be written after that, deleting
 	// again works.
-	if err := p.worker.delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
+	err := p.worker.delete(ctx, app)
+	unknown := isStatus(err, http.StatusNotFound)
+	if err != nil && !unknown {
 		return told(err)
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if unknown {
+			var recorded bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM apps WHERE name = ? AND deleted IS NULL)`, app).Scan(&recorded); err != nil {
+				return err
+			} else if !recorded {
+				return refuse("there is no app called %q", app)
+			}
+		}
 		for _, q := range []string{
 			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = 0, stopped = 0 WHERE name = ?`,
 			`DELETE FROM versions WHERE app = ?`,

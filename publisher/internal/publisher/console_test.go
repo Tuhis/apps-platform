@@ -216,8 +216,10 @@ func TestOperatorStopsAnApp(t *testing.T) {
 		}
 	}
 	e.refused(anna, "get_logs", args{"app": "todo"}, "no app called")
-	if got := e.admin("POST", "/stop/nope"); !strings.Contains(got, "no app called") {
-		t.Fatal(got)
+	for _, path := range []string{"/stop/nope", "/release/nope", "/delete/nope", "/delete/todo"} { // todo is already deleted
+		if got := e.admin("POST", path); !strings.Contains(got, "no app called") {
+			t.Error(path, got)
+		}
 	}
 }
 
