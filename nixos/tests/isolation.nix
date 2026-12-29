@@ -245,7 +245,14 @@ in
           vm.succeed("findmnt -no OPTIONS /appdata | grep prjquota")
 
       with subtest("nothing listens beyond what is meant to"):
-          print(vm.succeed("ss -lntu"))
+          # Loopback aside: SSH, node-exporter and the DHCP client.
+          listening = vm.succeed("ss -lntuH | awk '{print $1, $5}'").split("\n")
+          public = {
+              (line.split()[0], line.rsplit(":", 1)[1])
+              for line in listening
+              if line and not line.split()[1].startswith(("127.", "[::1]"))
+          }
+          assert public == {("tcp", "22"), ("tcp", "9100"), ("udp", "68")}, str(public)
           assert "10.0.2.3" not in vm.succeed("resolvectl dns")
     '';
 }

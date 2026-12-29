@@ -33,7 +33,12 @@
     # The default matches every ethernet interface. Docker's belong to Docker.
     matchConfig.Name = "en* eth*";
   };
-  services.resolved.settings.Resolve.FallbackDNS = [ ];
+  services.resolved.settings.Resolve = {
+    FallbackDNS = [ ];
+    # Name discovery on the local network: two open ports nobody needs.
+    LLMNR = "false";
+    MulticastDNS = "false";
+  };
 
   # The clock comes from the hypervisor. NTP would need a hole in the outbound
   # policy, which allows only web ports and DNS.
