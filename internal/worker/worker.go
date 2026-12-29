@@ -220,7 +220,7 @@ func (w *Worker) Deploy(ctx context.Context, name string, version int, limits Li
 	if room, err := w.hasRoom(); err != nil {
 		return err
 	} else if !room {
-		return refuse(http.StatusInsufficientStorage, "the disk for apps' data is almost full")
+		return refuse(http.StatusInsufficientStorage, "the server's disks are almost full")
 	}
 	// Again in accept. This one spares the upload.
 	w.mu.Lock()
@@ -788,14 +788,16 @@ func (w *Worker) Housekeep(ctx context.Context) {
 	}
 }
 
-// settleAll tries again where going back to the old version failed.
+// settleAll tries again where something failed: going back to an old version, or
+// starting the one that should run. An app that crashes is Docker's to restart,
+// and counts as running meanwhile.
 func (w *Worker) settleAll(ctx context.Context) {
 	for _, a := range w.appStates() {
 		e, err := w.entry(a.Name)
-		if a.Pending == nil || err != nil || !e.op.TryLock() { // locked: being replaced now
+		if err != nil || !e.op.TryLock() { // locked: something is happening to it
 			continue
 		}
-		if w.get(e).Pending != nil {
+		if current, err := w.entry(a.Name); err == nil && current == e {
 			if err := w.settle(ctx, e); err != nil {
 				w.log.Error("recovering", "app", a.Name, "err", err)
 			}
@@ -819,12 +821,10 @@ func (w *Worker) sweepImages(ctx context.Context) error {
 	}
 	for _, t := range tags {
 		if !known[t] {
-			if err := w.docker.removeImage(ctx, t); err != nil {
-				return err
-			}
+			err = errors.Join(err, w.docker.removeImage(ctx, t))
 		}
 	}
-	return w.docker.pruneNameless(ctx)
+	return errors.Join(err, w.docker.pruneNameless(ctx))
 }
 
 func imageName(app string, version int) string { return fmt.Sprintf("apps/%s:%d", app, version) }

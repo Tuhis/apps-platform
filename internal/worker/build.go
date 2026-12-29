@@ -83,7 +83,8 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 		err = filter.finish()
 	}
 	pw.CloseWithError(err) // io.EOF if nil
-	if loadErr := <-loaded; err == nil {
+	// If Docker stopped reading, its reason is the interesting one.
+	if loadErr := <-loaded; err == nil || (loadErr != nil && errors.Is(err, io.ErrClosedPipe)) {
 		err = loadErr
 	}
 	if err != nil {

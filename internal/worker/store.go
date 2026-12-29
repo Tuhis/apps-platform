@@ -114,14 +114,21 @@ func (w *Worker) applyQuota(ctx context.Context, a *App, l Limits) error {
 	return w.quota(ctx, fmt.Sprintf("limit -p bhard=%dm ihard=%d %d", l.DataMB, 10000+100*l.DataMB, a.Project))
 }
 
-// hasRoom is about the whole disk. Copies and the trash are in no app's quota,
-// and on a full disk not even the apps' state could be saved.
+// hasRoom is about the whole disks. Copies and the trash are in no app's quota,
+// and on a full disk not even the apps' state could be saved. On the other one a
+// build needs its own space, and the image is there packed and unpacked.
 func (w *Worker) hasRoom() (bool, error) {
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(w.cfg.AppData, &fs); err != nil {
 		return false, err
 	}
-	return fs.Bavail >= fs.Blocks/10, nil
+	if fs.Bavail < fs.Blocks/10 {
+		return false, nil
+	}
+	if err := syscall.Statfs(w.cfg.Scratch, &fs); err != nil {
+		return false, err
+	}
+	return int64(fs.Bavail)*int64(fs.Bsize) >= w.cfg.BuildDisk+2*w.cfg.MaxImage, nil
 }
 
 func (w *Worker) quota(ctx context.Context, command string) error {

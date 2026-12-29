@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"path"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -25,14 +26,14 @@ type imageFilter struct {
 	max int64  // bytes in total
 	id  string // valid once copy has returned without an error
 
-	out      *tar.Writer
-	unpacked int64
-	files    int
-	blobs    map[string]blob // by digest
+	out   *tar.Writer
+	blobs map[string]blob // by digest
 }
 
 type blob struct {
-	json []byte // or nil, for a layer
+	json  []byte // or nil, for a layer
+	size  int64  // of a layer, unpacked
+	files int
 }
 
 var (
@@ -40,12 +41,16 @@ var (
 	blobRE   = regexp.MustCompile(`^blobs/sha256/[0-9a-f]{64}$`)
 )
 
-var errNoImage = errors.New("the build produced no image")
+var (
+	errNoImage      = errors.New("the build produced no image")
+	errTooManyFiles = fmt.Errorf("the image has more than %d files", maxFiles)
+)
 
 const (
 	maxMetadata = 1 << 20
-	maxEntries  = 500     // of the archive: Docker itself stops at 127 layers
-	maxFiles    = 500_000 // in all layers: empty ones take inodes too
+	maxEntries  = 500     // of the archive
+	maxLayers   = 127     // as Docker
+	maxFiles    = 500_000 // in all layers, directories included: they take inodes
 )
 
 // copy leaves out the end of the archive, so that Docker doesn't take the image
@@ -155,19 +160,21 @@ func (f *imageFilter) metadata(name string, size int64, body io.Reader) error {
 func (f *imageFilter) blob(digest string, body io.Reader) error {
 	hash := sha256.New()
 	r := bufio.NewReader(io.TeeReader(body, hash))
-	start, err := r.Peek(4)
+	start, err := r.Peek(262)
 	if err != nil && err != io.EOF {
 		return err
 	}
 	var b blob
-	if len(start) > 0 && start[0] == '{' {
+	// A layer's first file can have a name like {{this}}.
+	isTar := len(start) == 262 && string(start[257:]) == "ustar"
+	if len(start) > 0 && start[0] == '{' && !isTar {
 		if b.json, err = io.ReadAll(io.LimitReader(r, maxMetadata+1)); err != nil {
 			return err
 		}
 		if len(b.json) > maxMetadata {
 			return errors.New("metadata in the image is too large")
 		}
-	} else if err := f.layer(start, r); err != nil {
+	} else if b.size, b.files, err = f.layer(start[:min(4, len(start))], r); err != nil {
 		return err
 	}
 	if got := fmt.Sprintf("sha256:%x", hash.Sum(nil)); got != digest {
@@ -178,34 +185,51 @@ func (f *imageFilter) blob(digest string, body io.Reader) error {
 }
 
 // layer adds up what a layer unpacks to. Docker reads it with the same library.
-func (f *imageFilter) layer(start []byte, r io.Reader) error {
+func (f *imageFilter) layer(start []byte, r io.Reader) (size int64, files int, err error) {
 	// Docker recognizes compression by the first bytes. A tar starts with a
 	// file name, padded with zeros, and no such name looks compressed.
 	for _, c := range start {
 		if c != 0 && (c < ' ' || c > '~') {
-			return errors.New("compressed layer in the image")
+			return 0, 0, errors.New("compressed layer in the image")
 		}
 	}
 	if bytes.HasPrefix(start, []byte("BZh")) {
-		return errors.New("compressed layer in the image")
+		return 0, 0, errors.New("compressed layer in the image")
 	}
+	dirs := map[string]bool{".": true, "/": true}
 	for in := tar.NewReader(r); ; {
 		h, err := in.Next()
 		if err == io.EOF {
 			break
 		}
 		if err != nil {
-			return fmt.Errorf("reading a layer: %w", err)
+			return 0, 0, fmt.Errorf("reading a layer: %w", err)
 		}
-		if f.unpacked += h.Size; f.unpacked > f.max || f.unpacked < 0 {
-			return f.tooLarge()
+		if size += h.Size; size > f.max || size < 0 {
+			return 0, 0, f.tooLarge()
 		}
-		if f.files++; f.files > maxFiles {
-			return fmt.Errorf("the image has more than %d files", maxFiles)
+		// Unpacking also makes the directories that a name merely implies.
+		// Linux takes no longer names, and going through them takes time.
+		if len(h.Name) > 4096 || strings.Count(h.Name, "/") > 100 {
+			return 0, 0, fmt.Errorf("the image has a file whose path is too long: %.80q", h.Name)
+		}
+		name := path.Clean(h.Name)
+		if h.Typeflag != tar.TypeDir {
+			files++
+			name = path.Dir(name)
+		}
+		for ; !dirs[name]; name = path.Dir(name) {
+			dirs[name] = true
+			if files++; files > maxFiles {
+				break
+			}
+		}
+		if files > maxFiles {
+			return 0, 0, errTooManyFiles
 		}
 	}
-	_, err := io.Copy(io.Discard, r)
-	return err
+	_, err = io.Copy(io.Discard, r)
+	return size, files, err
 }
 
 // checkImage follows the index to the manifest and from there to the config and
@@ -213,6 +237,11 @@ func (f *imageFilter) layer(start []byte, r io.Reader) error {
 // among what it has, which is other apps' images.
 func (f *imageFilter) checkImage() error {
 	type descriptor struct{ Digest string }
+	var config struct {
+		RootFS struct {
+			DiffIDs []string `json:"diff_ids"`
+		}
+	}
 	var manifest struct {
 		Manifests []any
 		Config    descriptor
@@ -231,12 +260,35 @@ func (f *imageFilter) checkImage() error {
 	if manifest.Manifests != nil {
 		return errors.New("the manifest is not of a single image")
 	}
-	if f.blobs[manifest.Config.Digest].json == nil {
+	b = f.blobs[manifest.Config.Digest].json
+	if b == nil {
 		return errors.New("the image has no config")
 	}
-	for _, l := range manifest.Layers {
-		if b, ok := f.blobs[l.Digest]; !ok || b.json != nil {
+	if err := json.Unmarshal(b, &config); err != nil {
+		return fmt.Errorf("the image's config: %w", err)
+	}
+	if len(manifest.Layers) > maxLayers {
+		return fmt.Errorf("the image has more than %d layers", maxLayers)
+	}
+	// Docker unpacks a layer each time it is listed, unless it already has what
+	// the config says that it unpacks to. An uncompressed one is just that.
+	if len(config.RootFS.DiffIDs) != len(manifest.Layers) {
+		return errors.New("the image's config doesn't match its layers")
+	}
+	size, files := int64(0), 0
+	for i, l := range manifest.Layers {
+		b, ok := f.blobs[l.Digest]
+		if !ok || b.json != nil {
 			return fmt.Errorf("layer %.80q is not in the image", l.Digest)
+		}
+		if config.RootFS.DiffIDs[i] != l.Digest {
+			return errors.New("the image's config doesn't match its layers")
+		}
+		if size += b.size; size > f.max {
+			return f.tooLarge()
+		}
+		if files += b.files; files > maxFiles {
+			return errTooManyFiles
 		}
 	}
 	return nil

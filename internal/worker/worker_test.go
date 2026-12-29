@@ -71,21 +71,33 @@ func blobFile(body string) file { return file{"blobs/sha256/" + sha(body), body,
 
 // imageOf is what BuildKit writes for these layers.
 func imageOf(layers ...string) []file {
-	config := `{"architecture":"amd64"}`
-	manifest := `{"schemaVersion":2,"config":{"digest":"sha256:` + sha(config) + `"},"layers":[`
+	var ids []string
 	files := []file{{"blobs", "", tar.TypeDir}, {"blobs/sha256", "", tar.TypeDir}}
-	for i, l := range layers {
-		if i > 0 {
-			manifest += ","
+	seen := map[string]bool{}
+	for _, l := range layers {
+		ids = append(ids, sha(l))
+		if !seen[l] {
+			files = append(files, blobFile(l))
 		}
-		manifest += `{"digest":"sha256:` + sha(l) + `"}`
-		files = append(files, blobFile(l))
+		seen[l] = true
 	}
-	manifest += "]}"
+	return append(files, metadataOf(ids, ids)...)
+}
+
+func metadataOf(layers, diffs []string) []file {
+	list := func(ids []string, format string) string {
+		s := make([]string, len(ids))
+		for i, id := range ids {
+			s[i] = fmt.Sprintf(format, id)
+		}
+		return "[" + strings.Join(s, ",") + "]"
+	}
+	config := `{"architecture":"amd64","rootfs":{"type":"layers","diff_ids":` + list(diffs, `"sha256:%s"`) + `}}`
+	manifest := `{"schemaVersion":2,"config":{"digest":"sha256:` + sha(config) + `"},"layers":` + list(layers, `{"digest":"sha256:%s"}`) + `}`
 	index := `{"schemaVersion":2,"manifests":[{"mediaType":"application/vnd.docker.distribution.manifest.v2+json","digest":"sha256:` + sha(manifest) + `","annotations":{"org.opencontainers.image.created":"x"}}]}`
-	return append(files, blobFile(config), blobFile(manifest), file{"index.json", index, 0},
-		file{"manifest.json", `[{"Config":"blobs/sha256/x","RepoTags":null,"Layers":[]}]`, 0},
-		file{"oci-layout", `{"imageLayoutVersion":"1.0.0"}`, 0})
+	return []file{blobFile(config), blobFile(manifest), {"index.json", index, 0},
+		{"manifest.json", `[{"Config":"blobs/sha256/x","RepoTags":null,"Layers":[]}]`, 0},
+		{"oci-layout", `{"imageLayoutVersion":"1.0.0"}`, 0}}
 }
 
 func archive(files ...file) []byte {
@@ -134,6 +146,18 @@ func TestImageFilter(t *testing.T) {
 		files[manifestAt] = blobFile(manifest)
 		return files
 	}
+	half := string(archive(file{"half", strings.Repeat("x", 16<<10), 0}))
+	repeat := func(l string, n int) (layers []string) {
+		for range n {
+			layers = append(layers, l)
+		}
+		return layers
+	}
+	// 100 directories each, of which none is mentioned.
+	var deep []file
+	for i := range 6000 {
+		deep = append(deep, file{fmt.Sprint(i, strings.Repeat("/a", 99)), "", 0})
+	}
 	many := []file{}
 	for i := range 1000 {
 		many = append(many, blobFile(fmt.Sprintf(`{"%d":0}`, i)))
@@ -175,12 +199,21 @@ func TestImageFilter(t *testing.T) {
 		"larger than allowed":                {imageOf(string(archive(file{"big", strings.Repeat("x", 40<<10), 0}))), "larger than"},
 		"a sparse blob":                      {with(layerAt, sparse(good[layerAt].name, 1<<40)), "larger than"},
 		"a sparse file in a layer":           {imageOf(string(archive(sparse("big", 1<<40)))), "larger than"},
-		"a huge number of blobs":             {append(many, good...), "unexpected entry"},
+		"an empty layer twice":               {imageOf(string(archive()), layer, string(archive())), ""},
+		"a file that looks like JSON":        {imageOf(string(archive(file{"{{name}}/a", "x", 0}))), ""},
+		"one layer many times":               {imageOf(half, half), "larger than"},
+		"too many layers":                    {imageOf(repeat(string(archive()), 128)...), "more than 127 layers"},
+		"many directories in one name":       {imageOf(string(archive(deep...))), "more than 500000 files"},
+		"a very long name":                   {imageOf(string(archive(file{strings.Repeat("a/", 3_000) + "f", "", 0}))), "too long"},
+		"another app's files": {append([]file{blobFile(layer)}, metadataOf([]string{sha(layer)}, []string{sha("other")})...),
+			"doesn't match"},
+		"an unmentioned layer":   {append([]file{blobFile(layer)}, metadataOf([]string{sha(layer)}, nil)...), "doesn't match"},
+		"a huge number of blobs": {append(many, good...), "unexpected entry"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := &imageFilter{max: 30 << 10}
-			if name == "a huge number of blobs" {
-				f.max = 10 << 20
+			if name == "a huge number of blobs" || name == "many directories in one name" {
+				f.max = 100 << 20
 			}
 			var out bytes.Buffer
 			err := f.copy(&out, bytes.NewReader(archive(c.files...)))
@@ -530,6 +563,24 @@ func TestFailedUndoKeepsTheData(t *testing.T) {
 	if got := note(t, w); got != "precious" {
 		t.Errorf("the data is %q", got)
 	}
+	if fake.running != "one" {
+		t.Errorf("%q runs", fake.running)
+	}
+}
+
+// Docker refuses once to start the old version again.
+func TestAppThatShouldRunIsStartedAgain(t *testing.T) {
+	w, fake, _ := testWorker(t, nil)
+	e, _ := w.entry("poll")
+	fake.set("/containers/create")
+	e.op.Lock()
+	w.switchTo(t.Context(), e, 2)
+	e.op.Unlock()
+	if a := w.get(e); fake.running != "" || a.Pending != nil {
+		t.Fatalf("%q runs, %+v", fake.running, a)
+	}
+	fake.set("")
+	w.settleAll(t.Context())
 	if fake.running != "one" {
 		t.Errorf("%q runs", fake.running)
 	}

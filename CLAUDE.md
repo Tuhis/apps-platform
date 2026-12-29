@@ -13,9 +13,9 @@ app. This file holds only the rules.
   apps and the private network. A change must not weaken a layer listed in the
   README because another layer would still hold.
 - **The isolation test decides.** A new way in or out of a container needs a
-  case in `nixos/tests/isolation.nix`, with each refusal paired with the same
-  request succeeding from somewhere it should. Never loosen the test to make
-  a change pass.
+  case in `nixos/tests/isolation.nix`, or in `worker.nix` if it needs the
+  worker, with each refusal paired with the same request succeeding from
+  somewhere it should. Never loosen the test to make a change pass.
 - **Bug fixes are test-first** where a test can reach the bug: watch it fail,
   then fix it.
 - **CI runs on GitHub-hosted runners only**, never self-hosted ones: anyone
