@@ -77,9 +77,16 @@ func TestConsoleSecrets(t *testing.T) {
 
 	e.worker.logs = "needs another"
 	status, text = e.browse(anna, "POST", "/apps/todo/secrets/OTHER", url.Values{"value": {"1"}}, nil)
-	if status != 400 || !strings.Contains(text, "may not have started") || !strings.Contains(text, "&lt;b&gt;exited") {
+	if status != 400 || !strings.Contains(text, "OTHER may not have been saved, or todo didn&#39;t start with it") || !strings.Contains(text, "&lt;b&gt;exited") {
 		t.Fatal(status, text)
 	}
+
+	// The worker answers the same when it saved nothing.
+	e.worker.logs = "disk full"
+	if _, text := e.browse(anna, "POST", "/apps/todo/secrets/KEY", url.Values{"value": {"new"}}, nil); !strings.Contains(text, "may not have been saved") || strings.Contains(text, "KEY was changed") {
+		t.Fatal(text)
+	}
+	e.worker.logs = ""
 
 	if _, text := e.browse(anna, "POST", "/apps/todo/secrets/KEY", url.Values{"remove": {"1"}}, nil); !strings.Contains(text, "KEY is removed.") {
 		t.Fatal(text)

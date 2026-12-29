@@ -215,15 +215,20 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 	if value == nil {
 		event = "secret.removed"
 	}
-	// Recorded first, because the worker keeps the change even if the app
-	// then doesn't start.
+	// Recorded first: the worker may keep the change even if it answers with an
+	// error, and an attempt too many in the audit log does no harm.
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.audit(ctx, tx, u, app, event, name, "") }); err != nil {
 		return err
 	}
 	err = p.worker.setSecret(ctx, app, name, value)
 	var w *workerError
 	if errors.As(err, &w) && w.status >= 500 {
-		return &userError{text: fmt.Sprintf("%s was changed, but %s may not have started with it. Look at its log", name, app), output: w.text}
+		// The worker answers the same whether it failed before or after saving.
+		change := "saved"
+		if value == nil {
+			change = "removed"
+		}
+		return &userError{text: fmt.Sprintf("%s may not have been %s, or %s didn't start with it. Look at the reason below, and try again if in doubt", name, change, app), output: w.text}
 	}
 	return told(err)
 }

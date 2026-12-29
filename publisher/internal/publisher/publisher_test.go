@@ -155,6 +155,10 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case "POST stop", "POST start":
 		a.stopped = parts[2] == "stop"
 	case "PUT secrets":
+		if f.logs == "disk full" {
+			fail(500, "no space left")
+			return
+		}
 		b, _ := io.ReadAll(r.Body)
 		a.secrets[parts[3]] = string(b)
 		if f.logs == "needs another" {
