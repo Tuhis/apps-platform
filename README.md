@@ -6,8 +6,8 @@ agents, each behind a shared login, without trusting the code they publish.
 | Directory | What it is | State |
 |---|---|---|
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
-| `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use, by nobody yet |
-| `cmd/publisher` | The part outside it that decides who may do what | Planned |
+| `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use |
+| `publisher/` | The part outside it that decides who may do what | Not deployed yet. Missing: the console, sending notifications |
 | `plugin/` | App templates (`plugin/templates`), later also a Claude Code plugin | Templates only |
 
 The Kubernetes manifests and the design are in a private repo.
@@ -60,3 +60,33 @@ refused because the disk is almost full, that is the first place to look.
 go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM
 ```
+
+## The publisher
+
+Friends' agents talk to it over MCP. It decides who owns which app, keeps the
+source of the newest versions, records who did what, and gives the worker its
+orders. It runs outside the VM and doesn't trust it: what the worker
+answers is cut to size, cleaned, and shown to agents as untrusted text.
+
+It is a Go module of its own, so that its dependencies stay out of the worker
+and a change to it doesn't restart the worker.
+
+| Path | Login |
+|---|---|
+| `/mcp` | The proxy checks the OAuth token and sets `X-Apps-User-Id` and `X-Apps-User` |
+| `/uploads/<id>`, `/downloads/<id>` | A token in a header, good for one request within 10 minutes |
+| `/.well-known/oauth-protected-resource` | None. Tells agents where to sign in |
+
+**It trusts those two headers.** The proxy in front must remove them from every
+request before it sets its own, and nothing else may be able to connect.
+
+An upload is only ever read as a stream (`internal/publisher/archive.go`). What
+agents are told about apps is in `internal/publisher/instructions.md`: keep it
+in step with what the worker does.
+
+```bash
+cd publisher && go test ./...
+```
+
+Settings are environment variables: see `main.go`. The `publisher` workflow
+pushes `ghcr.io/tuhis/apps-publisher`.

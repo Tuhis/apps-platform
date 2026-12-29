@@ -1,0 +1,35 @@
+package publisher
+
+import (
+	"encoding/json"
+	"net/http"
+	"time"
+)
+
+// Handler serves everything the proxy sends here. What needs a login checks
+// for one itself, whichever route the request came by.
+func (p *Publisher) Handler() http.Handler {
+	mux := http.NewServeMux()
+	mux.Handle("/mcp", p.mcpHandler())
+	mux.HandleFunc("GET "+metadataPath, p.metadataHandler)
+	mux.HandleFunc("GET "+metadataPath+"/mcp", p.metadataHandler)
+	mux.HandleFunc("PUT /uploads/{id}", p.uploadHandler)
+	mux.HandleFunc("GET /downloads/{id}", p.downloadHandler)
+	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		h := rw.Header()
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Cache-Control", "no-store")
+		mux.ServeHTTP(rw, r)
+	})
+}
+
+func writeJSON(rw http.ResponseWriter, v any) {
+	rw.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(rw).Encode(v)
+}
+
+// Server has no overall timeout: uploads set their own, and a deploy call
+// waits for a minute.
+func Server(addr string, h http.Handler) *http.Server {
+	return &http.Server{Addr: addr, Handler: h, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: 64 << 10}
+}
