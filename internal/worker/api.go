@@ -172,7 +172,7 @@ type appStatus struct {
 func (w *Worker) list() []appStatus {
 	all := []appStatus{}
 	for _, a := range w.appStates() {
-		s := appStatus{Name: a.Name, State: state(a), Current: a.Current, Last: a.Last, Limits: a.Limits, Versions: []int{}, Secrets: []string{}}
+		s := appStatus{Name: a.Name, State: state(a), Current: a.Current, Last: a.Last, Limits: a.limits(w.cfg.DefaultLimits), Versions: []int{}, Secrets: []string{}}
 		for n := range a.Versions {
 			s.Versions = append(s.Versions, n)
 		}

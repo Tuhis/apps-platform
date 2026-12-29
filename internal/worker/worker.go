@@ -44,6 +44,7 @@ type Deployment struct {
 	Error   string `json:"error,omitempty"`
 	Log     string `json:"log,omitempty"`    // the build's output
 	Output  string `json:"output,omitempty"` // the app's, if it didn't start
+	limits  Limits
 	log     *lockedTail
 }
 
@@ -106,6 +107,9 @@ func (w *Worker) Recover(ctx context.Context) {
 			w.log.Error("recovering", "app", a.Name, "err", err)
 		}
 	}
+	if err := w.sweepImages(ctx); err != nil {
+		w.log.Error("removing old images", "err", err)
+	}
 	w.emptyTrash()
 }
 
@@ -116,7 +120,14 @@ func (w *Worker) recoverApp(ctx context.Context, name string) error {
 	}
 	e.op.Lock()
 	defer e.op.Unlock()
+	return w.settle(ctx, e)
+}
+
+// settle finishes what was interrupted and makes the container what the state
+// says. Call it with the app's lock held.
+func (w *Worker) settle(ctx context.Context, e *entry) error {
 	a := w.get(e)
+	name := a.Name
 	if a.Pending != nil {
 		w.log.Warn("undoing an interrupted deploy", "app", name, "version", a.Pending.Version)
 		if err := w.undo(ctx, e, a.Pending); err != nil {
@@ -206,6 +217,18 @@ func (w *Worker) Deploy(ctx context.Context, name string, version int, limits Li
 	if err := limits.within(w.cfg.MaxLimits); err != nil {
 		return refuse(http.StatusBadRequest, "%v", err)
 	}
+	if room, err := w.hasRoom(); err != nil {
+		return err
+	} else if !room {
+		return refuse(http.StatusInsufficientStorage, "the disk for apps' data is almost full")
+	}
+	// Again in accept. This one spares the upload.
+	w.mu.Lock()
+	err := w.mayDeploy(w.apps[name], version)
+	w.mu.Unlock()
+	if err != nil {
+		return err
+	}
 
 	f, err := os.CreateTemp(filepath.Join(w.cfg.Scratch, "uploads"), name+"-*")
 	if err != nil {
@@ -241,12 +264,27 @@ func (w *Worker) Deploy(ctx context.Context, name string, version int, limits Li
 	return nil
 }
 
+func (w *Worker) mayDeploy(e *entry, version int) error {
+	switch {
+	case e == nil:
+		return nil
+	case e.deploy != nil && !e.deploy.done():
+		return refuse(http.StatusConflict, "version %d is still being deployed", e.deploy.Version)
+	case version <= e.app.Last:
+		return refuse(http.StatusConflict, "version %d is not newer than %d", version, e.app.Last)
+	}
+	return nil
+}
+
 // accept registers the deployment, and the app if it is new.
 func (w *Worker) accept(ctx context.Context, name string, version int, limits Limits) (*entry, *Deployment, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	d := &Deployment{Version: version, State: "queued", log: &lockedTail{tail: tail{max: int(w.cfg.MaxLog)}}}
+	d := &Deployment{Version: version, State: "queued", limits: limits, log: &lockedTail{tail: tail{max: int(w.cfg.MaxLog)}}}
 	e := w.apps[name]
+	if err := w.mayDeploy(e, version); err != nil {
+		return nil, nil, err
+	}
 	if e == nil {
 		port, err := w.freePort()
 		if err != nil {
@@ -256,17 +294,13 @@ func (w *Worker) accept(ctx context.Context, name string, version int, limits Li
 		if err != nil {
 			return nil, nil, err
 		}
-		e = &entry{app: App{Name: name, Port: port, Project: project, Limits: limits, Versions: map[int]*Version{}}}
-		if err := w.create(ctx, &e.app); err != nil {
+		e = &entry{app: App{Name: name, Port: port, Project: project, Versions: map[int]*Version{}}}
+		if err := w.create(ctx, &e.app, limits); err != nil {
 			return nil, nil, err
 		}
-	} else if e.deploy != nil && !e.deploy.done() {
-		return nil, nil, refuse(http.StatusConflict, "version %d is still being deployed", e.deploy.Version)
-	} else if version <= e.app.Last {
-		return nil, nil, refuse(http.StatusConflict, "version %d is not newer than %d", version, e.app.Last)
 	}
 	next := copyApp(e.app)
-	next.Last, next.Limits = version, limits
+	next.Last = version
 	if err := w.save(&next); err != nil {
 		return nil, nil, err
 	}
@@ -304,41 +338,60 @@ func (w *Worker) deploy(ctx context.Context, e *entry, d *Deployment, archive st
 
 func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, archive string) error {
 	name := w.get(e).Name
-	w.builds.Lock()
-	w.setState(d, "building")
-	image, err := w.build(ctx, archive, d.log)
-	w.builds.Unlock()
+	image := imageName(name, d.Version)
+	id, err := func() (string, error) {
+		w.builds.Lock()
+		defer w.builds.Unlock()
+		w.setState(d, "building")
+		id, err := w.build(ctx, archive, d.log)
+		if err == nil {
+			// From here on it is only removed by this name: another app may
+			// have the very same image.
+			err = w.docker.tag(ctx, id, "apps/"+name, strconv.Itoa(d.Version))
+		}
+		if err != nil {
+			if err := w.docker.pruneNameless(ctx); err != nil {
+				w.log.Warn("removing a failed image", "app", name, "err", err)
+			}
+		}
+		return id, err
+	}()
 	if err != nil {
 		return err
 	}
 
-	e.op.Lock()
-	defer e.op.Unlock()
-	if current, err := w.entry(name); err != nil || current != e {
-		w.docker.removeImage(ctx, image)
+	registered := false
+	err = w.locked(ctx, name, func(current *entry, _ App) error {
+		if current != e {
+			return errNoApp
+		}
+		w.setState(d, "starting")
+		if err := w.update(e, func(a *App) {
+			a.Versions[d.Version] = &Version{Image: id, Built: time.Now().UTC(), Limits: d.limits}
+		}); err != nil {
+			return err
+		}
+		registered = true
+		output, err := w.switchTo(ctx, e, d.Version)
+		if err != nil {
+			w.mu.Lock()
+			d.Output = output
+			w.mu.Unlock()
+			w.forget(ctx, e, d.Version)
+			return err
+		}
+		w.prune(ctx, e)
+		return nil
+	})
+	if err != nil && !registered {
+		if err := w.docker.removeImage(ctx, image); err != nil {
+			w.log.Warn("removing an image", "app", name, "version", d.Version, "err", err)
+		}
+	}
+	if errors.Is(err, errNoApp) {
 		return errors.New("the app was deleted meanwhile")
 	}
-	w.setState(d, "starting")
-	if err := w.docker.tag(ctx, image, "apps/"+name, strconv.Itoa(d.Version)); err != nil {
-		return err
-	}
-	if err := w.update(e, func(a *App) { a.Versions[d.Version] = &Version{Image: image, Built: time.Now().UTC()} }); err != nil {
-		return err
-	}
-	a := w.get(e)
-	if err := w.applyQuota(ctx, &a); err != nil {
-		return err
-	}
-	output, err := w.switchTo(ctx, e, d.Version)
-	if err != nil {
-		w.mu.Lock()
-		d.Output = output
-		w.mu.Unlock()
-		w.forget(ctx, e, d.Version)
-		return err
-	}
-	w.prune(ctx, e)
-	return nil
+	return err
 }
 
 func (w *Worker) setState(d *Deployment, state string) {
@@ -370,7 +423,11 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		if err := w.update(e, func(a *App) { a.Pending.Snapshot = true }); err != nil {
 			return err
 		}
-		if err := w.start(ctx, w.get(e), version); err != nil {
+		a = w.get(e)
+		if err := w.applyQuota(ctx, &a, a.Versions[version].Limits); err != nil {
+			return err
+		}
+		if err := w.start(ctx, a, version); err != nil {
 			return err
 		}
 		return w.waitReady(ctx, w.get(e))
@@ -446,7 +503,7 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 	for k, value := range secrets {
 		env = append(env, k+"="+value)
 	}
-	memory := a.Limits.MemoryMB << 20
+	memory := v.Limits.MemoryMB << 20
 	err = w.docker.call(ctx, "POST", "/containers/create?name="+name, m{
 		"Image":        v.Image,
 		"Hostname":     a.Name,
@@ -461,7 +518,7 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 			"SecurityOpt":    list{"no-new-privileges"},
 			"Memory":         memory,
 			"MemorySwap":     memory,
-			"NanoCpus":       a.Limits.MilliCPU * 1e6,
+			"NanoCpus":       v.Limits.MilliCPU * 1e6,
 			"PidsLimit":      256,
 			"Tmpfs":          m{"/tmp": "size=64m,mode=1777"},
 			"Binds":          list{w.dataDir(a.Name) + ":/data", w.cfg.ResolvConf + ":/etc/resolv.conf:ro"},
@@ -499,7 +556,7 @@ func (w *Worker) waitReady(ctx context.Context, a App) error {
 			return err
 		}
 		if c.State.OOMKilled {
-			return fmt.Errorf("the app ran out of memory (%d MB) while starting", a.Limits.MemoryMB)
+			return fmt.Errorf("the app ran out of memory while starting")
 		}
 		if c.RestartCount > 0 || !c.State.Running {
 			return fmt.Errorf("the app exited while starting, with code %d", c.State.ExitCode)
@@ -531,13 +588,19 @@ func (w *Worker) prune(ctx context.Context, e *entry) {
 	}
 }
 
+// forget drops a version, except one whose undoing is not finished: its copy of
+// the data is still needed.
 func (w *Worker) forget(ctx context.Context, e *entry, version int) {
-	name := w.get(e).Name
+	a := w.get(e)
+	name := a.Name
+	if a.Pending != nil && a.Pending.Version == version {
+		return
+	}
 	if err := w.update(e, func(a *App) { delete(a.Versions, version) }); err != nil {
 		w.log.Error("forgetting a version", "app", name, "version", version, "err", err)
 		return
 	}
-	if err := w.docker.removeImage(ctx, fmt.Sprintf("apps/%s:%d", name, version)); err != nil {
+	if err := w.docker.removeImage(ctx, imageName(name, version)); err != nil {
 		w.log.Warn("removing an image", "app", name, "version", version, "err", err)
 	}
 	if err := os.RemoveAll(w.snapshotDir(name, version)); err != nil {
@@ -545,8 +608,20 @@ func (w *Worker) forget(ctx context.Context, e *entry, version int) {
 	}
 }
 
-// locked runs change while nothing else touches the app.
-func (w *Worker) locked(name string, change func(e *entry, a App) error) error {
+// locked runs change while nothing else touches the app, and only once nothing
+// interrupted is left.
+func (w *Worker) locked(ctx context.Context, name string, change func(e *entry, a App) error) error {
+	return w.lockedAsItIs(name, func(e *entry, a App) error {
+		if a.Pending != nil {
+			if err := w.settle(ctx, e); err != nil {
+				return fmt.Errorf("undoing an interrupted deploy: %w", err)
+			}
+		}
+		return change(e, w.get(e))
+	})
+}
+
+func (w *Worker) lockedAsItIs(name string, change func(e *entry, a App) error) error {
 	e, err := w.entry(name)
 	if err != nil {
 		return err
@@ -561,7 +636,7 @@ func (w *Worker) locked(name string, change func(e *entry, a App) error) error {
 
 // Rollback runs an earlier version on the data as it is now.
 func (w *Worker) Rollback(ctx context.Context, name string, version int) (output string, err error) {
-	err = w.locked(name, func(e *entry, a App) error {
+	err = w.locked(ctx, name, func(e *entry, a App) error {
 		if a.Versions[version] == nil {
 			return refuse(http.StatusNotFound, "version %d is no longer here", version)
 		}
@@ -575,7 +650,7 @@ func (w *Worker) Rollback(ctx context.Context, name string, version int) (output
 }
 
 func (w *Worker) Stop(ctx context.Context, name string) error {
-	err := w.locked(name, func(e *entry, a App) error {
+	err := w.lockedAsItIs(name, func(e *entry, a App) error {
 		if err := w.update(e, func(a *App) { a.Stopped = true }); err != nil {
 			return err
 		}
@@ -588,7 +663,7 @@ func (w *Worker) Stop(ctx context.Context, name string) error {
 }
 
 func (w *Worker) Start(ctx context.Context, name string) error {
-	err := w.locked(name, func(e *entry, a App) error {
+	err := w.locked(ctx, name, func(e *entry, a App) error {
 		if a.Current == 0 {
 			return refuse(http.StatusConflict, "the app has no version that works")
 		}
@@ -612,7 +687,7 @@ func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string)
 	if value != nil && (int64(len(*value)) > w.cfg.MaxSecret || strings.ContainsRune(*value, 0)) {
 		return refuse(http.StatusBadRequest, "bad secret value: at most %d bytes, without NUL", w.cfg.MaxSecret)
 	}
-	return w.locked(name, func(e *entry, a App) error {
+	return w.locked(ctx, name, func(e *entry, a App) error {
 		secrets, err := w.secrets(name)
 		if err != nil {
 			return err
@@ -643,7 +718,7 @@ func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string)
 
 // Delete stops an app and moves its data to the trash.
 func (w *Worker) Delete(ctx context.Context, name string) error {
-	err := w.locked(name, func(e *entry, a App) error {
+	err := w.lockedAsItIs(name, func(e *entry, a App) error {
 		if err := w.docker.remove(ctx, containerName(name)); err != nil {
 			return err
 		}
@@ -658,7 +733,7 @@ func (w *Worker) Delete(ctx context.Context, name string) error {
 		delete(w.apps, name)
 		w.mu.Unlock()
 		for n := range a.Versions {
-			if err := w.docker.removeImage(ctx, fmt.Sprintf("apps/%s:%d", name, n)); err != nil {
+			if err := w.docker.removeImage(ctx, imageName(name, n)); err != nil {
 				w.log.Warn("removing an image", "app", name, "version", n, "err", err)
 			}
 		}
@@ -708,9 +783,51 @@ func (w *Worker) Housekeep(ctx context.Context) {
 				w.log.Error("routing", "err", err)
 			}
 			w.emptyTrash()
+			w.settleAll(ctx)
 		}
 	}
 }
+
+// settleAll tries again where going back to the old version failed.
+func (w *Worker) settleAll(ctx context.Context) {
+	for _, a := range w.appStates() {
+		e, err := w.entry(a.Name)
+		if a.Pending == nil || err != nil || !e.op.TryLock() { // locked: being replaced now
+			continue
+		}
+		if w.get(e).Pending != nil {
+			if err := w.settle(ctx, e); err != nil {
+				w.log.Error("recovering", "app", a.Name, "err", err)
+			}
+		}
+		e.op.Unlock()
+	}
+}
+
+// sweepImages removes what a build or a worker that died has left. Call it when
+// no build is running.
+func (w *Worker) sweepImages(ctx context.Context) error {
+	known := map[string]bool{}
+	for _, a := range w.appStates() {
+		for n := range a.Versions {
+			known[imageName(a.Name, n)] = true
+		}
+	}
+	tags, err := w.docker.appImages(ctx)
+	if err != nil {
+		return err
+	}
+	for _, t := range tags {
+		if !known[t] {
+			if err := w.docker.removeImage(ctx, t); err != nil {
+				return err
+			}
+		}
+	}
+	return w.docker.pruneNameless(ctx)
+}
+
+func imageName(app string, version int) string { return fmt.Sprintf("apps/%s:%d", app, version) }
 
 // Export writes the app's data to out as a tar archive.
 func (w *Worker) Export(ctx context.Context, name string, begin func() io.Writer) error {
@@ -719,7 +836,7 @@ func (w *Worker) Export(ctx context.Context, name string, begin func() io.Writer
 		return err
 	}
 	defer os.RemoveAll(tmp)
-	err = w.locked(name, func(e *entry, a App) error {
+	err = w.locked(ctx, name, func(e *entry, a App) error {
 		// Frozen while it is copied: the copy is then one moment, and the app
 		// can't swap a directory for a link to someone else's under cp. The
 		// copy takes no time, so nobody notices.
@@ -728,12 +845,14 @@ func (w *Worker) Export(ctx context.Context, name string, begin func() io.Writer
 			return err
 		}
 		if err == nil && c.State.Running {
+			// Also if the caller has hung up: it must not stay frozen.
+			ctx := context.WithoutCancel(ctx)
 			path := "/containers/" + containerName(name)
 			if err := w.docker.call(ctx, "POST", path+"/pause", nil, nil); err != nil {
 				return err
 			}
 			defer func() {
-				if err := w.docker.call(context.WithoutCancel(ctx), "POST", path+"/unpause", nil, nil); err != nil {
+				if err := w.docker.call(ctx, "POST", path+"/unpause", nil, nil); err != nil {
 					w.log.Error("unpausing", "app", name, "err", err)
 				}
 			}()
@@ -743,7 +862,16 @@ func (w *Worker) Export(ctx context.Context, name string, begin func() io.Writer
 	if err != nil {
 		return err
 	}
-	return writeTar(begin(), tmp)
+	// A file can claim any size without using the quota.
+	size, err := writeTar(nil, tmp)
+	if err != nil {
+		return err
+	}
+	if max := w.cfg.MaxLimits.DataMB; size > max<<20 {
+		return refuse(http.StatusConflict, "the files add up to more than %d MB, holes included", max)
+	}
+	_, err = writeTar(begin(), tmp)
+	return err
 }
 
 type lockedTail struct {

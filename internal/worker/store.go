@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"strconv"
+	"syscall"
 	"time"
 )
 
@@ -26,7 +27,6 @@ type App struct {
 	Name     string           `json:"name"`
 	Port     int              `json:"port"`    // on the VM's loopback
 	Project  int              `json:"project"` // XFS project ID of its data
-	Limits   Limits           `json:"limits"`
 	Current  int              `json:"current"` // the version that runs, 0 for none
 	Stopped  bool             `json:"stopped"`
 	Last     int              `json:"last"` // the highest version ever deployed
@@ -35,16 +35,27 @@ type App struct {
 }
 
 type Version struct {
-	Image string    `json:"image"` // the digest: names are never trusted
-	Built time.Time `json:"built"`
-	Live  bool      `json:"live"` // it has run and answered
+	Image  string    `json:"image"` // the digest: names are never trusted
+	Built  time.Time `json:"built"`
+	Limits Limits    `json:"limits"`
+	Live   bool      `json:"live"` // it has run and answered
 }
 
-// Pending is set while the running version is being replaced. Found at start,
-// it means that the worker died halfway, and what it did is undone.
+// Pending is set while the running version is being replaced. If it is there
+// when nothing is replacing it, the worker died halfway or couldn't go back.
+// Then nothing else happens to the app before that is undone (settle), and the
+// copy of the data must stay: it may be the only one.
 type Pending struct {
 	Version  int  `json:"version"`
 	Snapshot bool `json:"snapshot"` // the copy of the data is complete
+}
+
+// limits of the version that should run. A new version's take effect with it.
+func (a *App) limits(none Limits) Limits {
+	if v := a.Versions[a.Current]; v != nil {
+		return v.Limits
+	}
+	return none
 }
 
 func (w *Worker) appDir(name string) string { return filepath.Join(w.cfg.AppData, "apps", name) }
@@ -79,7 +90,7 @@ func (w *Worker) loadApps() (map[string]*App, error) {
 }
 
 // create makes the directories of a new app, with its quota.
-func (w *Worker) create(ctx context.Context, a *App) error {
+func (w *Worker) create(ctx context.Context, a *App, limits Limits) error {
 	if err := os.MkdirAll(w.appDir(a.Name), 0o700); err != nil {
 		return err
 	}
@@ -95,12 +106,22 @@ func (w *Worker) create(ctx context.Context, a *App) error {
 	if err := w.quota(ctx, fmt.Sprintf("project -s -p %s %d", data, a.Project)); err != nil {
 		return err
 	}
-	return w.applyQuota(ctx, a)
+	return w.applyQuota(ctx, a, limits)
 }
 
-func (w *Worker) applyQuota(ctx context.Context, a *App) error {
+func (w *Worker) applyQuota(ctx context.Context, a *App, l Limits) error {
 	// Files are limited too: empty ones take no blocks.
-	return w.quota(ctx, fmt.Sprintf("limit -p bhard=%dm ihard=%d %d", a.Limits.DataMB, 10000+100*a.Limits.DataMB, a.Project))
+	return w.quota(ctx, fmt.Sprintf("limit -p bhard=%dm ihard=%d %d", l.DataMB, 10000+100*l.DataMB, a.Project))
+}
+
+// hasRoom is about the whole disk. Copies and the trash are in no app's quota,
+// and on a full disk not even the apps' state could be saved.
+func (w *Worker) hasRoom() (bool, error) {
+	var fs syscall.Statfs_t
+	if err := syscall.Statfs(w.cfg.AppData, &fs); err != nil {
+		return false, err
+	}
+	return fs.Bavail >= fs.Blocks/10, nil
 }
 
 func (w *Worker) quota(ctx context.Context, command string) error {
@@ -139,7 +160,16 @@ func (w *Worker) snapshot(ctx context.Context, a *App, version int) error {
 	return clone(ctx, w.dataDir(a.Name), dir)
 }
 
+// restore can be repeated until it succeeds: the copy stays.
 func (w *Worker) restore(ctx context.Context, a *App, version int) error {
+	copied := w.snapshotDir(a.Name, version)
+	if _, err := os.Stat(copied); err != nil {
+		return err // before anything is removed
+	}
+	// The old data may be more than the limit allows, if that was lowered.
+	if err := w.quota(ctx, fmt.Sprintf("limit -p bhard=0 ihard=0 %d", a.Project)); err != nil {
+		return err
+	}
 	// The directory itself stays: its project ID is what enforces the quota.
 	data := w.dataDir(a.Name)
 	entries, err := os.ReadDir(data)
@@ -151,7 +181,10 @@ func (w *Worker) restore(ctx context.Context, a *App, version int) error {
 			return err
 		}
 	}
-	return clone(ctx, w.snapshotDir(a.Name, version), data)
+	if err := clone(ctx, copied, data); err != nil {
+		return err
+	}
+	return w.applyQuota(ctx, a, a.limits(w.cfg.DefaultLimits))
 }
 
 func (w *Worker) secrets(app string) (map[string]string, error) {
@@ -209,7 +242,16 @@ func writeFile(path string, b []byte, mode os.FileMode) error {
 	if err := f.Close(); err != nil {
 		return err
 	}
-	return os.Rename(f.Name(), path)
+	if err := os.Rename(f.Name(), path); err != nil {
+		return err
+	}
+	// Or the new name could be lost in a power cut.
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
+	return dir.Sync()
 }
 
 func run(ctx context.Context, name string, args ...string) error {

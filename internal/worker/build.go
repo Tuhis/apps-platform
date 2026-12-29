@@ -14,6 +14,7 @@ import (
 const buildContainer = "apps-build"
 
 // build turns an uploaded archive into an image in Docker and returns its ID.
+// The image has no name yet. Without one, sweepImages removes it.
 //
 // BuildKit itself runs in a gVisor container that lives for one build: friends'
 // build steps get the same sandbox, firewall and limits as their apps. It gets
@@ -66,35 +67,27 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 		}
 		loaded <- err
 	}()
-	filterErr := filter.copy(pw, image)
-	if filterErr == nil {
-		// Padding after the archive, or a flood.
-		if n, _ := io.CopyN(io.Discard, image, 1<<20); n == 1<<20 {
-			filterErr = errors.New("data after the image")
-		}
-	}
-	if filterErr != nil {
-		cancelled := ctx.Err()
-		pw.CloseWithError(filterErr)
+	err = filter.copy(pw, image)
+	timeout := errors.Is(ctx.Err(), context.DeadlineExceeded)
+	if err != nil {
 		w.docker.remove(context.WithoutCancel(ctx), buildContainer)
-		<-loaded
-		exit := cmd.Wait()
-		switch {
-		case errors.Is(cancelled, context.DeadlineExceeded):
-			return "", fmt.Errorf("the build took longer than %s", w.cfg.BuildTimeout)
-		case exit != nil && filter.id == "":
-			return "", errors.New("the build failed")
-		}
-		return "", filterErr
 	}
-	pw.Close()
-	if err := <-loaded; err != nil {
-		cmd.Wait()
+	// Docker gets the end of the archive only after a build that succeeded.
+	if exit := cmd.Wait(); exit != nil && (err == nil || errors.Is(err, errNoImage) || errors.Is(err, io.ErrUnexpectedEOF)) {
+		err = errors.New("the build failed")
+	}
+	if timeout || errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		err = fmt.Errorf("the build took longer than %s", w.cfg.BuildTimeout)
+	}
+	if err == nil {
+		err = filter.finish()
+	}
+	pw.CloseWithError(err) // io.EOF if nil
+	if loadErr := <-loaded; err == nil {
+		err = loadErr
+	}
+	if err != nil {
 		return "", err
-	}
-	if err := cmd.Wait(); err != nil {
-		w.docker.removeImage(context.WithoutCancel(ctx), filter.id)
-		return "", errors.New("the build failed")
 	}
 
 	info, err := w.docker.image(ctx, filter.id)
@@ -104,7 +97,6 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 	// Docker would make a writable, unlimited directory on the disk for each.
 	for path := range info.Config.Volumes {
 		if filepath.Clean(path) != "/data" {
-			w.docker.removeImage(ctx, filter.id)
 			return "", fmt.Errorf("the image declares VOLUME %.80q: only /data is kept, so remove that line or use another base image", path)
 		}
 	}

@@ -25,6 +25,10 @@ let
         cert someone-else ca clientAuth
       '';
 
+  # The client's other address, outside every range that the firewall treats as
+  # private.
+  internet = "203.0.113.10";
+
   # An app needs no registry: FROM scratch, with a static busybox in the upload.
   busybox = pkgs.pkgsStatic.busybox;
   source =
@@ -77,7 +81,7 @@ let
       dockerfile = runs "";
       start = "echo wrecked > /data/note; echo listening on the wrong port; exec httpd -f -p 9999";
     };
-    reach = source { dockerfile = steps "nc -z -w 3 CLIENT 80 && echo REACHED; echo tried; exit 1"; };
+    reach = source { dockerfile = steps "nc -z -w 3 ${internet} 80 && echo WEB; nc -z -w 3 CLIENT 80 && echo REACHED; echo tried; exit 1"; };
     fill = source { dockerfile = steps "dd if=/dev/zero of=/big bs=1M count=600 && echo FILLED; exit 1"; };
     slow = source { dockerfile = steps "sleep 600"; };
   };
@@ -103,6 +107,12 @@ in
       BuildDisk = 512 * 1024 * 1024;
       BuildMemory = 1024 * 1024 * 1024;
     };
+    networking.interfaces.eth1.ipv4.addresses = [
+      {
+        address = "203.0.113.1";
+        prefixLength = 24;
+      }
+    ];
     # See isolation.nix for these three.
     boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
     systemd.services."serial-getty@ttyS0".enable = lib.mkForce false;
@@ -125,9 +135,16 @@ in
     };
   };
 
-  # Stands for the publisher, for the edge, and for a private host.
+  # Stands for the publisher, for the edge, for a private host and, on another
+  # address, for the internet.
   nodes.client = {
     networking.firewall.enable = false;
+    networking.interfaces.eth1.ipv4.addresses = [
+      {
+        address = internet;
+        prefixLength = 24;
+      }
+    ];
     services.nginx = {
       enable = true;
       # Without a virtual host, nginx listens on nothing.
@@ -150,19 +167,6 @@ in
     in
     ''
       import json, re, shlex, time
-
-      # TEMPORARY: go on after a failure, to see them all in one run.
-      import contextlib
-      strict, failures = subtest, []
-
-      @contextlib.contextmanager
-      def subtest(name):
-          try:
-              with strict(name):
-                  yield
-          except Exception as e:
-              failures.append(name)
-              print("KG FAIL", name, repr(e)[:3000])
 
       start_all()
       client.wait_for_open_port(80, timeout=120)
@@ -262,11 +266,16 @@ in
           assert "no Dockerfile" in d["log"]
           d = deploy("poll", 5, "${sources.volume}", state="failed")
           assert "VOLUME" in d["error"]
+          assert vm.succeed("docker images -q --filter dangling=true").strip() == ""
           assert before == vm.succeed("docker inspect -f '{{.Id}}' app-poll")
           serves("poll", "v2")
 
       with subtest("a version that crashes or never answers is undone, with its data"):
-          d = deploy("poll", 6, "${sources.crash}", state="failed")
+          # Its limit is less than there is. The old one must be back afterwards.
+          inside("poll", "dd if=/dev/zero of=/data/five bs=1M count=5")
+          d = deploy("poll", 6, "${sources.crash}", "?data_mb=1", state="failed")
+          assert "5242880" in inside("poll", "ls -l /data/five")
+          assert "full" not in inside("poll", "dd if=/dev/zero of=/data/more bs=1M count=5 && rm /data/more || echo full")
           assert "code 7" in d["error"] and "cannot find my config" in d["output"], d
           serves("poll", "v2")
           assert "precious" in inside("poll", "cat /data/note")
@@ -291,6 +300,7 @@ in
           vm.succeed("nft list table inet apps-guard | grep -q forward")
           d = deploy("evil", 1, "${reach}", state="failed")
           # The log also quotes the command, so look for its output: "#7 0.12 tried".
+          assert re.search(r"^#\d+ [\d.]+ WEB", d["log"], re.M), d
           assert re.search(r"^#\d+ [\d.]+ tried", d["log"], re.M) and not re.search(r"^#\d+ [\d.]+ REACHED", d["log"], re.M), d
           d = deploy("evil", 2, "${sources.fill}", state="failed")
           assert "No space left" in d["log"], d
@@ -367,6 +377,5 @@ in
           vm.fail("docker container inspect app-evil")
           assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["poll"]
           assert 'apps_worker_apps{state="running"} 1' in client.succeed("curl -s http://${vm}:9101/metrics")
-      assert not failures, "KG FAILED: " + str(failures)
     '';
 }

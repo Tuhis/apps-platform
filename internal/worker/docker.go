@@ -158,6 +158,30 @@ func (d *docker) removeImage(ctx context.Context, ref string) error {
 	return ignore(d.call(ctx, "DELETE", "/images/"+ref, nil, nil), 404)
 }
 
+// apps/<name>:<version> of every image that has such a name.
+func (d *docker) appImages(ctx context.Context) ([]string, error) {
+	var images []struct{ RepoTags []string }
+	q := url.Values{"filters": {`{"reference":["apps/*"]}`}}
+	if err := d.call(ctx, "GET", "/images/json?"+q.Encode(), nil, &images); err != nil {
+		return nil, err
+	}
+	var tags []string
+	for _, i := range images {
+		for _, t := range i.RepoTags {
+			if strings.HasPrefix(t, "apps/") {
+				tags = append(tags, t)
+			}
+		}
+	}
+	return tags, nil
+}
+
+// pruneNameless removes the images without a name that no container uses.
+func (d *docker) pruneNameless(ctx context.Context) error {
+	q := url.Values{"filters": {`{"dangling":["true"]}`}}
+	return d.call(ctx, "POST", "/images/prune?"+q.Encode(), nil, nil)
+}
+
 func (d *docker) load(ctx context.Context, archive io.Reader) error {
 	res, err := d.do(ctx, "POST", "/images/load?quiet=1", archive, "application/x-tar")
 	if err != nil {

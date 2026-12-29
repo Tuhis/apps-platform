@@ -6,13 +6,21 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"syscall"
 )
 
-// writeTar archives a directory that nobody else changes. Links are archived
-// as links, never followed; sockets and devices are left out.
-func writeTar(w io.Writer, dir string) error {
-	out := tar.NewWriter(w)
-	err := filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
+type inode struct{ dev, ino uint64 }
+
+// writeTar archives a directory that nobody else changes. Links of both kinds
+// are archived as links, never followed or repeated; sockets and devices are
+// left out. A nil w only measures.
+func writeTar(w io.Writer, dir string) (size int64, err error) {
+	out := tar.NewWriter(io.Discard)
+	if w != nil {
+		out = tar.NewWriter(w)
+	}
+	seen := map[inode]string{}
+	err = filepath.WalkDir(dir, func(path string, d fs.DirEntry, err error) error {
 		if err != nil || path == dir {
 			return err
 		}
@@ -37,7 +45,19 @@ func writeTar(w io.Writer, dir string) error {
 			return err
 		}
 		h.Uid, h.Gid, h.Uname, h.Gname = 0, 0, "", ""
-		if err := out.WriteHeader(h); err != nil || !info.Mode().IsRegular() {
+		if s, ok := info.Sys().(*syscall.Stat_t); ok && info.Mode().IsRegular() && s.Nlink > 1 {
+			id := inode{uint64(s.Dev), s.Ino}
+			if first, ok := seen[id]; ok {
+				h.Typeflag, h.Linkname, h.Size = tar.TypeLink, first, 0
+			} else {
+				seen[id] = h.Name
+			}
+		}
+		size += h.Size
+		if w == nil {
+			return nil
+		}
+		if err := out.WriteHeader(h); err != nil || h.Typeflag != tar.TypeReg {
 			return err
 		}
 		f, err := os.Open(path)
@@ -49,7 +69,7 @@ func writeTar(w io.Writer, dir string) error {
 		return err
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
-	return out.Close()
+	return size, out.Close()
 }
