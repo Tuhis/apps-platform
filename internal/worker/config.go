@@ -1,0 +1,103 @@
+package worker
+
+import (
+	"encoding/json"
+	"fmt"
+	"os"
+	"time"
+)
+
+// Config comes from the VM's NixOS config (nixos/modules/worker.nix). Nothing
+// in it can be changed by a request.
+type Config struct {
+	Listen     string // the publisher's API, mTLS
+	CertFile   string
+	KeyFile    string
+	CAFile     string
+	ClientName string // the one DNS name a client certificate must carry
+
+	Metrics string // plain HTTP, for Prometheus
+
+	Domain       string // apps are <name>.<Domain>
+	AppData      string // XFS with project quotas: apps' data, secrets and state
+	Scratch      string // a disk that may be lost: uploads and builds in progress
+	DockerSocket string
+	CaddySocket  string
+	CaddyConfig  string // what Caddy starts from, kept in step with what it runs
+	ResolvConf   string // mounted in every container, see containers.nix
+	Runtime      string
+	BuilderImage string // a tag that is already loaded
+
+	FirstPort int
+	LastPort  int
+
+	StartTimeout  Duration
+	BuildTimeout  Duration
+	TrashFor      Duration
+	KeepVersions  int
+	MaxUpload     int64
+	MaxImage      int64
+	BuildDisk     int64
+	BuildMemory   int64
+	BuildCPUs     float64
+	MaxLog        int64
+	MaxSecret     int64
+	DefaultLimits Limits
+	MaxLimits     Limits
+}
+
+// Limits of one app. The publisher may ask for others than the default, never
+// for more than the maximum.
+type Limits struct {
+	MemoryMB int64 `json:"memory_mb"`
+	MilliCPU int64 `json:"milli_cpu"`
+	DataMB   int64 `json:"data_mb"`
+}
+
+type Duration struct{ time.Duration }
+
+func (d *Duration) UnmarshalText(b []byte) (err error) {
+	d.Duration, err = time.ParseDuration(string(b))
+	return err
+}
+
+func (d Duration) MarshalText() ([]byte, error) { return []byte(d.String()), nil }
+
+func LoadConfig(path string) (*Config, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	c := &Config{}
+	dec := json.NewDecoder(f)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	return c, nil
+}
+
+func (l Limits) orDefault(d Limits) Limits {
+	if l.MemoryMB == 0 {
+		l.MemoryMB = d.MemoryMB
+	}
+	if l.MilliCPU == 0 {
+		l.MilliCPU = d.MilliCPU
+	}
+	if l.DataMB == 0 {
+		l.DataMB = d.DataMB
+	}
+	return l
+}
+
+func (l Limits) within(max Limits) error {
+	// 64 MiB is about where gVisor itself stops starting.
+	if l.MemoryMB < 64 || l.MemoryMB > max.MemoryMB ||
+		l.MilliCPU < 50 || l.MilliCPU > max.MilliCPU ||
+		l.DataMB < 1 || l.DataMB > max.DataMB {
+		return fmt.Errorf("limits out of range (at most %d MB memory, %d milli-CPU, %d MB data)",
+			max.MemoryMB, max.MilliCPU, max.DataMB)
+	}
+	return nil
+}

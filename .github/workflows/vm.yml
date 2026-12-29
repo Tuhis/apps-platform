@@ -1,4 +1,4 @@
-# Builds and tests the VM (nixos/).
+# Builds and tests the VM (nixos/) and the worker in it (cmd/, internal/).
 #
 # - changes: says whether a pull request touches the VM. The workflow runs on
 #   every pull request, without path filters, because main's ruleset requires
@@ -6,7 +6,7 @@
 #   pull request waits forever, while a skipped job counts as passed. Both are
 #   required, or a failed changes job would skip check and let it through.
 # - check (pull requests that touch the VM, and main): builds the whole system and runs
-#   tests/isolation.nix, which boots it.
+#   the tests in nixos/tests, which boot it.
 # - image (main only): pushes the disk image as ghcr.io/tuhis/apps-vm:<UTC time>.
 #   It is used only for a new or reset root disk. A running VM gets changes from
 #   comin, which doesn't wait for this workflow.
@@ -19,7 +19,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [nixos/**, .github/workflows/vm.yml]
+    paths: [nixos/**, cmd/**, internal/**, go.mod, .github/workflows/vm.yml]
   pull_request:
 
 permissions:
@@ -51,7 +51,7 @@ jobs:
         run: |
           vm=true
           if [ "$EVENT" = pull_request ]; then
-            files=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/nixos :/.github/workflows/vm.yml)
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/nixos :/cmd :/internal :/go.mod :/.github/workflows/vm.yml)
             [ -n "$files" ] || vm=false
           fi
           echo "vm=$vm" | tee -a "$GITHUB_OUTPUT"

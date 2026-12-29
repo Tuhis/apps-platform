@@ -36,6 +36,7 @@
           ./modules/firewall.nix
           ./modules/containers.nix
           ./modules/metrics.nix
+          ./modules/worker.nix
         ];
       };
 
@@ -65,10 +66,11 @@
       };
 
       # What a pull request must pass: the whole system builds, and the
-      # isolation holds in a booted VM.
+      # isolation and the worker hold in a booted VM.
       checks.${system} = {
         system = apps.config.system.build.toplevel;
         isolation = pkgs.testers.runNixOSTest ./tests/isolation.nix;
+        worker = pkgs.testers.runNixOSTest ./tests/worker.nix;
       };
     };
 }

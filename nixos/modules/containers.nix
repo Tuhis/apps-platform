@@ -15,6 +15,9 @@ in
     enable = true;
     daemon.settings = {
       data-root = "/data/docker";
+      # The worker checks an image the way this store reads it. The older one
+      # goes by other parts of the archive.
+      features.containerd-snapshotter = true;
       # The default, not an option to remember: a container started without
       # --runtime still gets gVisor. systrap is the platform gVisor recommends
       # inside a VM, and needs no nested virtualisation.

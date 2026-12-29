@@ -6,7 +6,8 @@ agents, each behind a shared login, without trusting the code they publish.
 | Directory | What it is | State |
 |---|---|---|
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
-| `cmd/worker`, `cmd/publisher` | The part in the VM that builds and runs apps, and the part outside it that decides who may do what | Planned |
+| `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use, by nobody yet |
+| `cmd/publisher` | The part outside it that decides who may do what | Planned |
 | `plugin/` | Claude Code plugin and app templates | Planned |
 
 The Kubernetes manifests and the design are in a private repo.
@@ -37,3 +38,25 @@ What keeps an app contained, from the inside out:
    and neither the VM nor each other (`modules/firewall.nix`).
 3. The VM itself.
 4. A network policy outside the VM, which holds even if someone gets root in it.
+
+Builds run code nobody has read too, so BuildKit runs inside the same kind of
+gVisor container, a new one for each build (`internal/worker/build.go`).
+
+## The worker
+
+It takes orders from one client, over mTLS, and decides by itself how a
+container is confined (`start` in `internal/worker/worker.go`). A deploy builds
+the image, stops the old version, copies the app's data, and starts the new one.
+If that doesn't answer over HTTP, the old version and its data come back.
+
+It puts back every minute what should be running, so `docker stop` on an app
+lasts no longer than that. To stop one for good, use the worker's `stop`. To stop
+everything, stop `apps-worker` first, or the VM.
+
+A deleted app's data stays in `/appdata/trash` for 14 days. If deploys are
+refused because the disk is almost full, that is the first place to look.
+
+```bash
+go test ./...
+cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM
+```
