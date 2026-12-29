@@ -134,6 +134,12 @@ func (p *Publisher) receive(rw http.ResponseWriter, r *http.Request) (*archiveIn
 	if err := p.needRoom(); err != nil {
 		return nil, "", err
 	}
+	f, err := p.create()
+	if err != nil {
+		return nil, "", err
+	}
+	defer os.Remove(f.Name())
+	defer f.Close()
 	// Checked and used up in one statement, so that two requests can't both
 	// succeed.
 	used, err := p.db.ExecContext(r.Context(), `UPDATE uploads SET token = NULL WHERE id = ? AND token = ?`, id, h[:])
@@ -144,12 +150,6 @@ func (p *Publisher) receive(rw http.ResponseWriter, r *http.Request) (*archiveIn
 		return nil, "", errToken
 	}
 	http.NewResponseController(rw).SetReadDeadline(time.Now().Add(ticketLife))
-	f, err := p.create()
-	if err != nil {
-		return nil, "", err
-	}
-	defer os.Remove(f.Name())
-	defer f.Close()
 	n, err := io.Copy(f, io.LimitReader(r.Body, maxUpload+1))
 	var disk *os.PathError
 	if errors.As(err, &disk) {

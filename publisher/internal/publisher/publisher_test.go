@@ -41,6 +41,7 @@ type fakeWorker struct {
 	release bool
 	// The next source gets a 409, but its version goes live.
 	conflict bool
+	busy     bool // every source gets a 409
 	logs     string
 }
 
@@ -88,6 +89,10 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	switch what {
 	case "PUT deployments":
+		if f.busy {
+			fail(409, "version 4 is still being deployed")
+			return
+		}
 		if f.conflict { // it took an earlier request after all
 			f.conflict = false
 			f.apps[name] = &fakeApp{last: version, current: version, states: map[int]string{version: "live"}, files: map[int]map[string]string{}}
@@ -797,14 +802,36 @@ func TestWorkerIsAhead(t *testing.T) {
 	e.worker.apps["todo"].last = 1 << 40
 	id = e.upload(anna, "todo", "Dockerfile", "FROM scratch")
 	e.refused(anna, "deploy", args{"app": "todo", "upload_id": id}, "app server")
+	e.worker.apps["todo"].last = 6 + maxJump + 1
+	e.refused(anna, "deploy", args{"app": "todo", "upload_id": id}, "app server")
+	// A gap in the numbers costs no sources.
+	e.worker.apps["todo"].last = 6 + maxJump
+	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": id}); !strings.Contains(text, "was deployed") {
+		t.Fatal(text)
+	}
+	e.must(anna, "download_source", args{"app": "todo", "version": 6})
+	// Only a new deployment needs the worker, not a repeated call.
+	again := e.upload(anna, "todo", "Dockerfile", "FROM scratch")
 	e.worker.down = true
-	e.refused(anna, "deploy", args{"app": "todo", "upload_id": id}, "doesn't answer")
+	e.refused(anna, "deploy", args{"app": "todo", "upload_id": again}, "doesn't answer")
+	e.must(anna, "deploy", args{"app": "todo", "upload_id": id})
+}
+
+func TestLastRefusalIsKept(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.worker.busy = true
+	e.p.wait = 5 * time.Second
+	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "version 4 is still being deployed") {
+		t.Fatal(text)
+	}
 }
 
 func TestConflictIsNotFailure(t *testing.T) {
 	e := setup(t)
 	e.must(anna, "create_app", args{"name": "todo"})
 	e.worker.conflict = true
+	e.p.wait = 5 * time.Second
 	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "was deployed") {
 		t.Fatal(text)
 	}

@@ -11,8 +11,9 @@ import (
 	"time"
 )
 
-// maxVersion is more than any app will have, and far from overflowing.
-const maxVersion = 1 << 30
+// maxJump is how far the worker's version numbers may be ahead of the record's.
+// It isn't trusted, and one absurd answer would otherwise spoil them for good.
+const maxJump = 1000
 
 // Deploy records a new version and starts deploying it. Deploying the same
 // upload again returns the version it became, so that an agent can repeat a
@@ -21,6 +22,12 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return 0, err
 	}
+	deployed := func(q querier) error {
+		return q.QueryRowContext(ctx, `SELECT version FROM versions WHERE app = ? AND upload = ?`, app, upload).Scan(&version)
+	}
+	if err := deployed(p.db); !errors.Is(err, sql.ErrNoRows) {
+		return version, err
+	}
 	// The worker may be ahead, if an old copy of the record was restored. It
 	// would then answer for its own version of the same number.
 	there, err := p.worker.apps(ctx)
@@ -28,9 +35,6 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		return 0, told(err)
 	}
 	ahead := there[app].Last
-	if ahead < 0 || ahead > maxVersion {
-		return 0, fmt.Errorf("%w (its last version is %d)", refuse("the app server gave an answer that makes no sense. Tell the operator"), ahead)
-	}
 	unlock, err := p.lock(app)
 	if err != nil {
 		return 0, err
@@ -41,8 +45,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		if _, err := ownApp(ctx, tx, u, app); err != nil {
 			return err
 		}
-		err := tx.QueryRowContext(ctx, `SELECT version FROM versions WHERE app = ? AND upload = ?`, app, upload).Scan(&version)
-		if !errors.Is(err, sql.ErrNoRows) {
+		if err := deployed(tx); !errors.Is(err, sql.ErrNoRows) {
 			return err
 		}
 		a, err := changeable(ctx, tx, u, app)
@@ -51,6 +54,9 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		}
 		if err := p.readyUpload(ctx, tx, app, upload); err != nil {
 			return err
+		}
+		if ahead > a.Last+maxJump {
+			return fmt.Errorf("%w (its last version is %d, ours %d)", refuse("the app server gave an answer that makes no sense. Tell the operator"), ahead, a.Last)
 		}
 		version = max(a.Last, ahead) + 1
 		// A link, so that the upload is still there if the commit fails.
@@ -110,13 +116,14 @@ func (p *Publisher) follow(app string, version int) {
 	p.running.Go(func() {
 		log := p.log.With("app", app, "version", version)
 		var d *workerDeployment
+		lastRefusal := "the app server kept failing to take the source"
 		for sent := 0; ; time.Sleep(p.poll) {
 			var err error
 			d, err = p.worker.deployment(context.Background(), app, version)
 			if isStatus(err, http.StatusNotFound) {
 				// Not there (yet, or after a request that broke off).
 				if sent == 5 {
-					d = &workerDeployment{State: "failed", Error: "the app server kept failing to take the source"}
+					d = &workerDeployment{State: "failed", Error: lastRefusal}
 				} else if err = p.send(app, version); err == nil {
 					sent++
 					continue
@@ -126,6 +133,9 @@ func (p *Publisher) follow(app string, version int) {
 					// Also after a conflict: an earlier request may have arrived
 					// after all, and only asking again tells.
 					sent++
+					if refused != nil {
+						lastRefusal = refused.text
+					}
 				}
 			}
 			if d == nil {

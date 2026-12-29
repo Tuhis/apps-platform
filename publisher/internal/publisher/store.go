@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -222,19 +223,24 @@ const keepSources = 10
 
 // prune removes the sources of old versions.
 func (p *Publisher) prune(ctx context.Context, app string) error {
-	var live, last int
+	var live int
 	var deleted bool
-	if err := p.db.QueryRowContext(ctx, `SELECT live, last, deleted IS NOT NULL FROM apps WHERE name = ?`, app).Scan(&live, &last, &deleted); err != nil {
+	if err := p.db.QueryRowContext(ctx, `SELECT live, deleted IS NOT NULL FROM apps WHERE name = ?`, app).Scan(&live, &deleted); err != nil {
 		return err
 	}
 	files, err := filepath.Glob(filepath.Join(p.cfg.DataDir, "sources", app, "*.tar.gz"))
+	var kept []int
 	for _, f := range files {
 		var n int
-		if _, err := fmt.Sscanf(filepath.Base(f), "%d.tar.gz", &n); err != nil {
-			continue
+		if _, err := fmt.Sscanf(filepath.Base(f), "%d.tar.gz", &n); err == nil {
+			kept = append(kept, n)
 		}
-		if deleted || (n != live && n <= last-keepSources) {
-			err = errors.Join(err, os.Remove(f))
+	}
+	// By rank: the numbers can have gaps.
+	slices.Sort(kept)
+	for i, n := range kept {
+		if deleted || (n != live && i < len(kept)-keepSources) {
+			err = errors.Join(err, os.Remove(p.sourcePath(app, n)))
 		}
 	}
 	return err
