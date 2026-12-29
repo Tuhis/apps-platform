@@ -165,6 +165,10 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			fail(500, "<b>exited</b>")
 		}
 	case "DELETE secrets":
+		if f.logs == "still needs it" {
+			fail(500, "KEY is not set")
+			return
+		}
 		delete(a.secrets, parts[3])
 	default:
 		fail(500, "what is "+what)

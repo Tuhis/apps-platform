@@ -86,6 +86,10 @@ func TestConsoleSecrets(t *testing.T) {
 	if _, text := e.browse(anna, "POST", "/apps/todo/secrets/KEY", url.Values{"value": {"new"}}, nil); !strings.Contains(text, "may not have been saved") || strings.Contains(text, "KEY was changed") {
 		t.Fatal(text)
 	}
+	e.worker.logs = "still needs it"
+	if _, text := e.browse(anna, "POST", "/apps/todo/secrets/KEY", url.Values{"remove": {"1"}}, nil); !strings.Contains(text, "KEY may not have been removed, or todo didn&#39;t start without it") {
+		t.Fatal(text)
+	}
 	e.worker.logs = ""
 
 	if _, text := e.browse(anna, "POST", "/apps/todo/secrets/KEY", url.Values{"remove": {"1"}}, nil); !strings.Contains(text, "KEY is removed.") {

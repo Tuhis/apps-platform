@@ -224,11 +224,11 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 	var w *workerError
 	if errors.As(err, &w) && w.status >= 500 {
 		// The worker answers the same whether it failed before or after saving.
-		change := "saved"
+		text := fmt.Sprintf("%s may not have been saved, or %s didn't start with it. Look at the reason below, and try again if in doubt", name, app)
 		if value == nil {
-			change = "removed"
+			text = fmt.Sprintf("%s may not have been removed, or %s didn't start without it. Look at the reason below. If the app's page still lists %s, remove it again", name, app, name)
 		}
-		return &userError{text: fmt.Sprintf("%s may not have been %s, or %s didn't start with it. Look at the reason below, and try again if in doubt", name, change, app), output: w.text}
+		return &userError{text: text, output: w.text}
 	}
 	return told(err)
 }
