@@ -155,8 +155,12 @@ func TestImageFilter(t *testing.T) {
 	}
 	// 100 directories each, of which none is mentioned.
 	var deep []file
-	for i := range 6000 {
+	for i := range 20 {
 		deep = append(deep, file{fmt.Sprint(i, strings.Repeat("/a", 99)), "", 0})
+	}
+	same := make([]file, 1001)
+	for i := range same {
+		same[i] = file{"a/", "", tar.TypeDir}
 	}
 	many := []file{}
 	for i := range 1000 {
@@ -203,7 +207,8 @@ func TestImageFilter(t *testing.T) {
 		"a file that looks like JSON":        {imageOf(string(archive(file{"{{name}}/a", "x", 0}))), ""},
 		"one layer many times":               {imageOf(half, half), "larger than"},
 		"too many layers":                    {imageOf(repeat(string(archive()), 128)...), "more than 127 layers"},
-		"many directories in one name":       {imageOf(string(archive(deep...))), "more than 500000 files"},
+		"one directory many times":           {imageOf(string(archive(same...))), "more than 1000 files"},
+		"many directories in one name":       {imageOf(string(archive(deep...))), "more than 1000 files"},
 		"a very long name":                   {imageOf(string(archive(file{strings.Repeat("a/", 3_000) + "f", "", 0}))), "too long"},
 		"another app's files": {append([]file{blobFile(layer)}, metadataOf([]string{sha(layer)}, []string{sha("other")})...),
 			"doesn't match"},
@@ -211,9 +216,9 @@ func TestImageFilter(t *testing.T) {
 		"a huge number of blobs": {append(many, good...), "unexpected entry"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := &imageFilter{max: 30 << 10}
-			if name == "a huge number of blobs" || name == "many directories in one name" {
-				f.max = 100 << 20
+			f := &imageFilter{max: 30 << 10, maxFiles: 1000}
+			if c.err == "more than 1000 files" || name == "a huge number of blobs" || name == "many directories in one name" {
+				f.max = 10 << 20
 			}
 			var out bytes.Buffer
 			err := f.copy(&out, bytes.NewReader(archive(c.files...)))
@@ -249,7 +254,7 @@ func TestImageFilter(t *testing.T) {
 		})
 	}
 	t.Run("data after it", func(t *testing.T) {
-		f := &imageFilter{max: 30 << 10}
+		f := &imageFilter{max: 30 << 10, maxFiles: 1000}
 		if err := f.copy(io.Discard, io.MultiReader(bytes.NewReader(archive(good...)), bytes.NewReader(make([]byte, 2<<20)))); err == nil {
 			t.Error("was accepted")
 		}
@@ -618,6 +623,17 @@ func TestLimitsFollowTheVersion(t *testing.T) {
 	}
 	if l := w.list()[0].Limits; l.DataMB != 500 {
 		t.Errorf("limits are %+v", l)
+	}
+}
+
+// The disk filled up while the deploy waited for other builds.
+func TestNoBuildWithoutRoom(t *testing.T) {
+	w, _, _ := testWorker(t, nil)
+	e, _ := w.entry("poll")
+	w.cfg.MaxImage = 1 << 60
+	d := &Deployment{Version: 3, log: &lockedTail{tail: tail{max: 100}}}
+	if err := w.buildAndSwitch(t.Context(), e, d, "/nonexistent"); !isUserError(err) {
+		t.Errorf("got %v", err)
 	}
 }
 

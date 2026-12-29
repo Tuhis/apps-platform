@@ -23,8 +23,9 @@ import (
 // anything but one nameless image that is complete in itself and at most max
 // bytes large when unpacked. Docker discards an archive that breaks off.
 type imageFilter struct {
-	max int64  // bytes in total
-	id  string // valid once copy has returned without an error
+	max      int64 // bytes in total
+	maxFiles int
+	id       string // valid once copy has returned without an error
 
 	out   *tar.Writer
 	blobs map[string]blob // by digest
@@ -42,8 +43,7 @@ var (
 )
 
 var (
-	errNoImage      = errors.New("the build produced no image")
-	errTooManyFiles = fmt.Errorf("the image has more than %d files", maxFiles)
+	errNoImage = errors.New("the build produced no image")
 )
 
 const (
@@ -129,6 +129,10 @@ func (f *imageFilter) tooLarge() error {
 	return fmt.Errorf("the image is larger than %d MB", f.max>>20)
 }
 
+func (f *imageFilter) tooManyFiles() error {
+	return fmt.Errorf("the image has more than %d files", f.maxFiles)
+}
+
 func (f *imageFilter) metadata(name string, size int64, body io.Reader) error {
 	if size > maxMetadata {
 		return fmt.Errorf("%s in the image is too large", name)
@@ -196,7 +200,8 @@ func (f *imageFilter) layer(start []byte, r io.Reader) (size int64, files int, e
 	if bytes.HasPrefix(start, []byte("BZh")) {
 		return 0, 0, errors.New("compressed layer in the image")
 	}
-	dirs := map[string]bool{".": true, "/": true}
+	// By hash, because the names themselves could take gigabytes.
+	dirs := map[[sha256.Size]byte]bool{}
 	for in := tar.NewReader(r); ; {
 		h, err := in.Next()
 		if err == io.EOF {
@@ -213,19 +218,17 @@ func (f *imageFilter) layer(start []byte, r io.Reader) (size int64, files int, e
 		if len(h.Name) > 4096 || strings.Count(h.Name, "/") > 100 {
 			return 0, 0, fmt.Errorf("the image has a file whose path is too long: %.80q", h.Name)
 		}
-		name := path.Clean(h.Name)
-		if h.Typeflag != tar.TypeDir {
-			files++
-			name = path.Dir(name)
-		}
-		for ; !dirs[name]; name = path.Dir(name) {
-			dirs[name] = true
-			if files++; files > maxFiles {
+		files++
+		for dir := path.Dir(path.Clean(h.Name)); dir != "." && dir != "/"; dir = path.Dir(dir) {
+			key := sha256.Sum256([]byte(dir))
+			if dirs[key] {
 				break
 			}
+			dirs[key] = true
+			files++
 		}
-		if files > maxFiles {
-			return 0, 0, errTooManyFiles
+		if files > f.maxFiles {
+			return 0, 0, f.tooManyFiles()
 		}
 	}
 	_, err = io.Copy(io.Discard, r)
@@ -287,8 +290,8 @@ func (f *imageFilter) checkImage() error {
 		if size += b.size; size > f.max {
 			return f.tooLarge()
 		}
-		if files += b.files; files > maxFiles {
-			return errTooManyFiles
+		if files += b.files; files > f.maxFiles {
+			return f.tooManyFiles()
 		}
 	}
 	return nil

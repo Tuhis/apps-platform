@@ -217,10 +217,8 @@ func (w *Worker) Deploy(ctx context.Context, name string, version int, limits Li
 	if err := limits.within(w.cfg.MaxLimits); err != nil {
 		return refuse(http.StatusBadRequest, "%v", err)
 	}
-	if room, err := w.hasRoom(); err != nil {
+	if err := w.needRoom(); err != nil {
 		return err
-	} else if !room {
-		return refuse(http.StatusInsufficientStorage, "the server's disks are almost full")
 	}
 	// Again in accept. This one spares the upload.
 	w.mu.Lock()
@@ -343,6 +341,10 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 		w.builds.Lock()
 		defer w.builds.Unlock()
 		w.setState(d, "building")
+		// Again: the builds that it waited for have used some.
+		if err := w.needRoom(); err != nil {
+			return "", err
+		}
 		id, err := w.build(ctx, archive, d.log)
 		if err == nil {
 			// From here on it is only removed by this name: another app may

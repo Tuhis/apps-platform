@@ -49,6 +49,13 @@ container is confined (`start` in `internal/worker/worker.go`). A deploy builds
 the image, stops the old version, copies the app's data, and starts the new one.
 If that doesn't answer over HTTP, the old version and its data come back.
 
+It puts back every minute what should be running, so `docker stop` on an app
+lasts no longer than that. To stop one for good, use the worker's `stop`. To stop
+everything, stop `apps-worker` first, or the VM.
+
+A deleted app's data stays in `/appdata/trash` for 14 days. If deploys are
+refused because the disk is almost full, that is the first place to look.
+
 ```bash
 go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM

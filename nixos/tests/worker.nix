@@ -121,7 +121,7 @@ in
       cores = 4;
       emptyDiskImages = [
         {
-          size = 8192;
+          size = 16384;
           driveConfig.deviceExtraOpts.serial = "data";
         }
         {

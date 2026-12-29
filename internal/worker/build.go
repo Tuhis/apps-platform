@@ -55,7 +55,7 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 		return "", err
 	}
 
-	filter := &imageFilter{max: w.cfg.MaxImage}
+	filter := &imageFilter{max: w.cfg.MaxImage, maxFiles: maxFiles}
 	r, pw := io.Pipe()
 	loaded := make(chan error, 1)
 	go func() {

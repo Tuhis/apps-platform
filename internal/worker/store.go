@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -114,21 +115,27 @@ func (w *Worker) applyQuota(ctx context.Context, a *App, l Limits) error {
 	return w.quota(ctx, fmt.Sprintf("limit -p bhard=%dm ihard=%d %d", l.DataMB, 10000+100*l.DataMB, a.Project))
 }
 
-// hasRoom is about the whole disks. Copies and the trash are in no app's quota,
+// needRoom is about the whole disks. Copies and the trash are in no app's quota,
 // and on a full disk not even the apps' state could be saved. On the other one a
 // build needs its own space, and the image is there packed and unpacked.
-func (w *Worker) hasRoom() (bool, error) {
+func (w *Worker) needRoom() error {
+	full := refuse(http.StatusInsufficientStorage, "the server's disks are almost full")
 	var fs syscall.Statfs_t
 	if err := syscall.Statfs(w.cfg.AppData, &fs); err != nil {
-		return false, err
+		return err
 	}
 	if fs.Bavail < fs.Blocks/10 {
-		return false, nil
+		return full
 	}
 	if err := syscall.Statfs(w.cfg.Scratch, &fs); err != nil {
-		return false, err
+		return err
 	}
-	return int64(fs.Bavail)*int64(fs.Bsize) >= w.cfg.BuildDisk+2*w.cfg.MaxImage, nil
+	// Small files take a whole block each, hence the 2 GB. The number of files
+	// is fixed on ext4. Where it isn't, both of its numbers may be zero.
+	if int64(fs.Bavail)*int64(fs.Bsize) < w.cfg.BuildDisk+2*w.cfg.MaxImage+2<<30 || (fs.Files > 0 && fs.Ffree < maxFiles) {
+		return full
+	}
+	return nil
 }
 
 func (w *Worker) quota(ctx context.Context, command string) error {
