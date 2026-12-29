@@ -1,0 +1,75 @@
+# Builds and tests the VM (nixos/).
+#
+# - check (pull requests and main): builds the whole system and runs
+#   tests/isolation.nix, which boots it.
+# - image (main only): pushes the disk image as ghcr.io/tuhis/apps-vm:<UTC time>.
+#   It is used only for a new or reset root disk. A running VM gets changes from
+#   comin, which doesn't wait for this workflow.
+#
+# GitHub's own runners, never self-hosted ones: this repo is public, so anyone
+# can open a pull request that changes what runs here.
+name: vm
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [nixos/**, .github/workflows/vm.yml]
+  pull_request:
+    paths: [nixos/**, .github/workflows/vm.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: vm-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+defaults:
+  run:
+    working-directory: nixos
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+        with:
+          enable_kvm: true
+      # flake.lock belongs to Renovate; CI never rewrites it.
+      - run: nix flake check -L --no-update-lock-file
+
+  image:
+    if: github.ref == 'refs/heads/main'
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@448cde739abec1eaf0646249e3d25bb8d9bc7702 # v31.11.2
+        with:
+          enable_kvm: true
+      - name: Build
+        run: |
+          nix build -L --no-update-lock-file .#containerDisk -o containerDisk.tar.gz
+          ls -lL containerDisk.tar.gz
+      - name: Push
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+        run: |
+          tag=$(date -u +%Y%m%d%H%M%S)
+          # The runner has no /etc/containers/policy.json.
+          nix shell --inputs-from . nixpkgs#skopeo -c skopeo copy --insecure-policy \
+            --dest-creds "$ACTOR:$GHCR_TOKEN" \
+            docker-archive:containerDisk.tar.gz "docker://ghcr.io/tuhis/apps-vm:$tag"
+          echo "Pushed \`ghcr.io/tuhis/apps-vm:$tag\`" >> "$GITHUB_STEP_SUMMARY"
