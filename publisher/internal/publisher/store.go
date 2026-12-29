@@ -141,15 +141,19 @@ type App struct {
 	Owner   string
 	Stopped bool
 	Live    int
-	Last    int
+	Last    int // the highest version number ever used, also before a deletion
+	Newest  int // the newest version since then, 0 for none
 }
 
+const newest = `(SELECT coalesce(max(version), 0) FROM versions WHERE app = apps.name)`
+
 // ownApp is the only way to an app on a user's behalf. Someone else's app and
-// a deleted one look the same as one that never was.
+// a deleted one look the same as one that never was. Call it before lock, or
+// others could hold up an app and see when it changes.
 func ownApp(ctx context.Context, q querier, u User, name string) (*App, error) {
 	a := &App{Name: name, Owner: u.ID}
-	err := q.QueryRowContext(ctx, `SELECT stopped, live, last FROM apps WHERE name = ? AND owner = ? AND deleted IS NULL`,
-		name, u.ID).Scan(&a.Stopped, &a.Live, &a.Last)
+	err := q.QueryRowContext(ctx, `SELECT stopped, live, last, `+newest+` FROM apps WHERE name = ? AND owner = ? AND deleted IS NULL`,
+		name, u.ID).Scan(&a.Stopped, &a.Live, &a.Last, &a.Newest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, refuse("you have no app called %q", name)
 	}

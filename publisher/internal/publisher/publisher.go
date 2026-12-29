@@ -189,6 +189,13 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 	if reserved[name] {
 		return taken
 	}
+	// Before the lock: see ownApp.
+	var owner string
+	if err := p.db.QueryRowContext(ctx, `SELECT owner FROM apps WHERE name = ?`, name).Scan(&owner); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	} else if err == nil && owner != u.ID {
+		return taken
+	}
 	unlock, err := p.lock(name)
 	if err != nil {
 		return err
@@ -252,13 +259,13 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 type Status struct {
 	App
 	State    string // what the worker says
-	Newest   *Version
+	Latest   *Version
 	Versions []int    // those that rollback can use
 	Secrets  []string // names
 }
 
 func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, live, last FROM apps WHERE owner = ? AND deleted IS NULL ORDER BY name`, u.ID)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, live, last, `+newest+` FROM apps WHERE owner = ? AND deleted IS NULL ORDER BY name`, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -266,7 +273,7 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, error) {
 	var all []Status
 	for rows.Next() {
 		s := Status{App: App{Owner: u.ID}}
-		if err := rows.Scan(&s.Name, &s.Stopped, &s.Live, &s.Last); err != nil {
+		if err := rows.Scan(&s.Name, &s.Stopped, &s.Live, &s.Last, &s.Newest); err != nil {
 			return nil, err
 		}
 		all = append(all, s)
@@ -280,8 +287,8 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, error) {
 	}
 	for i := range all {
 		s := &all[i]
-		if s.Last > 0 {
-			if s.Newest, err = getVersion(ctx, p.db, s.Name, s.Last); err != nil {
+		if s.Newest > 0 {
+			if s.Latest, err = getVersion(ctx, p.db, s.Name, s.Newest); err != nil {
 				return nil, err
 			}
 		}
@@ -289,7 +296,7 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, error) {
 		switch {
 		case s.Stopped:
 			s.State = "stopped by the operator"
-		case s.Last == 0:
+		case s.Newest == 0:
 			s.State = "never deployed"
 		case workerErr != nil:
 			s.State = "unknown: the app server doesn't answer"
@@ -322,6 +329,9 @@ func (p *Publisher) Logs(ctx context.Context, u User, app string, lines int) (st
 
 // Rollback changes the code only. The data stays as it is.
 func (p *Publisher) Rollback(ctx context.Context, u User, app string, version int) error {
+	if _, err := ownApp(ctx, p.db, u, app); err != nil {
+		return err
+	}
 	unlock, err := p.lock(app)
 	if err != nil {
 		return err
@@ -348,6 +358,9 @@ func (p *Publisher) Rollback(ctx context.Context, u User, app string, version in
 }
 
 func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
+	if _, err := ownApp(ctx, p.db, u, app); err != nil {
+		return err
+	}
 	unlock, err := p.lock(app)
 	if err != nil {
 		return err
@@ -365,6 +378,7 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		for _, q := range []string{
 			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = 0 WHERE name = ?`,
+			`DELETE FROM versions WHERE app = ?`,
 			`DELETE FROM uploads WHERE app = ?`,
 			`DELETE FROM downloads WHERE app = ?`,
 		} {
@@ -389,7 +403,7 @@ func (p *Publisher) RequestSecret(ctx context.Context, u User, app, name string)
 	if !secretRE.MatchString(name) || name == "PORT" {
 		return "", refuse("bad secret name: capital letters, digits and _, starting with a letter, and not PORT")
 	}
-	if a.Last == 0 {
+	if a.Newest == 0 {
 		return "", refuse("deploy %s once first, even if it can't start without the secret. The app server has no place for it before that", app)
 	}
 	return p.cfg.PublicURL + "/apps/" + url.PathEscape(app) + "/secrets/" + url.PathEscape(name), nil

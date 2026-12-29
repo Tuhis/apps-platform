@@ -15,6 +15,9 @@ import (
 // upload again returns the version it became, so that an agent can repeat a
 // call whose answer it lost.
 func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (version int, err error) {
+	if _, err := ownApp(ctx, p.db, u, app); err != nil {
+		return 0, err
+	}
 	unlock, err := p.lock(app)
 	if err != nil {
 		return 0, err

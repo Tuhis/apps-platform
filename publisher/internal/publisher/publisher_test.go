@@ -734,3 +734,45 @@ func TestOnlyTheRightWorker(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestOthersCantHoldUpAnApp(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
+
+	// While Anna changes it, Bob learns nothing from that.
+	unlock, _ := e.p.lock("todo")
+	for tool, more := range map[string]args{"deploy": {"upload_id": "x"}, "rollback": {"version": 1}, "delete_app": {}} {
+		more["app"] = "todo"
+		e.refused(bob, tool, more, "you have no app called")
+	}
+	e.refused(bob, "create_app", args{"name": "todo"}, "taken")
+	unlock()
+
+	// And Bob gets no lock on it, even while the worker is slow.
+	e.worker.Lock()
+	asked := make(chan struct{})
+	go func() {
+		defer close(asked)
+		e.p.CreateApp(t.Context(), User{bob.id, bob.name}, "todo")
+	}()
+	select {
+	case <-asked:
+	case <-time.After(2 * time.Second):
+		t.Error("asked the worker about a name that the record knows is taken")
+	}
+	e.worker.Unlock()
+}
+
+func TestCreatedAgainIsNotDeployed(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
+	e.must(anna, "delete_app", args{"app": "todo"})
+	e.must(anna, "create_app", args{"name": "todo"})
+	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "todo: never deployed") || strings.Contains(text, "version") {
+		t.Error(text)
+	}
+	e.refused(anna, "request_secret", args{"app": "todo", "name": "KEY"}, "deploy todo once first")
+	e.refused(anna, "get_deployment", args{"app": "todo", "version": 1}, "no version 1")
+}

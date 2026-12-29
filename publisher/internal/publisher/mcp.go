@@ -167,8 +167,8 @@ func (p *Publisher) addTools(s *mcp.Server) {
 				if a.Live > 0 {
 					fmt.Fprintf(&b, "  live version: %d\n", a.Live)
 				}
-				if a.Newest != nil && a.Newest.Version != a.Live {
-					fmt.Fprintf(&b, "  newest version: %d, %s\n", a.Newest.Version, a.Newest.State)
+				if a.Latest != nil && a.Newest != a.Live {
+					fmt.Fprintf(&b, "  newest version: %d, %s\n", a.Newest, a.Latest.State)
 				}
 				if len(a.Versions) > 0 {
 					fmt.Fprintf(&b, "  rollback can use: %s\n", strings.Trim(fmt.Sprint(a.Versions), "[]"))
