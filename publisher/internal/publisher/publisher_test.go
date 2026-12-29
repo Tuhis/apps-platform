@@ -39,7 +39,9 @@ type fakeWorker struct {
 	drop    int  // the next sources are taken, and the connection closed
 	down    bool // every request fails
 	release bool
-	logs    string
+	// The next source gets a 409, but its version goes live.
+	conflict bool
+	logs     string
 }
 
 type fakeApp struct {
@@ -86,6 +88,12 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	switch what {
 	case "PUT deployments":
+		if f.conflict { // it took an earlier request after all
+			f.conflict = false
+			f.apps[name] = &fakeApp{last: version, current: version, states: map[int]string{version: "live"}, files: map[int]map[string]string{}}
+			fail(409, "still being deployed")
+			return
+		}
 		if f.refuse != 0 {
 			fail(f.refuse, "no thanks")
 			f.refuse = 0
@@ -775,4 +783,97 @@ func TestCreatedAgainIsNotDeployed(t *testing.T) {
 	}
 	e.refused(anna, "request_secret", args{"app": "todo", "name": "KEY"}, "deploy todo once first")
 	e.refused(anna, "get_deployment", args{"app": "todo", "version": 1}, "no version 1")
+}
+
+func TestWorkerIsAhead(t *testing.T) {
+	// As after restoring an old copy of the record.
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.worker.apps["todo"] = &fakeApp{last: 5, current: 5, states: map[int]string{1: "live", 5: "live"}, files: map[int]map[string]string{}}
+	id := e.upload(anna, "todo", "Dockerfile", "FROM scratch")
+	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": id}); !strings.Contains(text, "Version 6 of todo was deployed") || e.worker.apps["todo"].files[6] == nil {
+		t.Fatal(text)
+	}
+	e.worker.apps["todo"].last = 1 << 40
+	id = e.upload(anna, "todo", "Dockerfile", "FROM scratch")
+	e.refused(anna, "deploy", args{"app": "todo", "upload_id": id}, "app server")
+	e.worker.down = true
+	e.refused(anna, "deploy", args{"app": "todo", "upload_id": id}, "doesn't answer")
+}
+
+func TestConflictIsNotFailure(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.worker.conflict = true
+	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "was deployed") {
+		t.Fatal(text)
+	}
+}
+
+func TestRefusalOfALargeSourceIsHeard(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	noise := make([]byte, 20<<20)
+	rand.Read(noise)
+	id := e.upload(anna, "todo", "Dockerfile", "FROM scratch", "noise", string(noise))
+	e.worker.refuse = 507
+	e.p.wait = 5 * time.Second
+	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": id}); !strings.Contains(text, "no thanks") {
+		t.Fatal(text)
+	}
+}
+
+func TestOneUserCantTakeAllUploads(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.must(bob, "create_app", args{"name": "bobs"})
+	for range 2 {
+		path, h, _ := e.ticket(anna, "todo")
+		r, w := io.Pipe()
+		defer w.Close()
+		req, _ := http.NewRequest("PUT", e.url+path, r)
+		req.Header.Set("Upload-Token", h["Upload-Token"])
+		go http.DefaultClient.Do(req)
+		w.Write([]byte("a"))
+	}
+	for end := time.Now().Add(5 * time.Second); ; time.Sleep(5 * time.Millisecond) {
+		e.p.mu.Lock()
+		n := e.p.receiving[anna.id]
+		e.p.mu.Unlock()
+		if n == 2 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("the uploads didn't start")
+		}
+	}
+	src := pack("Dockerfile", "FROM scratch")
+	path, h, _ := e.ticket(anna, "todo")
+	if status, text := e.request("PUT", path, h, src); status != 400 || !strings.Contains(text, "at the same time") {
+		t.Fatal(status, text)
+	}
+	e.refused(anna, "put_files", args{"app": "todo", "files": []args{{"path": "Dockerfile", "content": "x"}}}, "at the same time")
+	e.upload(bob, "bobs", "Dockerfile", "FROM scratch")
+}
+
+func TestHardLinksInABase(t *testing.T) {
+	var b bytes.Buffer
+	gz := gzip.NewWriter(&b)
+	tw := tar.NewWriter(gz)
+	for _, n := range []string{"Dockerfile", "a"} {
+		tw.WriteHeader(&tar.Header{Name: n, Typeflag: tar.TypeReg})
+	}
+	tw.WriteHeader(&tar.Header{Name: "b", Typeflag: tar.TypeLink, Linkname: "./a"})
+	tw.Close()
+	gz.Close()
+	for _, c := range []struct {
+		files  []File
+		remove []string
+		ok     bool
+	}{{nil, []string{"a"}, false}, {[]File{{"a", "new"}}, nil, false}, {[]File{{"b", "new"}}, nil, true}, {nil, []string{"a", "b"}, true}, {[]File{{"c", ""}}, nil, true}} {
+		err := edit(io.Discard, bytes.NewReader(b.Bytes()), c.files, c.remove)
+		if (err == nil) != c.ok || err != nil && !strings.Contains(err.Error(), "hard link") {
+			t.Errorf("%v: %v", c, err)
+		}
+	}
 }

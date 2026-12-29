@@ -45,7 +45,7 @@ type Publisher struct {
 	mu   sync.Mutex
 	busy map[string]bool
 
-	receiving chan struct{}  // uploads at the same time
+	receiving map[string]int // uploads at the same time, by user
 	running   sync.WaitGroup // deployments being followed
 	poll      time.Duration
 	wait      time.Duration // how long the deploy tool waits
@@ -62,7 +62,7 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 		return nil, err
 	}
 	return &Publisher{cfg: cfg, log: log, db: db, worker: newWorkerClient(&cfg), busy: map[string]bool{},
-		receiving: make(chan struct{}, 4), poll: time.Second, wait: 55 * time.Second}, nil
+		receiving: map[string]int{}, poll: time.Second, wait: 55 * time.Second}, nil
 }
 
 func (p *Publisher) Close() error { return p.db.Close() }
@@ -116,6 +116,28 @@ func (p *Publisher) lock(app string) (unlock func(), err error) {
 		p.mu.Lock()
 		defer p.mu.Unlock()
 		delete(p.busy, app)
+	}, nil
+}
+
+// takeSlot limits how many uploads are read at the same time, of one user and
+// of all. Each may be large, and may arrive slowly.
+func (p *Publisher) takeSlot(user string) (free func(), err error) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	all := 0
+	for _, n := range p.receiving {
+		all += n
+	}
+	if p.receiving[user] >= 2 || all >= 8 {
+		return nil, refuse("too many uploads at the same time. Try the same again in a minute")
+	}
+	p.receiving[user]++
+	return func() {
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.receiving[user]--; p.receiving[user] == 0 {
+			delete(p.receiving, user)
+		}
 	}, nil
 }
 

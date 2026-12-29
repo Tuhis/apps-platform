@@ -64,7 +64,7 @@ func newWorkerClient(cfg *Config) *workerClient {
 		return d.DialContext(ctx, network, addr)
 	}
 	return &workerClient{base: strings.TrimSuffix(cfg.WorkerURL, "/"), http: &http.Client{
-		Transport:     &http.Transport{DialTLSContext: dial, DisableCompression: true, IdleConnTimeout: time.Minute, MaxConnsPerHost: 32},
+		Transport:     &http.Transport{DialTLSContext: dial, DisableCompression: true, ExpectContinueTimeout: 5 * time.Second, IdleConnTimeout: time.Minute, MaxConnsPerHost: 32},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("the worker redirected") },
 	}}
 }
@@ -75,6 +75,10 @@ func (c *workerClient) do(ctx context.Context, timeout time.Duration, method, pa
 	req, err := http.NewRequestWithContext(ctx, method, c.base+"/v1/apps"+path, body)
 	if err != nil {
 		return err
+	}
+	if body != nil {
+		// So that a refusal arrives instead of a broken connection.
+		req.Header.Set("Expect", "100-continue")
 	}
 	resp, err := c.http.Do(req)
 	if err != nil {
@@ -149,6 +153,7 @@ type workerApp struct {
 	Name     string
 	State    string
 	Current  int
+	Last     int
 	Versions []int
 	Secrets  []string
 }

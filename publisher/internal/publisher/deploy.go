@@ -11,12 +11,25 @@ import (
 	"time"
 )
 
+// maxVersion is more than any app will have, and far from overflowing.
+const maxVersion = 1 << 30
+
 // Deploy records a new version and starts deploying it. Deploying the same
 // upload again returns the version it became, so that an agent can repeat a
 // call whose answer it lost.
 func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (version int, err error) {
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return 0, err
+	}
+	// The worker may be ahead, if an old copy of the record was restored. It
+	// would then answer for its own version of the same number.
+	there, err := p.worker.apps(ctx)
+	if err != nil {
+		return 0, told(err)
+	}
+	ahead := there[app].Last
+	if ahead < 0 || ahead > maxVersion {
+		return 0, fmt.Errorf("%w (its last version is %d)", refuse("the app server gave an answer that makes no sense. Tell the operator"), ahead)
 	}
 	unlock, err := p.lock(app)
 	if err != nil {
@@ -39,7 +52,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		if err := p.readyUpload(ctx, tx, app, upload); err != nil {
 			return err
 		}
-		version = a.Last + 1
+		version = max(a.Last, ahead) + 1
 		// A link, so that the upload is still there if the commit fails.
 		to := p.sourcePath(app, version)
 		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
@@ -107,9 +120,11 @@ func (p *Publisher) follow(app string, version int) {
 				} else if err = p.send(app, version); err == nil {
 					sent++
 					continue
-				} else if refused := (*workerError)(nil); errors.As(err, &refused) {
+				} else if refused := (*workerError)(nil); errors.As(err, &refused) && refused.status != http.StatusConflict {
 					d = &workerDeployment{State: "failed", Error: refused.text}
 				} else {
+					// Also after a conflict: an earlier request may have arrived
+					// after all, and only asking again tells.
 					sent++
 				}
 			}

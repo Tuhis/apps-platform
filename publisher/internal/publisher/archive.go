@@ -99,6 +99,9 @@ func eachEntry(r io.Reader, f func(h *tar.Header, name string, content io.Reader
 		case tar.TypeGNUSparse:
 			h.Typeflag = tar.TypeReg
 		case tar.TypeSymlink:
+			// Helps with honest mistakes only: it reads the text of the path, and
+			// a link that goes through another link gets past it. What contains
+			// the unpacked files is the build container.
 			if path.IsAbs(h.Linkname) || outside(path.Join(path.Dir(name), h.Linkname)) {
 				return refuse("%q is a link to outside the archive", name)
 			}
@@ -201,16 +204,30 @@ func edit(w io.Writer, base io.Reader, files []File, remove []string) error {
 		}
 		removed[name] = false
 	}
+	// under is the entry of removed that name is in, if any.
+	under := func(name string) (string, bool) {
+		for p := name; p != "."; p = path.Dir(p) {
+			if _, ok := removed[p]; ok {
+				return p, true
+			}
+		}
+		return "", false
+	}
 	if base != nil {
 		err := eachEntry(base, func(h *tar.Header, name string, content io.Reader) error {
-			for p := name; p != "."; p = path.Dir(p) {
-				if _, ok := removed[p]; ok {
-					removed[p] = true
-					return nil
-				}
+			if p, ok := under(name); ok {
+				removed[p] = true
+				return nil
 			}
 			if replaced[name] {
 				return nil
+			}
+			if h.Typeflag == tar.TypeLink {
+				// It has no content of its own, and must come after its target.
+				target := path.Clean(h.Linkname)
+				if _, ok := under(target); ok || replaced[target] {
+					return refuse("%q is a hard link to %q in the uploaded source. Send or delete both", name, target)
+				}
 			}
 			// Only what matters, or the writer refuses what the reader took.
 			out := &tar.Header{Typeflag: h.Typeflag, Name: name, Linkname: h.Linkname, Size: h.Size, Mode: h.Mode & 0o777, ModTime: h.ModTime, Format: tar.FormatPAX}

@@ -111,27 +111,37 @@ func (p *Publisher) uploadHandler(rw http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(rw, "Uploaded %d files, %d KB unpacked. Now call deploy with upload_id %s\n", info.Files, info.Bytes>>10, id)
 }
 
+var errToken = refuse("this upload token is wrong, used or too old. Call prepare_upload for a new one")
+
 func (p *Publisher) receive(rw http.ResponseWriter, r *http.Request) (*archiveInfo, string, error) {
-	select {
-	case p.receiving <- struct{}{}:
-		defer func() { <-p.receiving }()
-	default:
-		return nil, "", refuse("too many uploads at the same time. Try the same command again in a minute")
-	}
 	id := r.PathValue("id")
-	var app, owner, name string
 	h := sha256.Sum256([]byte(r.Header.Get("Upload-Token")))
-	// Using it up and checking it are one statement, so that two requests
-	// can't both succeed.
-	err := p.db.QueryRowContext(r.Context(), `UPDATE uploads SET token = NULL WHERE id = ? AND token = ? AND expires > ? RETURNING app`,
-		id, h[:], time.Now().Unix()).Scan(&app)
+	var app string
+	var u User
+	err := p.db.QueryRowContext(r.Context(), `SELECT apps.name, users.id, users.name FROM uploads JOIN apps ON apps.name = app JOIN users ON users.id = owner
+		WHERE uploads.id = ? AND token = ? AND expires > ?`, id, h[:], time.Now().Unix()).Scan(&app, &u.ID, &u.Name)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil, "", refuse("this upload token is wrong, used or too old. Call prepare_upload for a new one")
+		return nil, "", errToken
 	} else if err != nil {
 		return nil, "", err
 	}
-	if err := p.db.QueryRowContext(r.Context(), `SELECT id, name FROM users WHERE id = (SELECT owner FROM apps WHERE name = ?)`, app).Scan(&owner, &name); err != nil {
+	// Refusals up to here leave the token good for another try.
+	free, err := p.takeSlot(u.ID)
+	if err != nil {
 		return nil, "", err
+	}
+	defer free()
+	if err := p.needRoom(); err != nil {
+		return nil, "", err
+	}
+	// Checked and used up in one statement, so that two requests can't both
+	// succeed.
+	used, err := p.db.ExecContext(r.Context(), `UPDATE uploads SET token = NULL WHERE id = ? AND token = ?`, id, h[:])
+	if err != nil {
+		return nil, "", err
+	}
+	if n, _ := used.RowsAffected(); n == 0 {
+		return nil, "", errToken
 	}
 	http.NewResponseController(rw).SetReadDeadline(time.Now().Add(ticketLife))
 	f, err := p.create()
@@ -148,7 +158,7 @@ func (p *Publisher) receive(rw http.ResponseWriter, r *http.Request) (*archiveIn
 		return nil, "", refuse("the upload broke off. Call prepare_upload and try again")
 	}
 	if n > maxUpload {
-		return nil, "", p.limit(r.Context(), User{owner, name}, app, refuse("the archive is larger than %d MB. Leave out dependencies and build output", maxUpload>>20))
+		return nil, "", p.limit(r.Context(), u, app, refuse("the archive is larger than %d MB. Leave out dependencies and build output", maxUpload>>20))
 	}
 	if err := f.Close(); err != nil {
 		return nil, "", err
@@ -171,6 +181,14 @@ type sum struct {
 // changes to it.
 func (p *Publisher) PutFiles(ctx context.Context, u User, app string, files []File, remove []string, baseVersion int, baseUpload string) (id string, sums []sum, info *archiveInfo, err error) {
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
+		return "", nil, nil, err
+	}
+	free, err := p.takeSlot(u.ID)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	defer free()
+	if err := p.needRoom(); err != nil {
 		return "", nil, nil, err
 	}
 	total := 0
