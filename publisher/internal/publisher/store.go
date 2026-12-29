@@ -223,9 +223,9 @@ const keepSources = 10
 
 // prune removes the sources of old versions.
 func (p *Publisher) prune(ctx context.Context, app string) error {
-	var live int
+	var live, last int
 	var deleted bool
-	if err := p.db.QueryRowContext(ctx, `SELECT live, deleted IS NOT NULL FROM apps WHERE name = ?`, app).Scan(&live, &deleted); err != nil {
+	if err := p.db.QueryRowContext(ctx, `SELECT live, last, deleted IS NOT NULL FROM apps WHERE name = ?`, app).Scan(&live, &last, &deleted); err != nil {
 		return err
 	}
 	files, err := filepath.Glob(filepath.Join(p.cfg.DataDir, "sources", app, "*.tar.gz"))
@@ -236,10 +236,11 @@ func (p *Publisher) prune(ctx context.Context, app string) error {
 			kept = append(kept, n)
 		}
 	}
-	// By rank: the numbers can have gaps.
+	// By rank: the numbers can have gaps. The last version may be about to be
+	// sent, and isn't the highest if files are left from a newer record.
 	slices.Sort(kept)
 	for i, n := range kept {
-		if deleted || (n != live && i < len(kept)-keepSources) {
+		if deleted || (n != live && n != last && i < len(kept)-keepSources) {
 			err = errors.Join(err, os.Remove(p.sourcePath(app, n)))
 		}
 	}

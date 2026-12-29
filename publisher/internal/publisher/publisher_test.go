@@ -904,3 +904,18 @@ func TestHardLinksInABase(t *testing.T) {
 		}
 	}
 }
+
+func TestNewSourceSurvivesLeftoverFiles(t *testing.T) {
+	// The database is from an old copy, the files are not, and the worker has
+	// lost the app.
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.p.db.Exec(`UPDATE apps SET last = 3 WHERE name = 'todo'`)
+	os.MkdirAll(e.cfg.DataDir+"/sources/todo", 0o700)
+	for n := 11; n <= 20; n++ {
+		os.WriteFile(e.p.sourcePath("todo", n), nil, 0o600)
+	}
+	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "Version 4 of todo was deployed") {
+		t.Fatal(text)
+	}
+}
