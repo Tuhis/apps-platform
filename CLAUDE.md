@@ -3,10 +3,23 @@
 Read `README.md` first: what each directory is, and the layers that contain an
 app. This file holds only the rules.
 
+| You want | Read |
+|---|---|
+| How it works today | `README.md` |
+| What is planned, and the status of every item | `ROADMAP.md` |
+| Why something was designed as it is | its `docs/NN-*.md`; `docs/README.md` is the index |
+
+Each fact has one home. Link to it, don't copy it: status only in `ROADMAP.md`,
+decisions only in the design doc.
+
+## Rules
+
 - **This repo is public.** No secrets, and nothing about the private network
   the VM runs in: no internal addresses, hostnames or cluster layout. That
-  goes for commit messages, pull requests and CI logs too. The design and the
-  Kubernetes manifests are in a private repo; don't quote them here.
+  goes for the roadmap, design docs, commit messages, pull requests and CI logs
+  too. The first version's design and the Kubernetes manifests are in a private
+  repo; don't quote them here. Nor describe a weakness that isn't fixed yet:
+  `SECURITY.md` says where it goes.
 - **Merging to `main` is deploying.** The VM switches to it by itself. Change
   `main` only through a pull request.
 - **Friends' code is hostile.** Assume an app will try to reach the VM, other
@@ -21,3 +34,17 @@ app. This file holds only the rules.
 - **CI runs on GitHub-hosted runners only**, never self-hosted ones: anyone
   can open a pull request that changes what runs. Pin third-party actions to a
   commit SHA, with the version in a comment.
+
+## Planned work
+
+- **A roadmap item gets a design doc before code**, in the shape that
+  `docs/README.md` describes, with acceptance criteria for every chunk. Fixes
+  and small changes need neither an item nor a doc.
+- **Questions that are the owner's to decide** go in the doc with a
+  recommendation. Don't build on one that is still open.
+- **Read the item's doc before changing what it covers.** If the change departs
+  from a decision, revise the decision there with a dated note, in the same pull
+  request.
+- **The pull request that finishes a chunk updates `ROADMAP.md`**, and
+  `README.md` if what it says is no longer true. "Done" means that the
+  criteria were checked; say what is left if some weren't.

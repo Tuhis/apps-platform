@@ -383,7 +383,7 @@ finding).
   code.
 - The same check fails 3 times after fixes, or an infrastructure failure
   repeats.
-- A reviewer's finding and `CLAUDE.md` or `README.md` disagree, and you
+- A reviewer's finding and `CLAUDE.md`, `README.md` or a design doc disagree, and you
   can't tell which one is right.
 
 The steps above also stop and hand back in these cases:
