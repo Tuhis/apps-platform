@@ -34,6 +34,7 @@ func (p *Publisher) AdminHandler() http.Handler {
 	handle("POST /release/{app}", p.AdminRelease)
 	handle("POST /delete/{app}", p.AdminDelete)
 	p.roleRoutes(mux)
+	p.feedbackRoutes(mux)
 	return mux
 }
 

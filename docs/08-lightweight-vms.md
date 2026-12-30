@@ -3,8 +3,7 @@
 **Scope**: whether each app should run in a small VM of its own, such as
 Firecracker, instead of all of them under gVisor in one VM. This is an
 investigation: it answers what reading and small experiments can answer, and
-plans prototypes for the rest. It decides nothing yet, and changes nothing that
-runs.
+plans prototypes for the rest. It changes nothing that runs.
 
 **Builds on**: the layers in the main [`README.md`](../README.md#the-vm), which
 this doc calls layers 1 to 4: gVisor, the firewall in the VM, the VM, and the
@@ -14,11 +13,11 @@ network policy outside it.
 
 *Revised 2026-12-30, after the owner's first answers: nested virtualization is fine,
 and small VMs outside today's VM are explored too. The first version recommended to
-stop at "keep what we have".*
+stop at "keep what we have", and that is what the owner chose in the end, the same day.*
 
 ## Where this stands
 
-**gVisor in one VM stays.** The owner doesn't want the prototypes now (2026-12-30), so
+**We keep gVisor in one VM.** The owner decided it on 2026-12-30, without the prototypes, so
 what follows rests on reading and the [first look](#experiments) alone. What is known so far:
 
 | | Isolation | Speed, in a [first look](#experiments) | Work |
@@ -284,7 +283,7 @@ CPUs and may do better, so LV1 begins there.
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | **Until LV3, gVisor in one VM stays, and nothing is built on the outcome.** *(2026-12-30: was "keep gVisor in one VM", for good.)* | It weakens no layer and costs nothing more to run. |
+| D1 | **Keep gVisor in one VM.** *(2026-12-30: the owner's decision, which closes R8. Before it, this held only until LV3.)* | It weakens no layer and costs nothing more to run. |
 | D2 | **A small VM instead of gVisor is measured, but isn't equal to it.** It removes layer 1, so it can only win by the owner's choice, not by speed alone. *(2026-12-30: was ruled out.)* | Each stops what the other doesn't, and a change must not take away a layer because another would still hold. |
 | D3 | **Nothing in today's VM gets rights on the private side.** For O1 and O2, a trusted part outside creates the VMs. | Today the VM holds nothing that is of use outside it. Whoever took over a worker with such rights could create VMs there. |
 | D4 | **Against shared fate alone, O4 comes first.** | The same modules, tests and updates, and all four layers for each half. |
@@ -351,6 +350,9 @@ hint and not a result.
 
 **The verdict** (LV3)
 
+*2026-12-30: **keep**. It is the owner's choice and doesn't follow from the thresholds,
+because the prototypes weren't built. If they ever are, the rules are these:*
+
 - **Combine**, if `combined` passes all of them.
 - **Switch**, or **move outside**, only if that way passes all of them **and** the owner
   finds what it gains worth the wall that is lost. The README's layers are rewritten in
@@ -414,7 +416,8 @@ is what a hostile app could try, beyond what the tests try today:
 
 ## Chunks
 
-LV1 and LV2 don't need each other. The owner said no to both for now (2026-12-30).
+LV1 and LV2 don't need each other. The owner dropped both and chose "keep" (2026-12-30),
+as the note under [the verdict](#thresholds) says.
 
 | # | What | Accepted when |
 |---|---|---|
