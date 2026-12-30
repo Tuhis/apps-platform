@@ -153,6 +153,9 @@ func copyFile(to, from string) (err error) {
 	if err != nil {
 		return err
 	}
+	if there, err := os.Stat(to); err == nil && os.SameFile(info, there) {
+		return nil // already in place, and opening it to write would empty it
+	}
 	w, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
 	if err != nil {
 		return err

@@ -1,5 +1,5 @@
 // Package publisher decides who may do what with which app. It keeps the
-// record (SQLite) and every version's source, and gives orders to the worker,
+// record (Postgres) and every version's source, and gives orders to the worker,
 // which runs the apps somewhere less trusted.
 package publisher
 

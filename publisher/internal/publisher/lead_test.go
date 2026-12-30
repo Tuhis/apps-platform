@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
@@ -172,16 +173,23 @@ func TestImport(t *testing.T) {
 	go func() {
 		w, err := os.OpenFile(slow, os.O_WRONLY, 0)
 		if err == nil {
-			time.Sleep(500 * time.Millisecond)
+			time.Sleep(2 * time.Second)
 			w.Close()
 		}
 	}()
-	if err := Import(t.Context(), e.cfg.DatabaseURL+"?idle_in_transaction_session_timeout=100", data, old, log); err != nil {
+	if err := Import(t.Context(), e.cfg.DatabaseURL+"?idle_in_transaction_session_timeout=1000", data, old, log); err != nil {
 		t.Fatal(err)
 	}
 	os.Remove(slow)
 	if err := Import(t.Context(), e.cfg.DatabaseURL, data, old, log); err != nil { // changes nothing
 		t.Fatal(err)
+	}
+	// From where the files are to stay.
+	if err := Import(t.Context(), testDB(t), old, old, log); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(old + "/sources/todo/2.tar.gz"); !bytes.Equal(b, source) {
+		t.Fatal("a file changed")
 	}
 	e.start()
 	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "todo") || strings.Contains(text, "gone") {
