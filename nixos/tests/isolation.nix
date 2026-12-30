@@ -172,7 +172,9 @@ in
           return f"nc -z -w 3 {host} {number}"
 
       with subtest("containers run under gVisor without asking for it"):
-          assert "gVisor" in vm.succeed("docker exec app1 dmesg")
+          # The kernel's own answer. dmesg needs a capability that apps don't have.
+          assert "gvisor" in vm.succeed("docker exec app1 cat /proc/version")
+          assert "gvisor" not in vm.succeed("cat /proc/version")
           assert vm.succeed("docker inspect -f '{{.HostConfig.Runtime}}' app1").strip() == "runsc"
 
       with subtest("an app is reachable from the VM, on its published port only"):

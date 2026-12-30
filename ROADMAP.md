@@ -17,7 +17,7 @@ change on the private side".
 | # | Item | Status |
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
-| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 being built since 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). RO1 to RO3 are done. Nobody is refused for a role yet |
+| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 💡 proposed 2026-12-30 |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
@@ -28,6 +28,7 @@ change on the private side".
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
+| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 designed 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). Its questions are answered, not started |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -36,13 +37,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R12 — Title
+## R13 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/12-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/13-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -57,7 +58,7 @@ A new item takes the next free number and this shape:
 apps they have access to. A creator can also publish apps, and only creators can
 use the MCP server at all.
 
-**Why**: today everyone who is invited can do everything: open every app and
+**Why**: before, everyone who was invited could do everything: open every app and
 publish their own. Someone who only wants to use a friend's app shouldn't need
 the right to run code here.
 
@@ -72,10 +73,12 @@ side: OpenFGA, and the proxy's question.
 
 **Acceptance**: [RO1 to RO5](docs/01-roles.md#chunks).
 
-**Status**: 🔧 being built since 2026-12-30. RO1 to RO3 are done: OpenFGA
-and the access check run in production and answer rightly for each role, everyone with an
-account has a role, the proxy's order was proven in a copy, and the publisher has its own
-checks. Nothing asks yet. Next is RO4, which turns it on.
+**Status**: ✅ done 2026-12-30, from RO1 to RO5. In production a new account was refused
+everywhere, opened an app as a viewer, published as a creator, and as a viewer again its
+app still ran. Claude Code showed the reasons. With OpenFGA or the access check stopped,
+nobody got in, and both recovered within 10 seconds. The canary found the app that
+answered someone without a role, and its alert fired. Left of RO4's checks: how claude.ai
+shows a refusal, which needs a person at its screen.
 
 ## R2 — Who can open an app
 
@@ -171,10 +174,10 @@ Agents send a note without being asked, and tell the person.
 
 **Acceptance**: the doc's [chunks](docs/06-agent-feedback.md#chunks).
 
-**Status**: ✅ done 2026-12-30. The trial's results are in FB2's pull request. No
-note has been sent in production to try it. At the end of January 2027, look at
-the notes: if most are about apps or say nothing useful, change the text or
-remove the tool.
+**Status**: ✅ done 2026-12-30. The trial's results are in FB2's pull request. A
+test note in production was stored, and its notification reached the operator's
+phone. At the end of January 2027, look at the notes: if most are about apps or
+say nothing useful, change the text or remove the tool.
 
 ## R7 — Resource limits that isolate apps
 
@@ -199,7 +202,7 @@ doc says what doesn't. The private side has to accept a few more metrics.
 
 **Status**: 🔧 under way. The worker's part of `RL2`, `RL3` and `RL4` is built, and
 `nixos/tests/limits.nix` has their cases. The rest of `RL2` and `RL3` is in the
-publisher. `RL1` has no results of its own yet: its cases came with the limits.
+publisher. `RL1`'s cases came with the limits, and the design doc has their results.
 
 ## R8 — Explore lightweight VMs
 
@@ -269,3 +272,23 @@ sees and changes only its own relations, and what it learns about people.
 **Order**: Needs R1, R2 and probably R9.
 
 **Status**: 💡 proposed 2026-12-30.
+
+## R12 — Secrets that survive the VM
+
+**Goal**: after losing the VM's disk, apps come back with their secrets, and nobody
+has to type them again.
+
+**Why**: the VM has the only copy. The publisher can rebuild every app from its
+source, but not one that needs an API key.
+
+**Design**: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). The publisher
+encrypts each secret with a public key and keeps it in its database. Only the worker
+has the private key. The VM keeps an encrypted copy, so apps start without the
+publisher.
+
+**Order**: Needs none of the others, and a change on the private side.
+
+**Acceptance**: [SK1 to SK5](docs/12-durable-secrets.md#chunks).
+
+**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD5,
+are answered.

@@ -50,6 +50,24 @@ How much one app slows another was **not** measured. The machine was busy, and
 its delays changed more by themselves than a limit would change them. `RL1` does
 that, and each number marked "`RL1`" below waits for it.
 
+On GitHub's runners, by `nixos/tests/limits.nix` (4 CPUs, 4 GB). The numbers are
+the quiet app's 95th percentile in ms:
+
+| Beside it | Alone | With the limit | Without it |
+|---|---|---|---|
+| Five apps of one person, 4 busy threads each | 28 | 58 | 1846 |
+| Writing large files, held to 10 MB/s | 17 | 17 | 139 |
+| 8 at a time writing and syncing small files, held to 200 a second | 17 | 19 | 30 |
+| Reading more than fits in memory, held to 20 MB/s | 17 | 17 | 27 |
+
+- D3 works: an app that went from below its promise to its limit as fast as it could,
+  beside others that kept to theirs, was the one ended, each time. The system's
+  services and a running build went on.
+- With a disk speed that low, the shared journal costs the quiet app little, so D6
+  stays as it is. The real disks are faster than these caps, which `RL2`'s metrics
+  correct.
+- An idle app takes 18 MB, so D4's promise of 128 MB leaves room to work.
+
 ## What "done" means
 
 "Quiet" is an app that answers a small request, does a little work for another

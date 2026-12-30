@@ -4,6 +4,7 @@ package accesstest
 
 import (
 	"crypto/rand"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -39,6 +41,32 @@ var Failures = []string{"stopped", "slow", "wrong key", "error", "nonsense", "em
 // New returns the first server, with an empty store name of the test's own.
 func New(t testing.TB) *Server {
 	return start(t, 0, "test-"+strings.ToLower(rand.Text()))
+}
+
+var shared struct {
+	sync.Once
+	store string
+	err   error
+}
+
+// Creators returns the first server, where these are creators. All tests of a
+// package share its store, as making hundreds at once is too slow, so none may
+// change a role in it.
+func Creators(t testing.TB, users ...string) *Server {
+	t.Helper()
+	shared.Do(func() {
+		s := New(t)
+		c := access.New(s.Config, slog.New(slog.DiscardHandler))
+		_, shared.err = c.Init(t.Context())
+		for _, u := range users {
+			shared.err = errors.Join(shared.err, c.SetRole(t.Context(), u, access.Creator))
+		}
+		shared.store = s.Config.Store
+	})
+	if shared.err != nil {
+		t.Fatal(shared.err)
+	}
+	return start(t, 0, shared.store)
 }
 
 // Other returns the second server, with the same store.

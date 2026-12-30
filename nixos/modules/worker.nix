@@ -9,6 +9,7 @@
 let
   inherit (import ../packages.nix { inherit pkgs; }) worker builderImage;
   cfg = config.apps.worker;
+  inherit (config.virtualisation.docker.daemon.settings.runtimes) runsc;
 
   # Certificates for the publisher's connection, from outside the VM. They are
   # read for each connection, so renewing them needs nothing here. Without them
@@ -32,6 +33,7 @@ let
     ResolvConf = "/etc/apps/resolv.conf";
     Runtime = "runsc";
     Cgroups = "/sys/fs/cgroup";
+    RuntimeVersion = toString ([ runsc.path ] ++ runsc.runtimeArgs);
     BuilderImage = "apps-builder:${builderImage.imageTag}";
 
     FirstPort = 20001;

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -17,25 +18,15 @@ import (
 // Roles are kept in OpenFGA (docs/01-roles.md). Only the operator's commands
 // here change them, and those can't be reached from outside the pod.
 
-var errNoOpenFGA = errors.New("OpenFGA isn't configured: OPENFGA_URL and OPENFGA_KEY_FILE")
-
 const roleChanged = "role.changed" // the audit log's detail is "<user ID> <role>"
 
-// WatchAccess looks for OpenFGA until ctx ends, if there is one.
-func (p *Publisher) WatchAccess(ctx context.Context) {
-	if p.access != nil {
-		p.access.Run(ctx)
-	}
-}
+// WatchAccess looks for OpenFGA until ctx ends.
+func (p *Publisher) WatchAccess(ctx context.Context) { p.access.Run(ctx) }
 
 func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 	handle := func(pattern string, f func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error) {
 		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
-			err := errNoOpenFGA
-			if p.access != nil {
-				err = f(context.WithoutCancel(r.Context()), rw, r)
-			}
-			if err != nil {
+			if err := f(context.WithoutCancel(r.Context()), rw, r); err != nil {
 				http.Error(rw, err.Error(), http.StatusBadRequest)
 			}
 		})
@@ -54,7 +45,6 @@ func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 		}
 		return err
 	})
-	handle("POST /access-start", p.adminAccessStart)
 }
 
 // roleLock keeps the order of changes the same in the audit log and in OpenFGA.
@@ -80,21 +70,46 @@ func (p *Publisher) setRole(ctx context.Context, user string, role access.Role) 
 	return nil
 }
 
-func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
-	user, role := r.PathValue("user"), access.Role(r.PathValue("role"))
-	if !access.UserID.MatchString(user) {
-		return errors.New("that isn't a user's ID. `admin users` shows them, and so does the login's administration")
+// The login's IDs look like this. Whoever chose such a username would otherwise
+// get the role of the person with that ID.
+var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// findPerson takes an ID or a username. A username only counts if exactly one
+// person in the record has it. name is empty for someone who never visited.
+func (p *Publisher) findPerson(ctx context.Context, who string, roles map[string]access.Role) (id, name string, err error) {
+	people, err := p.people(ctx)
+	if err != nil {
+		return "", "", err
 	}
+	var named []person
+	for _, u := range people {
+		if u.id == who {
+			return u.id, u.name, nil
+		}
+		if u.name == who {
+			named = append(named, u)
+		}
+	}
+	if _, ok := roles[who]; ok || uuidRE.MatchString(who) {
+		return who, "", nil
+	}
+	switch len(named) {
+	case 0:
+		return "", "", errors.New("nobody with that name has visited the console or connected an agent. Check it with `admin users`, or give the ID from the login's administration")
+	case 1:
+		return named[0].id, who, nil
+	}
+	var ids []string
+	for _, u := range named {
+		ids = append(ids, u.id)
+	}
+	return "", "", fmt.Errorf("more than one person has that name. Give the ID: %s", strings.Join(ids, " or "))
+}
+
+func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
+	role := access.Role(r.PathValue("role"))
 	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
 		return errors.New("the role must be viewer, creator or none")
-	}
-	who := user
-	var name string
-	switch err := p.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, user).Scan(&name); {
-	case err == nil:
-		who = fmt.Sprintf("%s (%s)", name, user)
-	case !errors.Is(err, sql.ErrNoRows):
-		return err
 	}
 	unlock, err := p.roleLock(ctx)
 	if err != nil {
@@ -104,6 +119,14 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	roles, err := p.access.Roles(ctx)
 	if err != nil {
 		return err
+	}
+	user, name, err := p.findPerson(ctx, r.PathValue("user"), roles)
+	if err != nil {
+		return err
+	}
+	who := user
+	if name != "" {
+		who = fmt.Sprintf("%s (%s)", name, user)
 	}
 	before := roles[user]
 	if before == "" {
@@ -158,12 +181,11 @@ func (p *Publisher) runningApps(ctx context.Context, user string) ([]string, err
 type person struct {
 	id, name  string
 	firstSeen time.Time
-	apps      int  // now
-	created   bool // ever
+	apps      int
 }
 
 func (p *Publisher) people(ctx context.Context) ([]person, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, users.name, first_seen, count(apps.name) FILTER (WHERE deleted IS NULL), count(apps.name) > 0
+	rows, err := p.db.QueryContext(ctx, `SELECT id, users.name, first_seen, count(apps.name) FILTER (WHERE deleted IS NULL)
 		FROM users LEFT JOIN apps ON owner = id GROUP BY id ORDER BY users.name, id`)
 	if err != nil {
 		return nil, err
@@ -173,7 +195,7 @@ func (p *Publisher) people(ctx context.Context) ([]person, error) {
 	for rows.Next() {
 		var u person
 		var seen int64
-		if err := rows.Scan(&u.id, &u.name, &seen, &u.apps, &u.created); err != nil {
+		if err := rows.Scan(&u.id, &u.name, &seen, &u.apps); err != nil {
 			return nil, err
 		}
 		u.firstSeen = time.Unix(seen, 0).UTC()
@@ -216,77 +238,10 @@ func (p *Publisher) adminUsers(ctx context.Context, rw http.ResponseWriter, _ *h
 	return nil
 }
 
-// adminAccessStart gives everyone in the record a first role: creator to those
-// who ever created an app, viewer to the others. It leaves alone whoever has a
-// role, or lost it by the operator's hand.
-func (p *Publisher) adminAccessStart(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
-	if p.cfg.Enforce {
-		return errors.New("roles are enforced already, so this could give someone what they shouldn't have. Use `admin role`")
-	}
-	unlock, err := p.roleLock(ctx)
-	if err != nil {
-		return err
-	}
-	defer unlock()
-	people, err := p.people(ctx)
-	if err != nil {
-		return err
-	}
-	roles, err := p.access.Roles(ctx)
-	if err != nil {
-		return err
-	}
-	for _, u := range people {
-		say := func(what string) { fmt.Fprintf(rw, "%s (%s): %s\n", u.name, u.id, what) }
-		last, err := p.lastRole(ctx, u.id)
-		if err != nil {
-			return err
-		}
-		if role, ok := roles[u.id]; ok {
-			if last != "" && last != role {
-				say(fmt.Sprintf("still %s, though you decided %s. Run `admin role` again", role, last))
-			} else {
-				say(string(role) + " already")
-			}
-			continue
-		}
-		role := last // recorded, but the write to OpenFGA failed
-		switch {
-		case last == access.None:
-			say("left without a role, as you decided")
-			continue
-		case last != "":
-		case u.created:
-			role = access.Creator
-		default:
-			role = access.Viewer
-		}
-		if err := p.setRole(ctx, u.id, role); err != nil {
-			return err
-		}
-		say("now " + string(role))
-	}
-	return nil
-}
-
-// lastRole is what the audit log says someone was given last, or "".
-func (p *Publisher) lastRole(ctx context.Context, user string) (access.Role, error) {
-	var role access.Role
-	err := p.db.QueryRowContext(ctx, `SELECT split_part(detail, ' ', 2) FROM audit WHERE user_id = $1 AND event = $2 AND split_part(detail, ' ', 1) = $3 ORDER BY id DESC LIMIT 1`,
-		operator.ID, roleChanged, user).Scan(&role)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", nil
-	}
-	return role, err
-}
-
 // firstVisit is what the operator is told about someone new, with what they need
 // to give them a role.
 func (p *Publisher) firstVisit(ctx context.Context, u User) string {
 	text := u.Name + " signed in for the first time"
-	if p.access == nil {
-		return text
-	}
 	roles, err := p.access.Roles(ctx)
 	switch {
 	case err != nil:

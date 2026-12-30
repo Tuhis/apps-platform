@@ -27,7 +27,10 @@ type Config struct {
 	ResolvConf   string // mounted in every container, see containers.nix
 	Runtime      string
 	Cgroups      string // where the kernel shows them, /sys/fs/cgroup
-	BuilderImage string // a tag that is already loaded
+	// Which build of the runtime that is. An app that was started with another
+	// one is started again.
+	RuntimeVersion string
+	BuilderImage   string // a tag that is already loaded
 
 	FirstPort int
 	LastPort  int
@@ -124,7 +127,8 @@ func (l Limits) orDefault(d Limits) Limits {
 }
 
 func (l Limits) within(max Limits) error {
-	// 64 MiB is about where gVisor itself stops starting.
+	// gVisor's own share comes out of the memory limit: about 15 MiB for an
+	// idle app. 64 MiB leaves something for the app.
 	if l.MemoryMB < 64 || l.MemoryMB > max.MemoryMB ||
 		l.MilliCPU < 50 || l.MilliCPU > max.MilliCPU ||
 		l.DataMB < 1 || l.DataMB > max.DataMB {

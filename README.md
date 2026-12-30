@@ -72,6 +72,9 @@ systemd-cgtop apps.slice
 curl -s localhost:9101/metrics | grep apps_app_
 ```
 
+An update of gVisor doesn't reach a container that already runs, so the worker
+starts every app again after one. Each is away for a few seconds.
+
 A deleted app's data stays in `/appdata/trash` for 14 days. The copies from
 before its deploys go within a minute or so, except one that an unfinished undo
 still needs. If deploys are refused because the disk is almost full, that is the
@@ -148,9 +151,8 @@ The operator's commands run in the publisher's container:
 /publisher admin rebuild-all     # after losing the VM's disk
 
 /publisher admin users           # name, ID, role, first visit, apps
-/publisher admin role <id> creator    # or viewer, or none. The ID is the login's
+/publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
 /publisher admin access-init     # loads the model into OpenFGA; can be repeated
-/publisher admin access-start    # a first role for everyone in the record
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
@@ -161,7 +163,9 @@ has, one after another, and can be repeated. The apps' data and secrets were
 only on that disk: apps start empty, and it lists the secrets to set again.
 
 People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, with
-the model in `internal/access/model.json`. The commands for roles need it.
+the model in `internal/access/model.json`. Without its settings the
+publisher doesn't start. Someone new can sign in, and nothing else until the operator
+gives them a role: the notification about their first visit has the command.
 
 | | No role | Viewer | Creator |
 |---|---|---|---|
@@ -170,10 +174,8 @@ the model in `internal/access/model.json`. The commands for roles need it.
 | The console | Says why not | Can see their apps from before, and download data and source | Yes |
 
 The publisher asks at each request, so a changed role counts from the next one, and it
-refuses if OpenFGA gives no answer (`internal/publisher/may.go`). **Only with
-`ACCESS=enforce`.** With `off`, the default until R1 in [`ROADMAP.md`](ROADMAP.md) is done,
-it lets everyone who is signed in do everything. `/ready` at `METRICS_LISTEN` waits until
-it can ask.
+refuses if OpenFGA gives no answer (`internal/publisher/may.go`). `/ready` at
+`METRICS_LISTEN` waits until it can ask. For apps, the proxy asks the access check below.
 
 ```bash
 cd publisher

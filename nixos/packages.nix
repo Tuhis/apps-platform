@@ -44,9 +44,9 @@ let
 
       addr=unix:///run/buildkit/buildkitd.sock
       # Steps share this container's network, which the VM's firewall treats
-      # like any app's. crun, because runc 1.4 mounts tmpfs with options that
-      # gVisor 20260406 doesn't know, and every step fails. --oci-worker=true,
-      # because by default BuildKit looks for runc and gives up without it.
+      # like any app's. crun is what the tests cover. runc 1.4 failed under
+      # gVisor 20260406, and works under 20261207. --oci-worker=true, because by
+      # default BuildKit looks for runc and gives up without it.
       buildkitd --config /etc/buildkitd.toml --addr "$addr" --root /work/buildkit \
         --containerd-worker=false --oci-worker=true --oci-worker-binary=${lib.getExe pkgs.crun} --oci-worker-snapshotter=overlayfs --oci-worker-net=host \
         >/work/buildkitd.log 2>&1 &

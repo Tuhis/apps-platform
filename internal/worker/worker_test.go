@@ -435,6 +435,7 @@ type fakeDocker struct {
 	events  string
 	created map[string]any
 	state   string // what inspect answers, if not an app that exited with code 7
+	labels  map[string]string
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -448,9 +449,15 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(call, "DELETE /containers/"):
 		d.running = ""
 	case call == "POST /containers/create":
+		var c struct {
+			Image  string
+			Labels map[string]string
+		}
+		body, _ := io.ReadAll(r.Body)
 		d.created = nil
-		json.NewDecoder(r.Body).Decode(&d.created)
-		d.running = d.created["Image"].(string)
+		json.Unmarshal(body, &d.created)
+		json.Unmarshal(body, &c)
+		d.running, d.labels = c.Image, c.Labels
 	case call == "GET /events":
 		io.WriteString(rw, d.events)
 	case strings.HasSuffix(call, "/logs"):
@@ -811,6 +818,42 @@ func TestAppThatShouldRunIsStartedAgain(t *testing.T) {
 	w.settleAll(t.Context())
 	if fake.running != "one" {
 		t.Errorf("%q runs", fake.running)
+	}
+}
+
+// After an update of gVisor, Docker can't control what the old one still runs.
+func TestAppMovesToANewRuntime(t *testing.T) {
+	const at, labels = `{"State":{"Running":true,"Paused":%t},"Config":{"Labels":{"apps.version":"1"%s}}}`, `,"apps.runtime":"new"`
+	for name, c := range map[string]struct {
+		state   string
+		stopped bool
+		created bool
+		running string
+	}{
+		"on the new one":             {state: fmt.Sprintf(at, false, labels), running: "one"},
+		"on an old one":              {state: fmt.Sprintf(at, false, `,"apps.runtime":"old"`), created: true, running: "one"},
+		"from before there was one":  {state: fmt.Sprintf(at, false, ""), created: true, running: "one"},
+		"paused, on an old one":      {state: fmt.Sprintf(at, true, ""), created: true, running: "one"},
+		"stopped, but still running": {state: fmt.Sprintf(at, false, ""), stopped: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, fake, _ := testWorker(t, func(a *App) { a.Stopped = c.stopped })
+			w.cfg.RuntimeVersion = "new"
+			fake.running, fake.state = "one", c.state
+			w.settleAll(t.Context())
+			if created := slices.Contains(fake.calls, "POST /containers/create"); created != c.created {
+				t.Errorf("created: %v, want %v", created, c.created)
+			}
+			if c.created && fake.labels["apps.runtime"] != "new" {
+				t.Errorf("its labels: %v", fake.labels)
+			}
+			if fake.running != c.running {
+				t.Errorf("%q runs, not %q", fake.running, c.running)
+			}
+			if got := note(t, w); got != "precious" {
+				t.Errorf("the data is %q", got)
+			}
+		})
 	}
 }
 

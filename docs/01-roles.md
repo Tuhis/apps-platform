@@ -67,11 +67,11 @@ R1 brings it in with the smallest use there is.
 | D5 | **The access check is a separate process, not a part of the publisher**, in the same image, like `canary-probe`. | Opening apps must not depend on the publisher, its database or its uploads. It needs neither. |
 | D6 | **Only our own services talk to OpenFGA**, each with a key of its own, and the network admits nobody else. Friends' apps and the VM can't reach it. | Whoever has a key can also write, so the access check could make creators although it only reads. That is one more reason to keep it small. With separate keys one can be replaced alone. [Rights per client](https://openfga.dev/docs/getting-started/setup-openfga/access-control) are experimental there and "not recommended for production use". R10 and R11 have to settle this. |
 | D7 | **Fail closed.** No answer within two seconds, an error, or an answer we don't understand is a refusal, which says "try again later" and not "you may not". | OD6. The person shouldn't ask the operator for a role they have. |
-| D8 | **Only `publisher admin` can make a creator**, and it takes the login's stable ID, not a name. | It is reachable from inside the publisher's container only. Names can change, so a recorded one may belong to somebody else by now. |
+| D8 | **Only `publisher admin` can make a creator**, and it changes the role of a stable ID of the login, never of a name. *Revised 2026-12-30, as the owner asked:* it took only an ID. Now it also looks one up by username, if exactly one person in the publisher's record has it. | It is reachable from inside the publisher's container only. Names can change, so a recorded one may belong to somebody else by now. *Revised 2026-12-30:* that can still happen, if a username was given to someone else and neither has visited since: the role then goes to the ID that had it before. Accepted, as only the operator makes accounts and can give usernames away, the command prints the ID that it changed, and an ID still works. |
 | D9 | **A creator who becomes a viewer is frozen, nothing is undone.** A request under way and a queued deployment are finished. After that the author can take copies (data, source) but change nothing. | OD2. Stopping apps hurts their visitors, so it is a separate choice. There are no other backups of the data. `none` takes the copies away too, so the command warns of that. |
 | D10 | **A refused agent gets a JSON-RPC error that says why**, with HTTP status 200, for every MCP method. | Measured, see [What an agent sees](#what-an-agent-sees): after a 403, Claude Code asks the person to sign in, which can't help. |
 | D11 | **Apps aren't told the role.** They get the same two identity headers as today. | No app needs it, and it would tell every author who may publish. |
-| D12 | **Two switches turn it on, both in RO4.** For apps, it is whether the proxy asks the access check. That check has no setting of its own and always refuses whom it should, and the proxy refuses from the first moment if it gets no answer. For the MCP server and the console, it is the publisher's setting `ACCESS`: `off` or `enforce`. *Revised 2026-12-30: there was a third value, `watch`, and a time in which the proxy let requests through without an answer.* | Until RO4 nobody is refused, whatever breaks. Each switch is also the way back. `ACCESS` goes away, with `enforce` for good, in RO5. |
+| D12 | **Two switches turn it on, both in RO4.** For apps, it is whether the proxy asks the access check. That check has no setting of its own and always refuses whom it should, and the proxy refuses from the first moment if it gets no answer. For the MCP server and the console, it is the publisher's setting `ACCESS`: `off` or `enforce`. *Revised 2026-12-30: there was a third value, `watch`, and a time in which the proxy let requests through without an answer.* | Until RO4 nobody is refused, whatever breaks. Each switch is also the way back. `ACCESS` went away, with `enforce` for good, in RO5 (2026-12-30): the way back is the release before. |
 
 ## Considered and rejected
 
@@ -147,8 +147,7 @@ model an ID and keeps the old ones, so:
 - Without a match, or while OpenFGA is away, they keep looking. Such a copy keeps running
   but doesn't become ready until it has found its model. An update then stops, and the
   copies from before keep answering. Once ready, a copy stays so.
-- With `ACCESS` at `off` a publisher is always ready. The commands look for the model
-  themselves, and say so if it is missing.
+- The commands look for the model themselves, and say so if it is missing.
 - A copy that isn't ready can't explain itself. If all of them restart while OpenFGA is
   away, people get the proxy's error, and the publisher's open addresses
   are away too. Accepted: it is safe and rare.
@@ -218,9 +217,9 @@ on the owner.
 
 ```bash
 /publisher admin users                      # name, ID, role, first visit, apps
-/publisher admin role <id> creator          # or viewer, or none
+/publisher admin role <who> creator         # or viewer, or none
 /publisher admin access-init                # loads the model; can be repeated
-/publisher admin access-start               # a role for everyone in the record, see below
+/publisher admin access-start               # until RO5: a role for everyone in the record
 ```
 
 - `role` prints whom it changed, or that the ID hasn't visited the publisher yet, so
@@ -233,8 +232,13 @@ on the owner.
   log ends with: a removal failed halfway. It also skips those whose last change in the
   audit log is `none`, so it can't give back what the operator took away. If the log says
   that someone was given a role that OpenFGA doesn't have, a write failed halfway, and it
-  writes that role again. It refuses to run once the publisher enforces, and goes away in
+  writes that role again. It refuses to run once the publisher enforces, and went away in
   RO5.
+- *Added 2026-12-30:* `role` also takes a username, if exactly one person in the
+  publisher's record has it. Roles are still kept by ID, as a username can change or be
+  given to someone else. Something shaped like the login's IDs is always taken as an ID, so
+  nobody can choose a username that gets them another's role. Someone who never visited
+  needs the ID, as the publisher doesn't know their name.
 - `users` also lists IDs that have a role but no visit, and people without a role.
 - The notification of a first sign-in to the console or the MCP server gains the ID and
   the role, ready to paste.
@@ -258,6 +262,11 @@ a stand-in server, one or two runs each:
 With the Go SDK that the publisher uses (1.9.1), one receiving middleware can answer
 all methods like that, and it sees the identity headers. claude.ai and Claude Desktop
 haven't been tried: RO4.
+
+*Added 2026-12-30, in RO4:* Claude Code 2.1.358 against the real server, signed in as
+someone without a role and then as a viewer: `claude mcp list` shows "Failed to connect"
+with the whole reason. After `admin role … creator` it connected without a new login.
+claude.ai is still to be looked at.
 
 > You are signed in as anna, who can open apps here but not publish them. Ask the
 > operator to make you a creator, then reconnect. Signing in again doesn't help.
