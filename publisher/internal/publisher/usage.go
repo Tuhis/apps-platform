@@ -201,8 +201,8 @@ func (c *workerClient) setLimits(ctx context.Context, app string, o orders) erro
 	return c.do(ctx, changeTimeout, http.MethodPut, appPath(app)+"/limits", bytes.NewReader(b), nil)
 }
 
-// Measure compares what apps use and may use with the record once a minute,
-// until ctx ends.
+// Measure writes down what apps use once a minute, and compares what they may
+// use with the record, until ctx ends.
 func (p *Publisher) Measure(ctx context.Context) {
 	for {
 		if err := p.measure(ctx); err != nil && ctx.Err() == nil {
@@ -226,7 +226,7 @@ func (p *Publisher) measure(ctx context.Context) error {
 	// Whatever else the worker names isn't an app.
 	maps.DeleteFunc(use.Apps, func(app string, _ *AppUse) bool { _, ok := record[app]; return !ok })
 	maps.DeleteFunc(p.corrections, func(app string, _ correction) bool { _, ok := record[app]; return !ok })
-	return errors.Join(p.noteLimits(ctx, use), p.correct(ctx, use, record))
+	return errors.Join(p.remember(ctx, use), p.noteLimits(ctx, use), p.correct(ctx, use, record))
 }
 
 // maxCorrections is for one round, as each may restart an app.

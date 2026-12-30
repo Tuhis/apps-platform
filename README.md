@@ -123,6 +123,11 @@ worker's other answers: what can't be true is left out, and whose an app is come
 from the record only. The worker knows a person by a number, never by a name. If
 it has an app's owner or limits wrong, the publisher tells it again.
 
+The leader keeps what it hears for 30 days, a point for each app and ten minutes
+(`history.go`). The console shows it to the app's creator beside the limits, in
+SVG charts that the publisher draws (`charts.go`). The pages have no scripts and
+no inline styles, and their content policy allows neither.
+
 What the operator wants to know (a first sign-in, a published app and its
 deletion, the first limit someone reaches in 24 hours, an app that hits its own
 limits, also once in 24 hours, the first note from someone's agent in 24 hours)

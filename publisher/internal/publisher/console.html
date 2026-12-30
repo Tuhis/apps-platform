@@ -14,15 +14,77 @@
 
 {{define "apps"}}{{template "top" .}}
 {{if .Viewer}}{{template "viewer"}}
-{{if .Data}}<p>You can't change these any more, but you can download their data and source.</p>{{end}}{{end}}
-{{if .Data}}<ul class="rows">
-{{range .Data}}<li><a href="/apps/{{.Name}}">{{.Name}}</a> <span class="soft">{{.State}}{{if .Live}}, version {{.Live}}{{end}}</span> <a class="end" href="{{.URL}}">Open</a></li>
+{{if .Data.Apps}}<p>You can't change these any more, but you can download their data and source.</p>{{end}}{{end}}
+{{with .Data.Why}}<p class="soft">What the apps use isn't known right now. The app server says: {{.}}</p>{{end}}
+{{with .Data.Together}}<section class="together">
+<h2>All your apps together</h2>
+{{range .}}<div class="meter">
+<p>{{template "words" .}}</p>
+<svg class="bar tall" aria-hidden="true"><rect class="track" width="100%" height="100%"/>{{range .Shares}}<rect class="c{{.Color}}" x="{{.X}}" width="{{.Width}}" height="100%"/>{{end}}</svg>
+<ul class="legend">{{range .Shares}}<li><svg class="key" aria-hidden="true"><rect class="c{{.Color}}" width="100%" height="100%"/></svg>{{or .Name "Deleted apps"}} <span class="soft">{{.Text}}</span></li> {{end}}</ul>
+</div>
+{{end}}</section>
+<h2>Each app</h2>{{end}}
+{{if .Data.Apps}}<ul class="rows">
+{{range .Data.Apps}}<li><a href="/apps/{{.Name}}">{{.Name}}</a> <span class="soft">{{.State}}{{if .Live}}, version {{.Live}}{{end}}</span> <a class="end" href="{{.URL}}">Open</a>
+{{with .Hit}}<p class="hit"><span aria-hidden="true">▲</span> Hit a limit in the last day: {{.}}</p>{{end}}
+{{if .Bars}}<div class="meters">{{range .Bars}}{{template "bar" .}}{{end}}</div>{{with .Old}}<p class="soft wide">Measured {{.}}.</p>{{end}}{{end}}</li>
 {{end}}</ul>
 {{else if not .Viewer}}<p>You have no apps yet. <a href="/connect">Connect your agent</a>, then ask it to publish something.</p>{{end}}
 </main></html>{{end}}
 
+{{define "words"}}{{.Name}} <b>{{.Text}}</b>{{if .Limited}} <span class="soft">{{.Percent}} %</span>{{end}}{{with .Warning}} <span class="warning"><span aria-hidden="true">▲</span> {{.}}</span>{{end}}{{end}}
+
+{{define "bar"}}<div class="meter">
+<p>{{template "words" .}}</p>
+{{if .Limited}}<svg class="bar {{.Level}}" aria-hidden="true"><rect class="track" width="100%" height="100%"/><rect class="fill" width="{{.Percent}}%" height="100%"/></svg>{{end}}
+</div>{{end}}
+
+{{define "chart"}}<figure>
+<figcaption id="{{.ID}}-title">{{.Title}}</figcaption>
+<svg class="chart" role="img" aria-labelledby="{{.ID}}-title" aria-describedby="{{.ID}}-text">
+{{range .Levels}}<line class="grid" x1="0" x2="100%" y1="{{.Y}}" y2="{{.Y}}"/>{{end}}
+<svg y="8" width="100%" height="140" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+{{with .Limit}}<path class="limit" d="{{.}}"/>{{end}}
+<path class="mean" d="{{.Mean}}"/>
+<path class="highest" d="{{.Highest}}"/>
+</svg>
+{{range .Levels}}{{if .Text}}<text class="level" x="-10" y="{{.Y}}" dy="4">{{.Text}}</text>{{end}}{{end}}
+{{range .Ticks}}<text class="time" x="{{.At}}" y="168">{{.Text}}</text>{{end}}
+{{range .Columns}}<rect class="column" x="{{.At}}" y="8" width="{{.Width}}" height="140"><title>{{.Text}}</title></rect>{{end}}
+{{range .Marks}}<circle class="mark" cx="{{.At}}" cy="{{.Y}}" r="6"><title>{{.Text}}</title></circle>{{end}}
+</svg>
+<p id="{{.ID}}-text" class="soft">{{.Summary}}</p>
+</figure>{{end}}
+
+{{define "use"}}<h2>Use and limits</h2>
+{{if .Bars}}<div class="meters">{{range .Bars}}{{template "bar" .}}{{end}}</div>
+{{if .HeldBack}}<p>Its CPU limit held the app back in {{.HeldBack}} % of the last hour.</p>{{end}}
+{{if .IOWait}}<p>It waited for the disk in {{.IOWait}} % of the last hour.</p>{{end}}
+<p class="{{if .Old}}hit{{else}}soft{{end}}">{{if .Old}}<span aria-hidden="true">▲</span> The app server hasn't said anything newer: these{{else}}These{{end}} numbers are {{.Age}}.</p>
+{{with .Why}}<p class="soft">The app server says: {{.}}</p>{{end}}
+{{else if .Why}}<p class="soft">What the app uses isn't known right now. The app server says: {{.Why}}</p>
+{{else}}<p class="soft">Nothing measured yet. Numbers appear a minute or so after the app is first deployed.</p>{{end}}
+{{if .Bars}}<h2 id="over-time">Over time</h2>
+<nav class="spans" aria-label="Time shown">{{if eq .Span.Days 1}}<a href="?days=1#over-time" aria-current="true">Day</a> <a href="?days=30#over-time">30 days</a>{{else}}<a href="?days=1#over-time">Day</a> <a href="?days=30#over-time" aria-current="true">30 days</a>{{end}}</nav>
+{{if .Charts}}<ul class="legend"><li><svg class="key line" aria-hidden="true"><line class="highest" x1="1" x2="100%" y1="50%" y2="50%"/></svg>Highest</li> <li><svg class="key line" aria-hidden="true"><line class="mean" x1="1" x2="100%" y1="50%" y2="50%"/></svg>Average</li> <li><svg class="key line" aria-hidden="true"><line class="limit" x1="0" x2="100%" y1="50%" y2="50%"/></svg>Limit</li> <li><svg class="key" aria-hidden="true"><circle class="mark" cx="50%" cy="50%" r="5"/></svg>Limit was hit</li></ul>
+{{range .Charts}}{{template "chart" .}}{{end}}
+{{with .Missing}}<p class="soft">{{.}}</p>{{end}}
+<details><summary>The same as a table</summary>
+<div class="scroll"><table><caption class="soft">Highest, and the average in brackets. Times are UTC.</caption>
+<thead><tr><th scope="col">From</th><th scope="col">Memory</th><th scope="col">CPU</th><th scope="col">Data</th></tr></thead>
+<tbody>{{range .Table}}<tr><th scope="row">{{.Time}}</th><td>{{.Memory}}</td><td>{{.CPU}}</td><td>{{.Data}}</td></tr>
+{{end}}</tbody></table></div></details>
+{{else}}<p class="soft">Nothing was measured in this time.</p>{{end}}{{end}}
+{{if .Events}}<h2>Limits and crashes</h2>
+<ul class="rows">{{range .Events}}<li><span class="soft">{{ago .Time}}</span> {{.}}</li>
+{{end}}</ul>
+{{range .Help}}<p>{{.}}</p>{{end}}
+{{if .MayAsk}}<p>If the app really needs more, the operator can allow it.</p>{{end}}{{end}}{{end}}
+
 {{define "app"}}{{template "top" .}}{{$app := .Data.Name}}
 <p><a href="{{.Data.URL}}">{{.Data.URL}}</a><br><span class="soft">{{.Data.State}}{{if .Data.Live}}, version {{.Data.Live}}{{end}}</span></p>
+{{template "use" .Data.Page}}
 {{if .Viewer}}<p>You can't change this app any more, but you can download its data and source.</p>
 {{else}}<h2>Secrets</h2>
 {{if .Data.Secrets}}<ul class="rows">

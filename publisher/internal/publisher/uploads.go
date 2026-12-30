@@ -470,6 +470,9 @@ func (p *Publisher) tidy(ctx context.Context) error {
 	if _, err := p.db.ExecContext(ctx, `DELETE FROM alarms WHERE acknowledged < unixepoch() - $1`, int64(keepAlarm.Seconds())); err != nil {
 		return err
 	}
+	if err := p.forget(ctx); err != nil {
+		return err
+	}
 	files, err := os.ReadDir(filepath.Join(p.cfg.DataDir, "uploads"))
 	if err != nil {
 		return err

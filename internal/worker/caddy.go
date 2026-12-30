@@ -15,6 +15,10 @@ import (
 // a request gets here; this is the second lock on the same door.
 const tokenCookies = `(?i)(^|;)\s*(apps_at|apps_id|OauthHMAC|OauthExpires|RefreshToken|OauthNonce|CodeVerifier)[^;]*`
 
+// Bytes of headers that an app can answer with. Above it, the visitor gets the
+// page of an app that doesn't answer.
+const maxAppHeaders = 64 << 10
+
 func page(status int, text string) m {
 	return m{"handler": "static_response", "status_code": status, "body": text + "\n",
 		"headers": m{"Content-Type": list{"text/plain; charset=utf-8"}, "Cache-Control": list{"no-store"}}}
@@ -31,7 +35,11 @@ func (w *Worker) caddyConfig(apps []App) m {
 		if a.Current == 0 {
 			handle = page(503, "This app has not been published yet.")
 		} else if !a.Stopped {
-			handle = m{"handler": "reverse_proxy", "upstreams": list{m{"dial": fmt.Sprintf("127.0.0.1:%d", a.Port)}}}
+			handle = m{
+				"handler":   "reverse_proxy",
+				"transport": m{"protocol": "http", "max_response_header_size": maxAppHeaders},
+				"upstreams": list{m{"dial": fmt.Sprintf("127.0.0.1:%d", a.Port)}},
+			}
 		}
 		routes = append(routes, m{
 			"match":  list{m{"host": list{a.Name + "." + w.cfg.Domain}}},
