@@ -28,6 +28,7 @@ change on the private side".
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
+| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 designed 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). Its questions are answered, not started |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -36,13 +37,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R12 — Title
+## R13 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/12-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/13-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -270,3 +271,23 @@ sees and changes only its own relations, and what it learns about people.
 **Order**: Needs R1, R2 and probably R9.
 
 **Status**: 💡 proposed 2026-12-30.
+
+## R12 — Secrets that survive the VM
+
+**Goal**: after losing the VM's disk, apps come back with their secrets, and nobody
+has to type them again.
+
+**Why**: the VM has the only copy. The publisher can rebuild every app from its
+source, but not one that needs an API key.
+
+**Design**: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). The publisher
+encrypts each secret with a public key and keeps it in its database. Only the worker
+has the private key. The VM keeps an encrypted copy, so apps start without the
+publisher.
+
+**Order**: Needs none of the others, and a change on the private side.
+
+**Acceptance**: [SK1 to SK5](docs/12-durable-secrets.md#chunks).
+
+**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD5,
+are answered.
