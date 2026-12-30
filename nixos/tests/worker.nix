@@ -136,6 +136,7 @@ let
   # Listens for alarms like the publisher: it comes back after a break, and asks
   # for what came after the last line.
   listen = pkgs.writeShellScript "listen" ''
+    PATH=${pkgs.coreutils}/bin
     touch /tmp/alarms
     while :; do
       after=$(tail -n 1 /tmp/alarms | ${lib.getExe pkgs.jq} -r '.cursor // ""')
@@ -298,7 +299,7 @@ in
               if len(alarms()) >= count:
                   break
               time.sleep(1)
-          time.sleep(2)
+          time.sleep(2)  # for one too many
           all = alarms()
           print(json.dumps(all, indent=1))
           assert len(all) == count and all[0]["kind"] == kind and re.search(program, all[0]["program"]), all
