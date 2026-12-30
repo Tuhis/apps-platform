@@ -168,7 +168,18 @@ The operator's commands run in the publisher's container:
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
+
+/publisher admin limits <app>                       # shows them, and the use
+/publisher admin limits <app> memory=1024 data=5120 # in MB; also cpu=, in thousandths of a core
+/publisher admin limits <app> default
+/publisher admin limits --user <who> memory=4096 disk=61440 # for all apps of a person together
 ```
+
+Limits belong to the app or person until they are changed again, whatever is
+deployed. They count at once, without a restart. The worker refuses more than
+its maximum, and less memory than an app uses now; then nothing changes. During
+an update of the publisher, the leader may still be the release before, which can set
+them back: the new one corrects that within minutes.
 
 `rebuild-all` deploys the live version of every app that the worker no longer
 has, one after another, and can be repeated. The apps' data and secrets were
