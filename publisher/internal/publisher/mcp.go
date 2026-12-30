@@ -294,6 +294,15 @@ If the command can't connect, use put_files instead. If it prints another error,
 			return fmt.Sprintf("%s runs version %d again, with its current data: %s", in.App, in.Version, p.appURL(in.App)), nil
 		})
 
+	add(p, s, &mcp.Tool{Name: "start_app", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
+		Description: "Starts an app that list_apps shows as stopped after crashing too often. The same version runs again. Read get_logs first, and use this only if the cause was outside the app, such as a service it calls: otherwise fix the app and deploy."},
+		func(ctx context.Context, u User, in appArg) (string, error) {
+			if err := p.StartApp(ctx, u, in.App); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("%s runs again: %s\nIt is stopped again if it keeps crashing.", in.App, p.appURL(in.App)), nil
+		})
+
 	add(p, s, &mcp.Tool{Name: "request_secret", Annotations: reads,
 		Description: "Returns a link where the person types a secret, such as an API key. The app gets it as an environment variable and restarts. Never ask for the value in the chat."},
 		func(ctx context.Context, u User, in secretArgs) (string, error) {

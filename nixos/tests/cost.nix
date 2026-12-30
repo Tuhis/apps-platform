@@ -1,41 +1,50 @@
-{ pkgs, ... }:
+# What auditing costs an app, on the way that visitors take. Tasks that start while
+# a "never,task" rule is loaded aren't audited, so one VM can do both, in turn.
+{ pkgs, lib, ... }:
 let
-  probe = pkgs.dockerTools.buildImage { name = "probe"; tag = "latest"; copyToRoot = [ pkgs.busybox (pkgs.writeTextDir "www/index.html" "hello") ]; config.Cmd = [ "/bin/httpd" "-f" "-p" "8080" "-h" "/www" ]; };
-  node = audit: { lib, ... }: {
-    imports = map (m: ../modules/${m}.nix) ([ "base" "disks" "firewall" "containers" "metrics" ] ++ lib.optional audit "audit");
-    systemd.services."serial-getty@ttyS0".enable = lib.mkForce false;
-    environment.systemPackages = [ pkgs.wrk ];
-    virtualisation = {
-      memorySize = 2048; cores = 4;
-      emptyDiskImages = [ { size = 4096; driveConfig.deviceExtraOpts.serial = "data"; } { size = 1024; driveConfig.deviceExtraOpts.serial = "appdata"; } ];
-      fileSystems = { inherit ((import ../modules/disks.nix { inherit pkgs; }).fileSystems) "/data" "/appdata"; };
+  inherit (import ./common.nix { inherit pkgs lib; }) prelude vm client;
+  source = pkgs.runCommand "source.tar.gz" { } ''
+    mkdir -p bin www; cp ${pkgs.pkgsStatic.busybox}/bin/busybox bin/; ln -s busybox bin/httpd
+    head -c 10000 /dev/zero | tr '\0' x > www/index.html
+    printf 'FROM scratch\nCOPY bin /bin\nCOPY www /www\nCMD ["/bin/httpd", "-f", "-p", "8080", "-h", "/www"]\n' > Dockerfile
+    tar czf $out --owner=0 --group=0 .
+  '';
+in
+{
+  name = "audit-cost";
+  nodes = {
+    inherit vm;
+    client = {
+      imports = [ client ];
+      environment.systemPackages = [ pkgs.wrk ];
     };
   };
-in {
-  name = "audit-cost";
-  nodes = { plain = node false; audited = node true; };
-  testScript = ''
-    import statistics
-    start_all()
-    both = [plain, audited]
-    for m in both:
-        m.wait_for_unit("docker.service"); m.wait_for_unit("multi-user.target")
-        m.succeed("docker load < ${probe}", "docker network create a", "docker run -d --name app --network a -p 127.0.0.1:20001:8080 probe")
-        m.wait_until_succeeds("curl -sf http://127.0.0.1:20001/")
-    print("#### state", plain.execute("grep -c audit=1 /proc/cmdline")[1], audited.succeed("grep -c audit=1 /proc/cmdline; systemctl is-active auditd; cat /proc/$(pgrep -f ^runsc-sandbox | head -1)/status | grep Seccomp"))
-    rps = {plain: [], audited: []}; lat = {plain: [], audited: []}
-    for i in range(31):
-        for m in (both if i % 2 else both[::-1]):
-            out = m.succeed("wrk -t2 -c4 -d4s http://127.0.0.1:20001/index.html")
-            if i: rps[m].append(float(out.split("Requests/sec:")[1].split()[0]))
-            out = m.succeed("curl -s -o /dev/null -w '%{time_total}\n' 'http://127.0.0.1:20001/?[1-100]'")
-            if i: lat[m].append(statistics.median(float(t) * 1e6 for t in out.split()))
-    for what, r in [("requests/s", rps), ("us per page, one at a time", lat)]:
-        a, b = statistics.median(r[plain]), statistics.median(r[audited])
-        pairs = [y / x - 1 for x, y in zip(r[plain], r[audited])]
-        print(f"#### {what}: mean of pairs {100*statistics.mean(pairs):+.2f} % +- {200*statistics.stdev(pairs)/len(pairs)**.5:.2f}")
-        print(f"#### {what}: plain {a:.0f} {[round(x) for x in r[plain]]} audited {b:.0f} {[round(x) for x in r[audited]]} = {100*(b/a-1):+.1f} %")
-    for m in both:
-        print("#### journal", m.succeed("journalctl --disk-usage; journalctl _TRANSPORT=audit -o cat --no-pager | awk '{print $1}' | sort | uniq -c | sort -rn | head -12"))
-  '';
+  testScript =
+    { nodes, ... }:
+    ''
+      import statistics
+
+      ${prelude nodes}
+      deploy("poll", 1, "${source}")
+      url = "http://${nodes.vm.networking.primaryIPAddress}:8080/"
+      host = "-H 'Host: poll.apps.tuhis.fi'"
+      rps = {False: [], True: []}
+      one = {False: [], True: []}
+      for i in range(25):
+          for audited in ([False, True] if i % 2 else [True, False]):
+              vm.succeed("auditctl -d never,task || true" if audited else "auditctl -a never,task")
+              vm.succeed("systemctl restart apps-caddy; docker restart -t 1 app-poll")
+              client.wait_until_succeeds(f"curl -sf {host} {url} >/dev/null", timeout=60)
+              time.sleep(1)
+              out = client.succeed(f"wrk -t2 -c4 -d5s {host} {url}")
+              pages = client.succeed(f"curl -s -o /dev/null {host} -w '%{{time_total}}\\n' '{url}?[1-200]'")
+              if i:
+                  rps[audited].append(float(out.split("Requests/sec:")[1].split()[0]))
+                  one[audited].append(statistics.median(float(t) * 1e6 for t in pages.split()))
+      print("#### state", vm.succeed("auditctl -s; auditctl -l"))
+      for what, r in [("requests/s", rps), ("us per page, one at a time", one)]:
+          pairs = [b / a - 1 for a, b in zip(r[False], r[True])]
+          print(f"#### {what}: audited {100*statistics.mean(pairs):+.2f} % +- {200*statistics.stdev(pairs)/len(pairs)**.5:.2f}, median {100*statistics.median(pairs):+.2f} %")
+          print(f"#### plain {[round(x) for x in r[False]]} audited {[round(x) for x in r[True]]}")
+    '';
 }

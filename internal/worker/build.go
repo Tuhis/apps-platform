@@ -71,6 +71,8 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 	err = filter.copy(pw, image)
 	timeout := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	if err != nil {
+		// Docker waits for somebody to read the rest before it removes it.
+		go io.Copy(io.Discard, image)
 		w.docker.remove(context.WithoutCancel(ctx), buildContainer)
 	}
 	// Docker gets the end of the archive only after a build that succeeded.

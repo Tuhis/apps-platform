@@ -129,8 +129,9 @@ from `download_data` or in the console. It is streamed from the worker, which
 pauses the app for a moment to copy it. There are no other backups.
 
 One person can have 5 apps and 2 deployments under way. In 24 hours they can
-create 10 apps, deploy 200 times, roll back 50 times, download data 20 times and
-send the operator 5 notes, and in an hour upload 100 times
+create 10 apps, deploy 200 times, roll back 50 times, start a crashed app 50
+times, download data 20 times and send the operator 5 notes, and in an hour
+upload 100 times
 (`internal/publisher/limits.go`). The counts come from the audit log, so they
 hold for all copies together. Deleting an app is never refused for a limit.
 

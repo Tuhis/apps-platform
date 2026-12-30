@@ -257,6 +257,9 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		delete(f.apps, name)
 	case "POST stop", "POST start":
 		a.stopped = parts[2] == "stop"
+		if !a.stopped {
+			delete(a.use, "crashed")
+		}
 	case "PUT secrets":
 		if f.logs == "disk full" {
 			fail(500, "no space left")
@@ -653,7 +656,7 @@ func TestOthersAppsDontExist(t *testing.T) {
 
 	for tool, more := range map[string]args{
 		"prepare_upload": {}, "put_files": {"base_version": 1}, "deploy": {"upload_id": waiting}, "get_deployment": {"version": 1}, "get_logs": {},
-		"rollback": {"version": 1}, "request_secret": {"name": "KEY"}, "download_source": {"version": 1}, "download_data": {}, "delete_app": {},
+		"rollback": {"version": 1}, "request_secret": {"name": "KEY"}, "download_source": {"version": 1}, "download_data": {}, "delete_app": {}, "start_app": {},
 		"send_feedback": {"kind": "error", "text": "It failed."},
 	} {
 		more["app"] = "todo"
