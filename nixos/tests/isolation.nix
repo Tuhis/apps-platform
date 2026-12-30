@@ -232,6 +232,11 @@ in
           vm.fail("curl -sf -m 4 http://${lan}/")
           vm.fail("curl -sf -m 4 http://${internet}:8000/")
 
+      with subtest("the kernel doesn't load drivers that nothing needs"):
+          vm.succeed("modprobe fuse")
+          vm.fail("modprobe cuse", ": < /dev/cuse")
+          vm.fail("grep -w cuse /proc/misc")
+
       with subtest("the memory limit holds"):
           vm.succeed("grep -q 268435456 $(find /sys/fs/cgroup -path \"*$(docker inspect -f '{{.Id}}' app1)*\" -name memory.max | head -1)")
           vm.fail(f"docker run --rm --network app-a {flags} probe sh -c 'x=a; while :; do x=$x$x; done'")

@@ -103,6 +103,15 @@ func metadataOf(layers, diffs []string) []file {
 		{"oci-layout", `{"imageLayoutVersion":"1.0.0"}`, 0}}
 }
 
+// node is a layer with one device file.
+func node(kind byte, major, minor int64) []file {
+	var b bytes.Buffer
+	t := tar.NewWriter(&b)
+	t.WriteHeader(&tar.Header{Name: "dev/null", Typeflag: kind, Devmajor: major, Devminor: minor, Mode: 0o666})
+	t.Close()
+	return imageOf(b.String())
+}
+
 func archive(files ...file) []byte {
 	var b bytes.Buffer
 	t := tar.NewWriter(&b)
@@ -213,6 +222,12 @@ func TestImageFilter(t *testing.T) {
 		"one directory many times":           {imageOf(string(archive(same...))), "more than 1000 files"},
 		"many directories in one name":       {imageOf(string(archive(deep...))), "more than 1000 files"},
 		"a very long name":                   {imageOf(string(archive(file{strings.Repeat("a/", 3_000) + "f", "", 0}))), "too long"},
+		// Some distributions' images have these. The name says nothing.
+		"a /dev/null":           {node(tar.TypeChar, 1, 3), ""},
+		"a /dev/console":        {node(tar.TypeChar, 5, 1), ""},
+		"another device":        {node(tar.TypeChar, 1, 1), "device file"},
+		"one of another driver": {node(tar.TypeChar, 10, 3), "device file"},
+		"a disk":                {node(tar.TypeBlock, 1, 3), "device file"},
 		"another app's files": {append([]file{blobFile(layer)}, metadataOf([]string{sha(layer)}, []string{sha("other")})...),
 			"doesn't match"},
 		"an unmentioned layer":   {append([]file{blobFile(layer)}, metadataOf([]string{sha(layer)}, nil)...), "doesn't match"},

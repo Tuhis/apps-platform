@@ -48,6 +48,9 @@ in
     };
   };
 
+  # Device drivers in user space. Nothing here needs them.
+  boot.extraModprobeConfig = "install cuse ${pkgs.coreutils}/bin/false";
+
   # Without its disk, Docker would fill the root disk instead.
   systemd.services.docker.unitConfig.RequiresMountsFor = [ "/data" ];
   systemd.sockets.docker.unitConfig.RequiresMountsFor = [ "/data" ];
