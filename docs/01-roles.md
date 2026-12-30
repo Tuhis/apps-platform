@@ -63,7 +63,7 @@ R1 brings it in with the smallest use there is.
 | D1 | **The login says who someone is, OpenFGA what they may do.** Roles are not in the login's token. | A change counts from the next request, not once a token is renewed. Later relations (R2, R9) can't live in a token anyway. |
 | D2 | **OpenFGA as a server of its own, two copies, storing in a Postgres database that nothing else uses.** Its cache stays off, which is the default. | Without the cache [every answer is strongly consistent](https://openfga.dev/docs/interacting/consistency), which D1 relies on. |
 | D3 | **We ask "may this person do this", never "what is their role".** The questions in R1 are `can_publish` and `can_open_apps`. | Roles can then gain groups or be split without touching the code that asks. |
-| D4 | **The proxy asks a small program of ours, the *access check*, before each request to an app**, after it has checked the login. The program asks OpenFGA. | OpenFGA's [own proxy integration](https://github.com/openfga/openfga-envoy) is archived. The program turns a host and a user into a question and a refusal into a page. In R2 only its question changes. |
+| D4 | **The proxy asks a small program of ours, the *access check*, before each request to an app**, after it has checked the login. The program asks OpenFGA. | OpenFGA's [own proxy integration](https://github.com/openfga/openfga-envoy) is archived. The program turns a host and a user into a question and a refusal into a page. In R2 only its question changes. *Revised 2026-12-30: R2 [adds a second question](02-app-access.md#decisions) and keeps this one.* |
 | D5 | **The access check is a separate process, not a part of the publisher**, in the same image, like `canary-probe`. | Opening apps must not depend on the publisher, its database or its uploads. It needs neither. |
 | D6 | **Only our own services talk to OpenFGA**, each with a key of its own, and the network admits nobody else. Friends' apps and the VM can't reach it. | Whoever has a key can also write, so the access check could make creators although it only reads. That is one more reason to keep it small. With separate keys one can be replaced alone. [Rights per client](https://openfga.dev/docs/getting-started/setup-openfga/access-control) are experimental there and "not recommended for production use". R10 and R11 have to settle this. |
 | D7 | **Fail closed.** No answer within two seconds, an error, or an answer we don't understand is a refusal, which says "try again later" and not "you may not". | OD6. The person shouldn't ask the operator for a role they have. |
@@ -186,7 +186,7 @@ whether an app exists.
 |---|---|
 | Apps, the MCP server, the console, uploads | From the next request. A refused agent has to reconnect |
 | Requests and deployments under way | They finish (D9) |
-| A connection to an app that is open, such as a WebSocket | It lasts until it closes. R2 has to settle this for access per app |
+| A connection to an app that is open, such as a WebSocket | It lasts until it closes. R2 has to settle this for access per app. *2026-12-30: [settled there](02-app-access.md#how-soon-a-change-counts), for roles too* |
 
 Taking everything away at once is still done in the login.
 
@@ -202,12 +202,15 @@ limit on apps, who may reuse a name, the audit log, notifications) and as a
 | Two people take one name at once | The database refuses the second | OpenFGA refuses only the same relation twice, not a second owner. The database would have to decide after all |
 | The limit on apps | Counted in the same transaction | Read from OpenFGA first, so two calls at once could both pass |
 | A copy is late or lost | The author is refused until it arrives. That is safe, and it can be rebuilt from the database at any time | Nothing to rebuild from |
-| Co-authors and groups (R9) | Relations beside the copied one, with OpenFGA as their authority | The same |
+| Co-authors and groups (R9) | Relations beside the copied one, with OpenFGA as their authority. *Revised 2026-12-30: recorded in the database and copied too, see below* | The same |
 | Its cost | The queue, and a regular comparison | A repair in both directions |
 
 **Decided: the database** (OD7). What must be unique, counted or recorded together
 belongs in a transaction. OpenFGA is the authority on everything that exists only as
-access: roles now, and in R2 who may open an app.
+access: roles now, and in R2 who may open an app. *Revised 2026-12-30, in
+[R2's design](02-app-access.md#decisions) (D2): who may open an app is recorded in the
+database too, and copied like ownership. Guests are counted, recorded with the audit log
+and removed with the app, so they belong in a transaction. Roles stay in OpenFGA.*
 
 **R1 copies nothing yet.** Changing an app needs `can_publish` from OpenFGA and
 ownership from the database, as today. R2 is the first to ask something that depends
@@ -340,6 +343,8 @@ version of `canary/` is being published.
 
 - **R2** changes the access check's question from the platform to one app, adds
   relations for apps, and starts the copy of ownership. Its check outside the VM exists.
+  *Revised 2026-12-30: it [asks both questions](02-app-access.md#decisions), so that taking
+  away a role still closes every app.*
 - **R3**: accepting an invitation has to write the viewer role. That code gets a way to
   write only that, so that D8 stays true.
 - **R5** gets a first page for viewers to replace, and can ask OpenFGA which apps to
