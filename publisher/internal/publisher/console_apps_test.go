@@ -285,7 +285,7 @@ func TestNewListByRole(t *testing.T) {
 	}
 	_, text := e.browse(anna, "GET", "/connect", nil, nil)
 	has(t, text, theSteps, "<pre data-copy>", "Claude Desktop or claude.ai", "Add marketplace", `<a href="/connect" aria-current="page"`,
-		"Everyone who has been given access here can open your apps", "There are no backups.", "link to download its data", "The operator can read what your apps print", "a short note about it")
+		"Only you can open a new app.", "There are no backups.", "link to download its data", "The operator can read what your apps print", "a short note about it")
 
 	e.app("todo", func(a *fakeApp) { a.use = args{"crashed": true} })
 	e.worker.enforced = today

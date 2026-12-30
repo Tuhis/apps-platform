@@ -173,6 +173,7 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		}
 		return done(rw, r, app, name+" is set.")
 	})
+	p.sharingPages(handle)
 	// The new console's own.
 	newer := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
 		patterns = append(patterns, pattern)
@@ -216,6 +217,9 @@ func done(rw http.ResponseWriter, r *http.Request, app, notice string) error {
 // console's mouth.
 func notice(r *http.Request) string {
 	s := r.URL.Query().Get("done")
+	if s == sharingChanged {
+		return s
+	}
 	for _, end := range []string{" is set.", " is removed."} {
 		if name, ok := strings.CutSuffix(s, end); ok && secretRE.MatchString(name) {
 			return s
@@ -250,6 +254,9 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if together != nil {
 		data.Page.Why = together.Why
 	}
+	if data.Shared, err = p.Shared(r.Context(), u, app); err != nil {
+		return err
+	}
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}
@@ -264,6 +271,7 @@ type appPageData struct {
 	Status
 	URL    string
 	Page   *appUsePage
+	Shared *Shared
 	Recent []recentVersion
 }
 

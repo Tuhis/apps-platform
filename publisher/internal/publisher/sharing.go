@@ -512,6 +512,7 @@ func (p *Publisher) sharingRoutes(handle func(pattern string, f func(ctx context
 	handle("POST /access-compare/{what}/{app}", p.adminSettle)
 	handle("POST /access-compare/{what}/{app}/{who}", p.adminSettle)
 	handle("GET /access-ask-all", p.adminAskAll)
+	handle("POST /access-close-all", p.adminCloseAll)
 }
 
 // adminAccess shows who can open an app.

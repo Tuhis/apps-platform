@@ -10,7 +10,8 @@
 {{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
 {{end}}
 
-{{define "viewer"}}<p>You can open the apps that people here share with you: ask them for the address. To publish your own, ask the operator to make you a creator.</p>{{end}}
+{{define "viewer"}}<p>You can open the apps that people here share with you: ask them for the address. To publish your own, ask the operator to make you a creator.</p>
+<p class="soft">Whoever publishes here can see your username, so that they can share an app with you.</p>{{end}}
 
 {{define "apps"}}{{template "top" .}}
 {{if .Viewer}}{{template "viewer"}}
@@ -84,6 +85,9 @@
 
 {{define "app"}}{{template "top" .}}{{$app := .Data.Name}}
 <p><a href="{{.Data.URL}}">{{.Data.URL}}</a><br><span class="soft">{{.Data.State}}{{if .Data.Live}}, version {{.Data.Live}}{{end}}</span></p>
+<h2>Who can open it</h2>
+{{template "who" .Data.Shared}}
+{{if not .Viewer}}<p><a href="/apps/{{$app}}/sharing">Change who can open it</a></p>{{end}}
 {{template "use" .Data.Page}}
 {{if .Viewer}}<p>You can't change this app any more, but you can download its data and source.</p>
 {{else}}<h2>Secrets</h2>
@@ -101,6 +105,42 @@
 {{range .Data.Recent}}<li>{{.Version.Version}} <span class="soft">{{.State}}, {{ago .Created}}</span>{{if .Source}} <a class="end" href="/apps/{{$app}}/versions/{{.Version.Version}}/source">Source</a>{{end}}{{if eq .State "failed"}}{{with .Error}}<p class="why">{{.}}</p>{{end}}{{end}}</li>
 {{end}}</ul>
 {{else}}<p class="soft">None yet.</p>{{end}}
+</main></html>{{end}}
+
+{{define "who"}}{{if .Everyone}}<p><b>Everyone who has access here</b>, now or later.{{if .Guests}} If you close it, still these guests: {{range $i, $g := .Guests}}{{if $i}}, {{end}}{{$g.Called}}{{end}}.{{end}}</p>
+{{else if .Guests}}<p>Its author and these guests: {{range $i, $g := .Guests}}{{if $i}}, {{end}}{{$g.Called}}{{end}}.</p>
+{{else}}<p>Only its author.</p>{{end}}
+{{if .Unknown}}<p class="soft">Whether the last change is in force can't be told right now.</p>
+{{else if not .InForce}}<p class="error" role="alert">The last change is saved, but <b>not in force yet</b>. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds: reload the page to see.</p>{{end}}
+{{if .Left}}<p class="hit"><span aria-hidden="true">▲</span> Not let in until the operator has looked at it: {{range $i, $n := .Left}}{{if $i}}, {{end}}{{$n}}{{end}}.</p>{{end}}{{end}}
+
+{{define "sharing"}}{{template "top" .}}{{$app := .Data.App}}{{$to := printf "/apps/%s/sharing" .Data.App}}
+<p><a href="/apps/{{$app}}">Back to {{$app}}</a></p>
+{{template "who" .Data.Shared}}
+{{if .Data.Everyone}}<form method="post" action="{{$to}}"><button name="change" value="invited">Make it invite-only</button></form>
+<p class="soft">Then only you{{if .Data.Guests}} and the guests below{{end}} can open it.</p>
+{{else}}<p><a href="{{$to}}/everyone">Open it to everyone who has access here</a></p>{{end}}
+<h2>Guests</h2>
+{{if .Data.Guests}}<ul class="rows">
+{{range .Data.Guests}}<li>{{.Called}}
+<form method="post" action="{{$to}}"><input type="hidden" name="who" value="{{.ID}}"><button name="change" value="remove">Remove</button></form></li>
+{{end}}</ul>
+<p class="soft">Someone you remove can't load anything new. A connection that is open already ends within an hour, and what is on their screen or saved stays there.</p>
+{{else}}<p class="soft">None yet.</p>{{end}}
+{{if ge (len .Data.Guests) .Data.Max}}<p>That is the most an app can have.</p>
+{{else if .Data.CanAdd}}<form method="post" action="{{$to}}">
+<label for="who">Add someone</label>
+<select id="who" name="who" required><option value="">Choose…</option>{{range .Data.CanAdd}}<option value="{{.ID}}">{{.Name}}</option>{{end}}</select>
+<button name="change" value="add">Add</button>
+</form>
+{{else}}<p>There is nobody else to add.</p>{{end}}
+<p class="soft">Someone is missing? They have to open this console once, at its address, and need access here from the operator. They aren't told that you added them, so send them the app's address.</p>
+</main></html>{{end}}
+
+{{define "everyone"}}{{template "top" .}}
+<p>Everyone who has a role here, <b>now or later</b>, can open {{.Data.App}} then. You can close it again, and its guests stay on the list.</p>
+<form method="post" action="/apps/{{.Data.App}}/sharing"><button name="change" value="everyone">Open it to everyone here</button></form>
+<p><a href="/apps/{{.Data.App}}/sharing">Leave it as it is</a></p>
 </main></html>{{end}}
 
 {{define "secret"}}{{template "top" .}}
@@ -130,7 +170,9 @@ claude plugin install ioio-vibe@ioio-vibe</pre>
 <p>When you sign in, you may be asked to give Claude access. Then ask it to make something and publish it.</p>
 <h2>Good to know</h2>
 <ul>
-<li>Everyone who has been given access here can open your apps.</li>
+<li>Only you can open a new app. You choose who else can: people you pick, or everyone who has access here. Do it on the app's page, or ask your agent.</li>
+<li>Your agent can change who opens your apps by itself. It is told to do that only when you ask for it.</li>
+<li>The operator can read what your apps store, whoever may open them.</li>
 <li><strong>There are no backups.</strong> Don't keep the only copy of something in an app. An app's page here has a link to download its data.</li>
 <li>The operator can read what your apps print to their logs.</li>
 <li>If something here gets in your agent's way, it may send the operator a short note about it. It should tell you when it does. If you don't want that, tell your agent.</li>
