@@ -29,10 +29,6 @@ type Config struct {
 	AppsDomain string // apps are <name>.<AppsDomain>
 	DataDir    string
 
-	CodeClientID     string // the OAuth client for Claude Code, for the console
-	CodeCallbackPort string // the port in that client's redirect address
-	WebClientID      string // the one for claude.ai and Claude Desktop
-
 	NtfyURL       string // a topic
 	NtfyTokenFile string
 
