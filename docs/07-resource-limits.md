@@ -156,7 +156,7 @@ source of the release that `flake.lock` pins, and in a VM.
 | Resource | Limit for each app | For all | Set by | In gVisor |
 |---|---|---|---|---|
 | Memory | 512 MB, no swap. `/tmp` (64 MB) counts | 2 GB for each person, D16. Ceilings, D1 | `memory.max` | Holds. App memory counts as `shmem`, so read the total, not `anon` |
-| CPU | 1 core | Weights, D5 | `cpu.max`, `cpu.weight` | Holds. The app sees two CPUs at least, whatever the quota |
+| CPU | 1 core | Weights, D5 | `cpu.max`, `cpu.weight` | Holds. The app sees two CPUs at least, whatever the quota, and as many as it had when it started: more than two are of use only after a restart |
 | Processes and threads | 256 in the VM's kernel | The kernel's own maximum is far above the sum | `pids.max` | Holds, but counts gVisor's threads, not the app's processes one to one |
 | Disk speed | Bytes and operations per second, for each of the two disks: a cautious number first, then from `RL2`'s metrics | The sum may exceed the disk | `io.max` | Holds for data, which gVisor writes from inside the cgroup. The journal of the file system is shared: `RL1` measures what is left |
 | Files on disk | 1 GB and 10,000 files plus 100 per MB | D7, and 10 % of the disk kept free | XFS project quota | Holds: the VM's file system refuses the write |

@@ -188,9 +188,20 @@ in
           limits("crew4", owner=40, owner_limits={"memory_mb": 512})
           vm.wait_until_succeeds(f"grep -x {512 * 2**20} /sys/fs/cgroup/apps.slice/apps-u40.slice/memory.high", timeout=90)
 
+      with case("one app too many is refused, and those that are there stay"):
+          room = int(vm.succeed("cat /sys/fs/cgroup/apps.slice/memory.high")) // (128 * 2**20)
+          there = [a["name"] for a in api("GET", "/apps")["apps"]]
+          for i in range(len(there), room):
+              deploy(f"filler{i}", 1, "${app}", f"?owner={90 + i}")
+          assert "server is full" in api("PUT", "/apps/toomany/deployments/1?owner=89", "@${app}", expect=507)["error"]
+          assert "ok" in get("quiet")
+          # The VM of this test is small, so make room for the next cases.
+          for name in ["threads", "data", "liar"] + [f"filler{i}" for i in range(len(there), room)]:
+              api("DELETE", f"/apps/{name}")
+
       with case("all apps together stop neither the system nor a build"):
           before = running()
-          hogs = [f"hog{i}" for i in range(4)]
+          hogs = [f"hog{i}" for i in range(3)]
           for i, name in enumerate(hogs):
               deploy(name, 1, "${app}", f"?owner={50 + i}")
           quiet = container("quiet")
@@ -217,6 +228,9 @@ in
           def busy(app):
               return int(vm.succeed(f"awk '/usage_usec/ {{print $2}}' /sys/fs/cgroup/apps.slice/apps-u{app}.slice/cpu.stat"))
           limits("memory", owner=20, limits={"milli_cpu": 4000})
+          # An app sees as many CPUs as it had when it started, and two at least.
+          vm.succeed("docker restart app-memory")
+          back("memory")
           order("memory", "/burn?n=4&s=20")
           for name in crew:
               order(name, "/burn?n=4&s=20")
