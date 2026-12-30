@@ -750,7 +750,7 @@ func TestDeletedAppLosesItsSecrets(t *testing.T) {
 		for _, e := range entries {
 			left = append(left, e.Name())
 		}
-		if !slices.Equal(left, []string{"app.json", "data"}) {
+		if !slices.Equal(left, []string{"app.json", "data", "events.json"}) {
 			t.Errorf("left: %v", left)
 		}
 	}
