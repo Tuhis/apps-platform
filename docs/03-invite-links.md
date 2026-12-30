@@ -166,6 +166,14 @@ role on purpose. R1 kept no record of those, and to D6 they would look new.
 order: a username and a one-time password of at least 20 characters. It makes the account in
 the group, enabled, and answers with its ID. It logs the name and never the password. It has no order to change, read, list or delete.
 
+*Added 2026-12-30, with IL1:*
+
+- The 100 accounts a day are counted in the memory of one copy. So only one runs, and a
+  restart starts the count again. The publisher's own limits are in its database.
+- If the login's answer was lost, the registrar says that it doesn't know, and doesn't try
+  again. An account may then be left, in rare cases one without a password, which nobody can
+  sign in to.
+
 Tried on 2026-12-30 with the version of the login that is in use, and a credential with two
 rights over one group (its members, and who is in it):
 

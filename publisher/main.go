@@ -19,6 +19,7 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/canary"
 	"github.com/Tuhis/apps-platform/publisher/internal/check"
 	"github.com/Tuhis/apps-platform/publisher/internal/publisher"
+	"github.com/Tuhis/apps-platform/publisher/internal/registrar"
 )
 
 // Loopback: the admin commands have no login.
@@ -34,6 +35,13 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "access-check" {
 		if err := accessCheck(slog.New(slog.NewJSONHandler(os.Stdout, nil))); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "registrar" {
+		if err := makeAccounts(slog.New(slog.NewJSONHandler(os.Stdout, nil))); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -202,6 +210,36 @@ func accessCheck(log *slog.Logger) error {
 		return err
 	case <-ctx.Done():
 	}
+	end, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.Shutdown(end)
+}
+
+// makeAccounts is a program of its own because of its credential for the login,
+// which the publisher must not have.
+func makeAccounts(log *slog.Logger) error {
+	env, missing := settings()
+	cfg := registrar.Config{URL: env("KEYCLOAK_URL"), Realm: env("KEYCLOAK_REALM"), ClientID: env("KEYCLOAK_CLIENT_ID"), SecretFile: env("KEYCLOAK_CLIENT_SECRET_FILE"),
+		Group: env("KEYCLOAK_GROUP"), KeyFile: env("REGISTRAR_KEY_FILE")}
+	listen, status := env("LISTEN"), env("METRICS_LISTEN")
+	if err := missing(); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	g := registrar.New(cfg, log)
+	go g.Run(ctx)
+	s := registrar.Server(listen, g.Handler())
+	failed := make(chan error, 2)
+	go func() { failed <- s.ListenAndServe() }()
+	go func() { failed <- publisher.Server(status, g.Status()).ListenAndServe() }()
+	log.Info("answering", "listen", listen)
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	// Longer than an order takes, so that none is cut off with its answer lost.
 	end, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return s.Shutdown(end)

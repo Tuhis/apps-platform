@@ -1,0 +1,27 @@
+{
+  "realm": "test",
+  "enabled": true,
+  "sslRequired": "none",
+  "registrationAllowed": false,
+  "adminPermissionsEnabled": true,
+  "passwordPolicy": "length(14) and notUsername(undefined)",
+  "groups": [{"name": "joined"}, {"name": "other"}],
+  "clients": [
+    {
+      "clientId": "app",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "redirectUris": ["http://app.invalid/callback"]
+    },
+    {
+      "clientId": "registrar",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "test-registrar-secret",
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "serviceAccountsEnabled": true
+    }
+  ]
+}
