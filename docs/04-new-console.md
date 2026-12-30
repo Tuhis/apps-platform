@@ -377,7 +377,9 @@ role but never visited is on the list with their ID alone. A new person who can'
 yet, because they never visited, still needs the command. The commands all stay: the pages
 are no help while the console is down.
 
-R2's operator commands for one app's access get their place on **One app** once R2 is there.
+[R2's commands](02-app-access.md) for one app's access get their place on **One app** once R2
+is there. `access-close-all` runs once, when R2 is turned on, and gets a page only if that is
+still to come when `NC8` is built.
 
 ### The switch
 
@@ -418,7 +420,7 @@ They use what is here, so that nothing is built twice:
 
 | Item | Its place | Made of |
 |---|---|---|
-| R2 | The card "Who can open it" on an app's page. The link that an agent gives for a change opens a page like the one for a secret: the change in one sentence, what it means, one button | Card, rows, field, confirmation |
+| R2 | The card "Who can open it" on an app's page, with [what R2 needs](02-app-access.md#what-a-creator-needs-from-a-console): open to all viewers after a confirmation, invite-only, a guest chosen from a list or removed, and whether the last change is in force. Agents change it with their own tools, so there is no page for a link from them | Card, rows, list to choose from, confirmation |
 | R3 | Inviting starts in the same card, below the people who are in. An invited person's first page is the frame with a sentence | The same |
 | R5 | The list for viewers, and "Shared with you" below a creator's own apps. The tile takes a second line, here the author | The same tile and icon |
 
@@ -439,7 +441,7 @@ pages to today's console, and `NC3` takes them along.
 
 ## Chunks
 
-After [`RL8`](07-resource-limits.md#chunks) is merged. Until the switch, the way back from
+[`RL8`](07-resource-limits.md#chunks), which they build on, is merged. Until the switch, the way back from
 each is the setting of D14, and after it the release before. Only `NC8` changes what is
 stored: a relation in OpenFGA that older releases ignore.
 
