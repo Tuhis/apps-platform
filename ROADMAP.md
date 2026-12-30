@@ -202,9 +202,9 @@ doc says what doesn't. The private side has to accept a few more metrics.
 
 **Status**: 🔧 under way. The worker's part of `RL2`, `RL3` and `RL4` is built, and
 `nixos/tests/limits.nix` has their cases. The rest of `RL2` and `RL3` is in the
-publisher. The network and requests of `RL5` are written and not done: their test,
-`nixos/tests/network-limits.nix`, hasn't passed yet. `RL1`'s cases came with the
-limits, and the design doc has their results.
+publisher. `RL5` is written and not done: its test, `nixos/tests/network-limits.nix`,
+hasn't passed yet. `RL1`'s cases came with the limits, and the design doc has their
+results.
 
 ## R8 — Explore lightweight VMs
 

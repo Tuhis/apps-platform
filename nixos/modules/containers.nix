@@ -2,6 +2,7 @@
 # what holds even if it forgets something.
 { pkgs, ... }:
 let
+  inherit (import ../packages.nix { inherit pkgs; }) runscOutput;
   # Docker's embedded DNS doesn't work under gVisor on user-defined networks
   # (gvisor.dev/docs/user_guide/faq), and --dns alone doesn't help. Containers
   # get this file mounted as /etc/resolv.conf instead.
@@ -19,13 +20,13 @@ in
       # goes by other parts of the archive.
       features.containerd-snapshotter = true;
       # The default, not an option to remember: a container started without
-      # --runtime still gets gVisor. systrap is the platform gVisor recommends
-      # inside a VM, and needs no nested virtualisation.
+      # --runtime still gets gVisor.
       default-runtime = "runsc";
-      runtimes.runsc = {
-        path = "${pkgs.gvisor}/bin/runsc";
-        runtimeArgs = [ "--platform=systrap" ];
-      };
+      # runsc, with a limit to what a container prints (cmd/runsc-output). A
+      # container keeps the path that it was started with, so after an update
+      # Docker still controls it with the gVisor that it runs on. No runtimeArgs:
+      # see main.go there.
+      runtimes.runsc.path = "${runscOutput}/bin/runsc-output";
       no-new-privileges = true;
       # No shared default network: every app gets its own. Docker's default
       # pools run out after about 30 networks, so they are small here.
@@ -50,6 +51,22 @@ in
 
   # Device drivers in user space. Nothing here needs them.
   boot.extraModprobeConfig = "install cuse ${pkgs.coreutils}/bin/false";
+
+  # Containers that were started when there were runtimeArgs need the script that
+  # Docker wrote for those, and deletes when it starts. The worker replaces them
+  # soon after, and stops them by it. Can go once the VM has booted without
+  # runtimeArgs.
+  systemd.services.docker = {
+    preStart = ''
+      if [ -d /data/docker/runtimes ]; then
+        rm -rf /data/docker-runtimes
+        cp -a /data/docker/runtimes /data/docker-runtimes
+      fi
+    '';
+    postStart = ''
+      [ ! -d /data/docker-runtimes ] || cp -a --update=none /data/docker-runtimes/. /data/docker/runtimes/
+    '';
+  };
 
   # Without its disk, Docker would fill the root disk instead.
   systemd.services.docker.unitConfig.RequiresMountsFor = [ "/data" ];

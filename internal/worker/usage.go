@@ -199,7 +199,7 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, refu
 		u.Full = false
 	}
 
-	for _, kind := range []string{"connections", "requests"} {
+	for _, kind := range []string{"connections", "requests", "output"} {
 		if n := int64(refused[kind][a.Name]); n > 0 {
 			u.refused(now, kind, n)
 		}
@@ -308,7 +308,7 @@ type report struct {
 
 // enforced are the limits that hold today.
 var enforced = []string{"memory", "cpu", "pids", "data", "owner_memory", "server_memory", "crashes", "disk", "disk_speed",
-	"network", "connections", "requests"}
+	"network", "connections", "requests", "output"}
 
 func (w *Worker) report() (*report, error) {
 	w.mu.Lock()

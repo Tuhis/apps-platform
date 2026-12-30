@@ -25,6 +25,7 @@ type Config struct {
 	CaddySocket  string
 	CaddyConfig  string // what Caddy starts from, kept in step with what it runs
 	CaddyBusyLog string // what it writes about requests over MaxRequests
+	OutputCounts string // where cmd/runsc-output counts the lines it leaves out
 	ResolvConf   string // mounted in every container, see containers.nix
 	Runtime      string
 	Cgroups      string // where the kernel shows them, /sys/fs/cgroup

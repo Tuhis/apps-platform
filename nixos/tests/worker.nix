@@ -66,6 +66,15 @@ let
     fill = source { dockerfile = steps "dd if=/dev/zero of=/big bs=1M count=600 && echo FILLED; exit 1"; };
     slow = source { dockerfile = steps "sleep 600"; };
   };
+  # A gVisor of another build, behind the same runsc-output.
+  gvisor = pkgs.runCommand "other-gvisor" { } ''
+    cp -r --no-preserve=mode ${pkgs.gvisor} $out
+    chmod -R +x $out/bin
+    sed -i "s|${pkgs.gvisor}|$out|g" $out/bin/runsc
+  '';
+  other =
+    (import ../packages.nix { pkgs = pkgs // { inherit gvisor; }; }).runscOutput.overrideAttrs
+      { pname = "runsc-output-other-gvisor"; };
 in
 {
   name = "worker";
@@ -73,16 +82,15 @@ in
   nodes = {
     vm = {
       imports = [ vm ];
-      # A gVisor of another build, for the test to switch to like comin does.
+      # For the test to switch to like comin does.
       system.switch.enable = lib.mkForce true;
       specialisation.other.configuration.virtualisation.docker.daemon.settings.runtimes.runsc.path =
-        lib.mkForce "${
-          pkgs.runCommand "other-gvisor" { } ''
-            cp -r --no-preserve=mode ${pkgs.gvisor} $out
-            chmod -R +x $out/bin
-            sed -i "s|${pkgs.gvisor}|$out|g" $out/bin/runsc
-          ''
-        }/bin/runsc";
+        lib.mkForce "${other}/bin/runsc-output";
+      # With an argument, for which Docker writes a script of its own.
+      specialisation.scripted.configuration.virtualisation.docker.daemon.settings.runtimes.runsc = {
+        path = lib.mkForce "${pkgs.gvisor}/bin/runsc";
+        runtimeArgs = [ "--platform=systrap" ];
+      };
     };
     inherit client;
   };
@@ -291,7 +299,12 @@ in
       with subtest("an update of gVisor reaches the apps that run"):
           def runtime(app):
               return vm.succeed(f"docker inspect -f '{{{{index .Config.Labels \"apps.runtime\"}}}}' app-{app}")
+          def stopped_cleanly(since):
+              """Docker's signals reached what it stopped, and nothing was left behind."""
+              log = vm.succeed(f"journalctl -u docker --since @{since.strip()}")
+              assert "Starting" in log and "failed to exit within" not in log and "fork/exec" not in log, log
           assert "other-gvisor" not in runtime("poll")
+          since = vm.succeed("date +%s")
           api("POST", "/apps/evil/stop")
           vm.wait_for_unit("multi-user.target")
           vm.succeed("/run/booted-system/specialisation/other/bin/switch-to-configuration test >&2")
@@ -304,8 +317,30 @@ in
           sandboxes = vm.succeed("for p in $(pgrep -f ^runsc-sandbox); do readlink /proc/$p/exe; done").split()
           assert len(sandboxes) == 1 and "other-gvisor" in sandboxes[0], sandboxes
           vm.fail("docker container inspect app-evil")
+          stopped_cleanly(since)
           api("POST", "/apps/evil/start")
           serves("evil", "v1")
+
+      # The worker has replaced its own by the time one could look, so this one
+      # was started by hand.
+      with subtest("Docker controls what it started before its runtime changed"):
+          for config in ["scripted", "other"]:
+              since = vm.succeed("date +%s")
+              vm.succeed(
+                  "rm -rf /tmp/out && mkdir /tmp/out",
+                  "docker run -d --name by-hand --network app-poll -v /tmp/out:/out apps/poll:1 "
+                  "sh -c 'trap \"echo stopped > /out/end; exit\" TERM; echo started > /out/end; while :; do sleep 1; done'",
+              )
+              vm.wait_until_succeeds("grep started /tmp/out/end", timeout=60)
+              before = runtime("poll")
+              vm.succeed(f"/run/booted-system/specialisation/{config}/bin/switch-to-configuration test >&2")
+              vm.wait_until_succeeds(f"test \"$(docker inspect -f '{{{{index .Config.Labels \"apps.runtime\"}}}}' app-poll)\" != {before.strip()}", timeout=90)
+              vm.succeed("docker pause by-hand", "docker unpause by-hand", "docker stop -t 20 by-hand", "grep stopped /tmp/out/end", "docker rm by-hand")
+              client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=60)
+              client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+              client.succeed(f"{curl()}/apps/poll/data -o /tmp/poll.tar", "tar xOf /tmp/poll.tar note | grep newer")
+              stopped_cleanly(since)
+          vm.succeed("test $(pgrep -fc 'containerd-shim-runc-v[2] ') = $(docker ps -q | wc -l)")
 
       with subtest("apps come back after a reboot"):
           vm.succeed("sync")

@@ -157,6 +157,12 @@ func networkOrders() {
 		}
 		open = nil
 	})
+	// Lines of a size, as fast as they go, for n seconds.
+	http.HandleFunc("/flood", func(_ http.ResponseWriter, r *http.Request) {
+		size, n := number(r, "size"), number(r, "n")
+		lines := []byte(strings.Repeat(strings.Repeat("x", size)+"\n", 1+16000/(1+size)))
+		go forSeconds(n, func() { os.Stdout.Write(lines) })
+	})
 }
 
 // peer listens where apps may connect to. The first line of a connection says

@@ -31,10 +31,11 @@ let
     CaddySocket = "/run/apps-caddy/admin.sock";
     CaddyConfig = "/var/lib/apps-caddy/config.json";
     CaddyBusyLog = "/run/apps-caddy/busy.log";
+    OutputCounts = "/run/apps-output";
     ResolvConf = "/etc/apps/resolv.conf";
     Runtime = "runsc";
     Cgroups = "/sys/fs/cgroup";
-    RuntimeVersion = toString ([ runsc.path ] ++ runsc.runtimeArgs);
+    RuntimeVersion = runsc.path;
     BuilderImage = "apps-builder:${builderImage.imageTag}";
 
     FirstPort = 20001;

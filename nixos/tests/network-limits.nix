@@ -1,5 +1,5 @@
-# What one app may take of the network and of visitors' requests
-# (docs/07-resource-limits.md, D8 and D9). As in limits.nix, a quiet app is
+# What one app may take of the network, of visitors' requests and of Docker's
+# output (docs/07-resource-limits.md, D8 to D10). As in limits.nix, a quiet app is
 # timed alone, beside a loud one, beside it with the limit taken away, and with
 # the limit back, all in one run. What the loud app gets is counted by others.
 { pkgs, lib, ... }:
@@ -246,6 +246,145 @@ in
           vm.succeed("systemctl restart apps-caddy")
           client.wait_until_succeeds("nc -z ${worker}", timeout=180)
           back("loud")
+
+      def limiter(app):
+          """The process that passes on an app's output."""
+          return vm.succeed(f"for p in $(pgrep -f '[l]imit-output'); do [ $(readlink /proc/$p/fd/4) != /run/apps-output/{app} ] || echo $p; done").strip()
+
+      def cost():
+          """Of Docker and all that it starts: CPU seconds, and MB written."""
+          group = "/sys/fs/cgroup/system.slice/docker.service"
+          cpu = int(vm.succeed(f"awk '/^usage_usec/ {{print $2}}' {group}/cpu.stat")) / 1e6
+          io = vm.succeed(f"sync; cat {group}/io.stat").split()
+          return cpu, sum(int(f.split("=")[1]) for f in io if f.startswith("wbytes=")) / 1e6
+
+      def cpu_of(pid):
+          return sum(int(n) for n in vm.succeed(f"cat /proc/{pid}/stat").rsplit(")", 1)[1].split()[11:13]) / 100
+
+      def cost_of(flood, seconds=8, pid=None):
+          """With pid, also what that one of them takes by itself."""
+          own = cpu_of(pid) if pid else 0
+          before, begin = cost(), time.monotonic()
+          flood(seconds)
+          time.sleep(1)
+          quiet = probe()
+          after, took = cost(), time.monotonic() - begin
+          found = {"cores": round((after[0] - before[0]) / took, 3), "MB/s": round((after[1] - before[1]) / took, 2), "quiet": quiet}
+          return found | ({"limiter": round((cpu_of(pid) - own) / took, 3)} if pid else {})
+
+      def clock(name):
+          vm.succeed(f"echo {name} > /sys/devices/system/clocksource/clocksource0/current_clocksource")
+
+      # On a machine with cores to spare the quiet app may not notice, so the
+      # control looks at what the same lines cost Docker. The test driver gives the
+      # VM a slow clock, which Docker reads for each line, so all is measured with
+      # the clock that the kernel prefers too.
+      with case("an app that prints without end costs Docker little, and the quiet app nothing"):
+          clean()
+          events("loud")
+          options = {
+              "json-file": "",
+              "json-file, non-blocking": "--log-opt mode=non-blocking",
+              "local": "--log-driver local",
+              "local, non-blocking": "--log-driver local --log-opt mode=non-blocking",
+              "none": "--log-driver none",
+          }
+          slow = vm.succeed("cat /sys/devices/system/clocksource/clocksource0/current_clocksource").strip()
+          best = vm.succeed("cat /sys/devices/system/clocksource/clocksource0/available_clocksource").split()[0]
+          for name in dict.fromkeys([slow, best]):
+              with case(f"the cost of output with {name}"):
+                  clock(name)
+                  alone = probe()
+                  print(f"RESULT output, {name}, nothing printed: {cost_of(lambda n: None)}")
+                  held = cost_of(lambda n: ask("loud", f"/flood?size=80&n={n}"), pid=limiter("loud"))
+                  print(f"RESULT output, {name}, limited: {held}, quiet alone {alone}")
+                  free = {}
+                  for option, words in options.items():
+                      if name != best and option != "json-file":
+                          continue
+                      with case(f"output through {option} with {name}"):
+                          vm.succeed("docker rm -f free", timeout=120)
+                          vm.succeed(f"docker run -d --name free --network app-loud --memory 512m --cpus 1 --annotation apps.output.whole=true {words} apps/loud:1", timeout=180)
+                          ip = vm.succeed("docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' free").strip()
+                          vm.wait_until_succeeds(f"curl -sf -m 5 http://{ip}:8080/", timeout=120)
+                          free[option] = cost_of(lambda n: vm.succeed(f"curl -sS -m 20 'http://{ip}:8080/flood?size=80&n={n}'"))
+                          print(f"RESULT output, {name}, {option}: {free[option]}")
+                          vm.succeed("docker rm -f free", timeout=120)
+                  assert held["quiet"]["failed"] == 0 and held["quiet"]["p95"] <= 3 * alone["p95"], (alone, held)
+                  assert free["json-file"]["cores"] >= 3 * held["cores"], (held, free)
+          clock(slow)
+          left = [e["value"] for e in events("loud") if e["kind"] == "output"]
+          assert sum(left) > 1000, left
+          assert events("quiet") == []
+
+      def hears(text):
+          ask("loud", f"/print?text={text}")
+          client.wait_until_succeeds(f"{curl()}/apps/loud/output | grep -c {text}", timeout=60)
+
+      with case("what passes on the output has no rights, and little memory"):
+          clean()
+          pid = limiter("loud")
+          status = vm.succeed(f"cat /proc/{pid}/status")
+          print(status, vm.succeed(f"cat /proc/{pid}/cgroup"))
+          fields = {k: v.split() for k, _, v in (line.partition(":") for line in status.splitlines())}
+          user = fields["Uid"][0]
+          assert set(fields["Uid"]) == set(fields["Gid"]) == {user} and int(user) >= 0x70000000, fields
+          assert fields["Groups"] == [] and fields["NoNewPrivs"] == ["1"] and fields["NSpid"] == [pid, "1"], fields
+          assert vm.succeed("stat -c %a /run/apps-output").strip() == "700"
+          # It has no files but those that are open, and can't make any.
+          assert vm.succeed(f"ls -A /proc/{pid}/root") == "" != vm.succeed("ls -A /proc/1/root")
+          assert " ro," in vm.succeed(f"cat /proc/{pid}/mounts")
+          # Each has a user of its own, which reaches only itself.
+          other = limiter("quiet")
+          act = f"setpriv --reuid={user} --regid={user} --clear-groups"
+          vm.succeed(f"{act} sh -c 'kill -0 {pid}'")
+          vm.fail(f"{act} sh -c 'kill -0 {other}'")
+          daemon = "sh -c 'HOME=$(mktemp -d) nix --extra-experimental-features nix-command store info --store daemon'"
+          vm.succeed(f"runuser -u tuhis -- {daemon}")
+          vm.fail(f"runuser -u nobody -- {daemon}")
+          assert int(fields["CapEff"][0], 16) == int(fields["CapPrm"][0], 16) == 0, fields
+          assert int(fields["VmRSS"][0]) < 20000, fields
+          assert vm.succeed(f"readlink /proc/{pid}/ns/net") != vm.succeed("readlink /proc/1/ns/net")
+          assert vm.succeed(f"cat /proc/{pid}/cgroup").strip().endswith("/system.slice/docker.service")
+
+      with case("output goes on when Docker and the worker restart"):
+          clean()
+          pid = limiter("loud")
+          hears("first")
+          same = vm.succeed("docker inspect -f '{{.Id}} {{.State.StartedAt}}' app-loud")
+          vm.succeed("systemctl restart docker", timeout=300)
+          vm.wait_for_unit("apps-worker.service", timeout=300)
+          client.wait_until_succeeds("nc -z ${worker}", timeout=180)
+          assert same == vm.succeed("docker inspect -f '{{.Id}} {{.State.StartedAt}}' app-loud")
+          assert limiter("loud") == pid
+          hears("second")
+          log = api("GET", "/apps/loud/logs")["log"]
+          assert "first" in log and "second" in log, log
+
+      with case("Docker's other commands work as before"):
+          clean()
+          pid = limiter("loud")
+          vm.succeed("docker update --cpus 2 app-loud", "docker pause app-loud", "docker unpause app-loud", timeout=120)
+          hears("third")
+          vm.succeed("docker restart app-loud", timeout=180)
+          back("loud")
+          assert limiter("loud") not in ("", pid)
+          hears("fourth")
+          api("POST", "/apps/loud/stop")
+          assert limiter("loud") == ""
+          api("POST", "/apps/loud/start")
+          back("loud")
+
+      # The app finds out when it prints next. This one, like most, ends then.
+      with case("an app whose output has nowhere to go starts again"):
+          clean()
+          old = limiter("loud")
+          vm.succeed(f"kill -9 {old}")
+          client.execute("curl -s -m 20 -H 'Host: loud.apps.tuhis.fi' 'http://${visited}/print?text=lost'")
+          vm.wait_until_succeeds("test $(docker inspect -f '{{.RestartCount}}' app-loud) -gt 0", timeout=120)
+          back("loud")
+          assert limiter("loud") not in ("", old)
+          hears("fifth")
 
       no_failures()
     '';

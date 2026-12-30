@@ -866,6 +866,10 @@ func TestAppMovesToANewRuntime(t *testing.T) {
 			if created := slices.Contains(fake.calls, "POST /containers/create"); created != c.created {
 				t.Errorf("created: %v, want %v", created, c.created)
 			}
+			stop, remove := slices.Index(fake.calls, "POST /containers/app-poll/stop"), slices.Index(fake.calls, "DELETE /containers/app-poll")
+			if c.created && (stop < 0 || stop > remove) {
+				t.Errorf("not stopped before it was removed: %q", fake.calls)
+			}
 			if c.created && fake.labels["apps.runtime"] != "new" {
 				t.Errorf("its labels: %v", fake.labels)
 			}

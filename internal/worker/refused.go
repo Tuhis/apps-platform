@@ -15,12 +15,13 @@ import (
 	"sync"
 )
 
-// What was refused to each app at its limits. Two parts of the VM count that,
-// both outside the sandbox: nftables and Caddy. Each method here returns, by app,
-// how many came since the last time, and nothing the first time.
+// What was refused to each app at its limits. Three parts of the VM count that,
+// all outside the sandbox: nftables, Caddy, and the process that passes on the
+// app's output (cmd/runsc-output). Each method here returns, by app, how many
+// came since the last time, and nothing the first time.
 type refused struct {
-	mu                    sync.Mutex
-	connections, requests tally
+	mu                           sync.Mutex
+	connections, requests, lines tally
 
 	log       *os.File // Caddy's, open between two looks
 	logReader *bufio.Reader
@@ -54,10 +55,11 @@ func (t *tally) since(now map[string]uint64) map[string]uint64 {
 func (w *Worker) refusals(ctx context.Context) map[string]map[string]uint64 {
 	connections, err1 := w.connectionsRefused(ctx)
 	requests, err2 := w.requestsRefused()
-	if err := errors.Join(err1, err2); err != nil && ctx.Err() == nil {
+	lines, err3 := w.linesLeftOut()
+	if err := errors.Join(err1, err2, err3); err != nil && ctx.Err() == nil {
 		w.log.Warn("counting what was refused", "err", err)
 	}
-	return map[string]map[string]uint64{"connections": connections, "requests": requests}
+	return map[string]map[string]uint64{"connections": connections, "requests": requests, "output": lines}
 }
 
 // connectionsRefused counts the connections to the outside that were refused
