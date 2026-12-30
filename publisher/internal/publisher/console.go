@@ -94,9 +94,12 @@ func (p *Publisher) console() http.Handler {
 		return nil
 	})
 	handle("GET /apps/{app}/data", func(rw http.ResponseWriter, r *http.Request, u User) error {
-		// It pauses the app for a moment, so other sites can't set it off.
-		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
-			return refuse("open this from the app's page here")
+		// It pauses the app for a moment, so nothing but this console and the
+		// address bar can set it off. Friends' apps may count as the same site.
+		switch r.Header.Get("Sec-Fetch-Site") {
+		case "", "none", "same-origin":
+		default:
+			return refuse("use the link on the app's page here")
 		}
 		return p.sendData(rw, r, u, r.PathValue("app"))
 	})

@@ -291,13 +291,13 @@ If the command can't connect, use put_files instead. If it prints another error,
 		})
 
 	add(p, s, &mcp.Tool{Name: "download_data", Annotations: adds,
-		Description: "For a copy of everything the app keeps in /data, such as its database. Returns a link for the person, and a shell command that works once, within 10 minutes. The copy holds what every visitor entered: don't read it unless the person asks for that."},
+		Description: "For a copy of everything the app keeps in /data, such as its database. Returns the page where the person can download it, and a shell command that works once, within 10 minutes. The copy holds what every visitor entered: don't read it unless the person asks for that."},
 		func(ctx context.Context, u User, in appArg) (string, error) {
 			id, token, err := p.PrepareData(ctx, u, in.App)
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("The person can download it in a browser: %s/apps/%s/data\n\nTo download it on this machine:\n\ncurl -sS --fail -o %s-data.tar.gz -H 'Download-Token: %s' %s/downloads/%s\n\nIf that fails, throw away the file. The browser link shows the reason.",
+			return fmt.Sprintf("The person can download it in a browser, under Data on this page: %s/apps/%s\n\nTo download it on this machine:\n\ncurl -sS --fail -o %s-data.tar.gz -H 'Download-Token: %s' %s/downloads/%s\n\nIf that fails, throw away the file. The page shows the reason when the person tries it there.",
 				p.cfg.PublicURL, in.App, in.App, token, p.cfg.PublicURL, id), nil
 		})
 

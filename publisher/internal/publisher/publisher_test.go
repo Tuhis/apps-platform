@@ -607,9 +607,17 @@ func TestDownloadDataInTheConsole(t *testing.T) {
 	if status, text := e.browse(anna, "GET", "/apps/todo/data", nil, nil); status == 200 || !strings.Contains(text, "more than 10 MB") {
 		t.Error(status, text)
 	}
-	// It takes the app a moment, so other sites can't set it off.
-	if status, _ := e.browse(anna, "GET", "/apps/todo/data", nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); status == 200 {
-		t.Error("another site started a download")
+	// It pauses the app, so neither other sites nor friends' apps can set it off.
+	e.worker.logs = ""
+	for site, want := range map[string]int{"cross-site": 400, "same-site": 400, "same-origin": 200, "none": 200} {
+		if status, _ := e.browse(anna, "GET", "/apps/todo/data", nil, map[string]string{"Sec-Fetch-Site": site}); status != want {
+			t.Errorf("a download from %s: %d", site, status)
+		}
+	}
+	// So the agent's link, which is clicked on another site, goes to the page.
+	link := find(t, `https://console\.example\.com(/apps/\S*)`, e.must(anna, "download_data", args{"app": "todo"}))
+	if status, text := e.browse(anna, "GET", link, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); status != 200 || !strings.Contains(text, "Download a copy") {
+		t.Error(link, status, text)
 	}
 }
 
