@@ -10,6 +10,9 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-26.05";
+    # For gVisor alone. It releases every week or more often, and a stable
+    # branch of nixpkgs mostly keeps the version that it started with.
+    nixpkgs-gvisor.url = "github:NixOS/nixpkgs/nixos-unstable";
     comin = {
       url = "github:nlewo/comin/v0.14.0";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -20,15 +23,20 @@
     {
       self,
       nixpkgs,
+      nixpkgs-gvisor,
       comin,
     }:
     let
       system = "x86_64-linux";
-      pkgs = nixpkgs.legacyPackages.${system};
+      # The system and the tests must both use it, or the tests would try
+      # another gVisor than the one that runs.
+      overlay = _: _: { inherit (nixpkgs-gvisor.legacyPackages.${system}) gvisor; };
+      pkgs = nixpkgs.legacyPackages.${system}.extend overlay;
 
       apps = nixpkgs.lib.nixosSystem {
         inherit system;
         modules = [
+          { nixpkgs.overlays = [ overlay ]; }
           comin.nixosModules.comin
           ./modules/base.nix
           ./modules/disks.nix
