@@ -53,6 +53,7 @@ type fakeApp struct {
 	states        map[int]string
 	stopped       bool
 	secrets       map[string]string
+	data          []byte // a tar, sent in two halves
 	files         map[int]map[string]string
 }
 
@@ -151,6 +152,18 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		a.current = version
 	case "GET logs":
 		json.NewEncoder(rw).Encode(map[string]string{"log": f.logs})
+	case "GET data":
+		if f.logs == "too large" {
+			fail(409, "the files add up to more than 10 MB, holes included")
+			return
+		}
+		half := len(a.data) / 2
+		rw.Write(a.data[:half])
+		rw.(http.Flusher).Flush()
+		if f.logs == "breaks off" {
+			panic(http.ErrAbortHandler)
+		}
+		rw.Write(a.data[half:])
 	case "DELETE":
 		delete(f.apps, name)
 	case "POST stop", "POST start":
@@ -434,7 +447,7 @@ func TestOthersAppsDontExist(t *testing.T) {
 
 	for tool, more := range map[string]args{
 		"prepare_upload": {}, "put_files": {"base_version": 1}, "deploy": {"upload_id": waiting}, "get_deployment": {"version": 1}, "get_logs": {},
-		"rollback": {"version": 1}, "request_secret": {"name": "KEY"}, "download_source": {"version": 1}, "delete_app": {},
+		"rollback": {"version": 1}, "request_secret": {"name": "KEY"}, "download_source": {"version": 1}, "download_data": {}, "delete_app": {},
 	} {
 		more["app"] = "todo"
 		theirs, ok := e.call(bob, tool, more)
@@ -515,6 +528,88 @@ func TestDownloadCommandTwiceKeepsTheFile(t *testing.T) {
 		if got, _ := os.ReadFile(dir + "/todo-1.tar.gz"); !bytes.Equal(got, src) {
 			t.Fatalf("the file holds %.80q", got)
 		}
+	}
+}
+
+func TestDownloadData(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.refused(anna, "download_data", args{"app": "todo"}, "no data")
+	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
+	var data bytes.Buffer
+	gz, _ := gzip.NewReader(bytes.NewReader(pack("todo.db", strings.Repeat("rows ", 100000))))
+	io.Copy(&data, gz)
+	set := func(logs string) {
+		e.worker.Lock()
+		defer e.worker.Unlock()
+		e.worker.apps["todo"].data, e.worker.logs = data.Bytes(), logs
+	}
+	set("")
+	dir := t.TempDir()
+	run := func() error {
+		text := strings.ReplaceAll(e.must(anna, "download_data", args{"app": "todo"}), e.cfg.PublicURL, e.url)
+		c := exec.Command("sh", "-c", find(t, `(?m)^(curl .*)$`, text))
+		c.Dir = dir
+		return c.Run()
+	}
+	if err := run(); err != nil {
+		t.Fatal(err)
+	}
+	f, err := os.ReadFile(dir + "/todo-data.tar.gz")
+	if err != nil || len(untar(bytes.NewReader(f))["todo.db"]) != 500000 {
+		t.Fatal(err, len(f))
+	}
+	var user string
+	if err := e.p.db.QueryRow(`SELECT user FROM audit WHERE event = 'data.downloaded' AND app = 'todo'`).Scan(&user); err != nil || user != anna.id {
+		t.Error("not in the audit log", user, err)
+	}
+
+	// What breaks off must not look complete.
+	set("breaks off")
+	if run() == nil {
+		t.Error("half an archive passed for a whole one")
+	}
+	set("too large")
+	if run() == nil {
+		t.Error("a refusal passed for an archive")
+	}
+
+	text := e.must(anna, "download_data", args{"app": "todo"})
+	path := find(t, `(/downloads/\w+)`, text)
+	h := map[string]string{"Download-Token": find(t, `Download-Token: (\w+)`, text)}
+	if status, got := e.request("GET", path, h, nil); status != 400 || !strings.Contains(got, "more than 10 MB") {
+		t.Error(status, got)
+	}
+	if status, got := e.request("GET", path, h, nil); status != 400 || !strings.Contains(got, "used") {
+		t.Error("the token worked twice", status, got)
+	}
+}
+
+func TestDownloadDataInTheConsole(t *testing.T) {
+	e := setup(t)
+	e.publish(anna, "todo")
+	e.worker.apps["todo"].data = []byte("a tar")
+	if _, text := e.browse(anna, "GET", "/apps/todo", nil, nil); !strings.Contains(text, `href="/apps/todo/data"`) {
+		t.Error(text)
+	}
+	status, text := e.browse(anna, "GET", "/apps/todo/data", nil, nil)
+	gz, err := gzip.NewReader(strings.NewReader(text))
+	if status != 200 || err != nil {
+		t.Fatal(status, err)
+	}
+	if b, err := io.ReadAll(gz); err != nil || string(b) != "a tar" {
+		t.Fatal(err, string(b))
+	}
+	if status, text := e.browse(bob, "GET", "/apps/todo/data", nil, nil); status == 200 || strings.Contains(text, "a tar") {
+		t.Error("someone else's data", status)
+	}
+	e.worker.logs = "too large"
+	if status, text := e.browse(anna, "GET", "/apps/todo/data", nil, nil); status == 200 || !strings.Contains(text, "more than 10 MB") {
+		t.Error(status, text)
+	}
+	// It takes the app a moment, so other sites can't set it off.
+	if status, _ := e.browse(anna, "GET", "/apps/todo/data", nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); status == 200 {
+		t.Error("another site started a download")
 	}
 }
 

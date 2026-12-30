@@ -93,6 +93,13 @@ func (p *Publisher) console() http.Handler {
 		p.sendSource(rw, r, app, version)
 		return nil
 	})
+	handle("GET /apps/{app}/data", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		// It pauses the app for a moment, so other sites can't set it off.
+		if r.Header.Get("Sec-Fetch-Site") == "cross-site" {
+			return refuse("open this from the app's page here")
+		}
+		return p.sendData(rw, r, u, r.PathValue("app"))
+	})
 	handle("GET /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {
 		app, name := r.PathValue("app"), r.PathValue("name")
 		if _, err := p.RequestSecret(r.Context(), u, app, name); err != nil {
