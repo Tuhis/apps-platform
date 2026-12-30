@@ -182,7 +182,8 @@ its data, but every app gets the same defaults, and they were guesses.
 **Design**: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). One table
 says what an app may use of everything it shares. Above it stands a ceiling for
 all apps together, which may be less than the sum of their limits: each app is
-promised a small part, and only the promises must fit. A creator's agent can see
+promised a small part, and only the promises must fit. A person's apps also share
+limits on memory, CPU and disk space. A creator's agent can see
 which limit an app hit, and the operator can give one app other limits. It
 starts with measuring, in the tests that CI runs.
 
@@ -191,7 +192,7 @@ doc says what doesn't. The private side has to accept a few more metrics.
 
 **Acceptance**: [RL1 to RL7](docs/07-resource-limits.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD6,
+**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD7,
 are answered.
 
 ## R8 — Explore lightweight VMs
