@@ -17,7 +17,7 @@ change on the private side".
 | # | Item | Status |
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
-| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 💡 proposed 2026-12-30 |
+| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 designed 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). Its questions for the owner are open |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 💡 proposed 2026-12-30 |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
@@ -58,16 +58,19 @@ at all.
 publish their own. Someone who only wants to use a friend's app shouldn't need
 the right to run code here.
 
-**Design**: not designed yet. A viewer's apps are those open to all viewers and
-those they are invited to (R2). To settle:
+**Design**: [`docs/01-roles.md`](docs/01-roles.md). The publisher keeps the role
+and checks it on every request, so a change counts at once and the login stays as
+it is. The operator sets it with a command. Today's users become creators, and
+whoever is new is a viewer until the operator says otherwise. Until R2, a viewer
+can open every app.
 
-- Where a role is kept: with the login, or in the publisher's record.
-- What today's users become. Creators would change nothing for them.
-- What happens to the apps of a creator who becomes a viewer.
+**Order**: The base for R2, R3 and R5. Needs no change on the private side, only
+the operator's steps when it is rolled out.
 
-**Order**: The base for R2, R3 and R5. Needs a change on the private side.
+**Acceptance**: [RO1 to RO3](docs/01-roles.md#chunks).
 
-**Status**: 💡 proposed 2026-12-30.
+**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD4,
+are open.
 
 ## R2 — Who can open an app
 
