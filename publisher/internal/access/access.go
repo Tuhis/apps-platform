@@ -231,9 +231,10 @@ func (c *Client) Roles(ctx context.Context) (map[string]Role, error) {
 }
 
 func addRole(all map[string]Role, t tuple) {
-	user := strings.TrimPrefix(t.User, "user:")
-	if all[user] != Creator {
-		all[user] = Role(t.Relation)
+	user, role := strings.TrimPrefix(t.User, "user:"), Role(t.Relation)
+	// Another relation is a later release's, and no role.
+	if role == Creator || role == Viewer && all[user] != Creator {
+		all[user] = role
 	}
 }
 
