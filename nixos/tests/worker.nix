@@ -52,7 +52,7 @@ let
       cp ${pkgs.writeScript "start" "#!/bin/sh\n${start}"} bin/start
       # Runs what it is sent, as an app that was taken over would.
       cp ${pkgs.writeScript "run" "#!/bin/sh\necho 'Content-Type: text/plain'\necho\nexec 2>&1\n. /dev/stdin\n"} www/cgi-bin/run
-      cp ${pkgs.writeScript "headers" "#!/bin/sh\nprintf 'Content-Type: text/plain\r\nX-Long: %0\"$QUERY_STRING\"d\r\n\r\nok' 0\n"} www/cgi-bin/headers
+      cp ${pkgs.writeScript "headers" "#!/bin/sh\nprintf 'Content-Type: text/plain\r\nX-Long: %0'\"$QUERY_STRING\"'d\r\n\r\nok' 0\n"} www/cgi-bin/headers
       tar czf $out --owner=0 --group=0 .
     '';
   runs = start: ''
