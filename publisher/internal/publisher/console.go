@@ -25,7 +25,7 @@ import (
 var consoleFiles embed.FS
 
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"ago": func(t time.Time) string { return t.UTC().Format("2006-01-02 15:04 UTC") },
+	"ago": func(t time.Time) string { return t.UTC().Format(timeFormat) },
 }).ParseFS(consoleFiles, "console.html"))
 
 const maxSecret = 32 << 10 // as in the worker
@@ -71,19 +71,11 @@ func (p *Publisher) console() http.Handler {
 		if err != nil {
 			return err
 		}
-		apps, _, err := p.Apps(r.Context(), u)
+		apps, err := p.appList(r.Context(), u)
 		if err != nil {
 			return err
 		}
-		type row struct {
-			Status
-			URL string
-		}
-		var rows []row
-		for _, a := range apps {
-			rows = append(rows, row{a, p.appURL(a.Name)})
-		}
-		p.render(rw, http.StatusOK, "apps", page{User: u, Viewer: viewer, Title: "Your apps", Data: rows})
+		p.render(rw, http.StatusOK, "apps", page{User: u, Viewer: viewer, Title: "Your apps", Data: apps})
 		return nil
 	})
 	needs(access.OpenApps, "GET /connect", func(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -194,13 +186,14 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
 		return err
 	}
-	all, _, err := p.Apps(r.Context(), u)
+	all, together, err := p.Apps(r.Context(), u)
 	if err != nil {
 		return err
 	}
 	var data struct {
 		Status
 		URL    string
+		Page   *appUsePage
 		Recent []recentVersion
 	}
 	for _, s := range all {
@@ -209,6 +202,12 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 		}
 	}
 	data.URL = p.appURL(app)
+	if data.Page, err = p.appUse(r.Context(), app, data.Use, r.URL.Query().Get("days"), viewer); err != nil {
+		return err
+	}
+	if together != nil {
+		data.Page.Why = together.Why
+	}
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}

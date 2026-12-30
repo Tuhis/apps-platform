@@ -62,6 +62,7 @@ type Publisher struct {
 	workerUp atomic.Int32 // what the leader last found: -1 unknown, 0 or 1
 
 	corrections map[string]correction // by app, of Measure alone
+	peaks       map[string]int64      // the same: the memory_peak of the last report
 
 	logBudgets  map[[2]string]logBudget // by app and service, of CollectLogs alone
 	logsAt      atomic.Int64            // when it last got lines from every source, in Unix seconds
@@ -88,7 +89,7 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 		return nil, err
 	}
 	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, worker: newWorkerClient(&cfg),
-		receiving: map[string]int{}, corrections: map[string]correction{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
+		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
 	p.workerUp.Store(-1)
 	return p, nil
 }
@@ -438,6 +439,8 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string) err
 			`DELETE FROM versions WHERE app = $1`,
 			`DELETE FROM uploads WHERE app = $1`,
 			`DELETE FROM downloads WHERE app = $1`,
+			`DELETE FROM points WHERE app = $1`,
+			`DELETE FROM hits WHERE app = $1`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, app); err != nil {
 				return err
