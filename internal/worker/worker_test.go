@@ -622,6 +622,13 @@ func TestOutputIsCollectedOnce(t *testing.T) {
 		t.Fatalf("%+v", a.Lines)
 	}
 
+	// The clock was ahead when the first was written. It must not hide the rest.
+	fake.output = []string{time.Now().Add(time.Hour).UTC().Format(time.RFC3339Nano) + " early\n", stamp(3) + " on time\n"}
+	ask(t, w, "/v1/apps/poll/output", 200, &a)
+	if len(a.Lines) != 1 || a.Lines[0].Text != "on time" {
+		t.Fatalf("%+v", a.Lines)
+	}
+
 	ask(t, w, "/v1/apps/poll/output?after=-1", 400, nil)
 	ask(t, w, "/v1/apps/nope/output", 404, nil)
 	fake.running = ""
