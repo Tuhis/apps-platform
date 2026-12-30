@@ -229,7 +229,8 @@ on the owner.
 - The change is written to the audit log first, then to OpenFGA: an attempt too many in
   the log does no harm, and the command says that it failed and can be repeated. That is
   how secrets are handled today.
-- `access-start` skips those who have a role, and those whose last change in the audit log
+- `access-start` skips those who have a role, and says so if that role isn't the one the
+  log ends with: a removal failed halfway. It also skips those whose last change in the audit log
   is `none`, so it can't give back what the operator took away. If the log says that
   someone was given a role that OpenFGA doesn't have, a write failed halfway, and it writes
   that role again. It refuses to run once the publisher enforces, and goes away in RO5.

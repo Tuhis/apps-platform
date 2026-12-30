@@ -1,6 +1,6 @@
 // Package canary checks the apps' login from outside, as a visitor would. It
-// asks for the canary app (../../../canary) with and without a login, and
-// reports what the app says it received.
+// asks for the canary app (../../../canary) without a login, with one, and with
+// one that has no role, and reports what the app says it received.
 package canary
 
 import (
@@ -22,6 +22,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/check"
 )
 
 type Config struct {
@@ -29,7 +31,11 @@ type Config struct {
 	Issuer       string // the login server, https://...
 	User         string
 	PasswordFile string
-	Gateway      string // host:port that every connection goes to, whatever the URL says
+	// Someone who can sign in but has no role, so that no app may answer them.
+	// Empty as long as roles aren't enforced.
+	NoRoleUser         string
+	NoRolePasswordFile string
+	Gateway            string // host:port that every connection goes to, whatever the URL says
 }
 
 const (
@@ -41,14 +47,24 @@ const (
 )
 
 type Probe struct {
-	cfg    Config
-	log    *slog.Logger
-	client *http.Client
+	cfg            Config
+	log            *slog.Logger
+	viewer, noRole *visitor
 
 	mu           sync.Mutex
 	leak, bypass *bool // as of the last time that could be told
 	succeeded    time.Time
 }
+
+// visitor is one of the probe's users, with their session. It is kept between
+// rounds, so that Envoy's renewal of it is checked too, and Keycloak doesn't
+// collect a session every five minutes.
+type visitor struct {
+	user, passwordFile string
+	client             *http.Client
+}
+
+func (v *visitor) signOut() { v.client.Jar, _ = cookiejar.New(nil) } // never fails
 
 func New(cfg Config, log *slog.Logger) *Probe {
 	t := &http.Transport{
@@ -60,12 +76,13 @@ func New(cfg Config, log *slog.Logger) *Probe {
 		// after that has moved.
 		IdleConnTimeout: time.Minute,
 	}
-	p := &Probe{cfg: cfg, log: log, client: &http.Client{Transport: t, Timeout: 30 * time.Second}}
-	p.signOut()
-	return p
+	visitor := func(user, file string) *visitor {
+		v := &visitor{user, file, &http.Client{Transport: t, Timeout: 30 * time.Second}}
+		v.signOut()
+		return v
+	}
+	return &Probe{cfg: cfg, log: log, viewer: visitor(cfg.User, cfg.PasswordFile), noRole: visitor(cfg.NoRoleUser, cfg.NoRolePasswordFile)}
 }
-
-func (p *Probe) signOut() { p.client.Jar, _ = cookiejar.New(nil) } // never fails
 
 func (p *Probe) Run(ctx context.Context) {
 	for {
@@ -85,7 +102,9 @@ func (p *Probe) Run(ctx context.Context) {
 func (p *Probe) round(ctx context.Context) error {
 	bypass, err1 := p.withoutLogin(ctx)
 	leak, forgeable, err2 := p.withLogin(ctx)
-	err := errors.Join(err1, err2)
+	unasked, err3 := p.withoutRole(ctx)
+	err := errors.Join(err1, err2, err3)
+	bypass = bypass || unasked
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -137,7 +156,7 @@ func with(h http.Header, pairs ...string) http.Header {
 
 // withoutLogin says whether the app answered any of the strangers.
 func (p *Probe) withoutLogin(ctx context.Context) (bypass bool, err error) {
-	c := *p.client
+	c := *p.viewer.client
 	c.Jar = nil
 	c.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
 	for _, s := range strangers {
@@ -164,24 +183,13 @@ func (p *Probe) withoutLogin(ctx context.Context) (bypass bool, err error) {
 // whether a visitor can pick who the app thinks they are.
 func (p *Probe) withLogin(ctx context.Context) (leak, forgeable bool, err error) {
 	h := with(page(), "Cookie", marker+"=1", "X-Apps-User-Id", forged, "X-Apps-User", forged)
-	resp, body, err := p.get(ctx, p.client, p.cfg.URL+"/", h)
+	resp, body, err := p.open(ctx, p.viewer, h)
 	if err != nil {
 		return false, false, err
 	}
-	// The session is kept between rounds, so that Envoy's renewal of it is
-	// checked too, and Keycloak doesn't collect a session every five minutes.
-	if p.isIssuer(resp.Request.URL.String()) {
-		if resp, body, err = p.signIn(ctx, resp, body); err != nil {
-			p.signOut()
-			return false, false, fmt.Errorf("signing in: %w", err)
-		}
-		if resp, body, err = p.get(ctx, p.client, p.cfg.URL+"/", h); err != nil {
-			return false, false, err
-		}
-	}
 	r, err := parse(body)
 	if err != nil || resp.StatusCode != http.StatusOK {
-		p.signOut()
+		p.viewer.signOut()
 		return false, false, fmt.Errorf("signed in, but %s answered %d: %w", resp.Request.URL.Host, resp.StatusCode, errors.Join(err, errors.New("not the canary's report")))
 	}
 	// Compared with the marker and not with a list of names: an upgrade that
@@ -211,10 +219,43 @@ func (p *Probe) withLogin(ctx context.Context) (leak, forgeable bool, err error)
 	return leak, forgeable, err
 }
 
+// withoutRole says whether the app answered someone who may not open it.
+func (p *Probe) withoutRole(ctx context.Context) (bypass bool, err error) {
+	if p.noRole.user == "" {
+		return false, nil
+	}
+	resp, body, err := p.open(ctx, p.noRole, page())
+	if err != nil {
+		return false, fmt.Errorf("without a role: %w", err)
+	}
+	if _, answered := parse(body); answered == nil || resp.StatusCode < 300 && strings.HasPrefix(resp.Request.URL.String(), p.cfg.URL+"/") {
+		return true, fmt.Errorf("THE APP ANSWERED SOMEONE WITHOUT A ROLE (%d)", resp.StatusCode)
+	}
+	// 403 also comes from elsewhere, and says nothing about roles then.
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(html.UnescapeString(string(body)), check.NoRoleText) {
+		p.noRole.signOut()
+		return false, fmt.Errorf("without a role: %s answered %d, and not that this person has no access", resp.Request.URL.Host, resp.StatusCode)
+	}
+	return false, nil
+}
+
+// open asks for the app as a visitor, and signs them in if they aren't.
+func (p *Probe) open(ctx context.Context, v *visitor, h http.Header) (*http.Response, []byte, error) {
+	resp, body, err := p.get(ctx, v.client, p.cfg.URL+"/", h)
+	if err != nil || !p.isIssuer(resp.Request.URL.String()) {
+		return resp, body, err
+	}
+	if _, _, err = p.signIn(ctx, v, resp, body); err != nil {
+		v.signOut()
+		return nil, nil, fmt.Errorf("signing in: %w", err)
+	}
+	return p.get(ctx, v.client, p.cfg.URL+"/", h)
+}
+
 var formRE = regexp.MustCompile(`<form[^>]*\sid="kc-form-login"[^>]*>`)
 var actionRE = regexp.MustCompile(`\saction="([^"]+)"`)
 
-func (p *Probe) signIn(ctx context.Context, resp *http.Response, body []byte) (*http.Response, []byte, error) {
+func (p *Probe) signIn(ctx context.Context, v *visitor, resp *http.Response, body []byte) (*http.Response, []byte, error) {
 	m := actionRE.FindSubmatch(formRE.Find(body))
 	if m == nil {
 		return nil, nil, fmt.Errorf("no login form in the answer (%d)", resp.StatusCode)
@@ -223,17 +264,17 @@ func (p *Probe) signIn(ctx context.Context, resp *http.Response, body []byte) (*
 	if !p.isIssuer(to) { // the password goes nowhere else
 		return nil, nil, errors.New("the login form leads elsewhere")
 	}
-	password, err := os.ReadFile(p.cfg.PasswordFile)
+	password, err := os.ReadFile(v.passwordFile)
 	if err != nil {
 		return nil, nil, err
 	}
-	form := url.Values{"username": {p.cfg.User}, "password": {strings.TrimSpace(string(password))}}
+	form := url.Values{"username": {v.user}, "password": {strings.TrimSpace(string(password))}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, to, strings.NewReader(form.Encode()))
 	if err != nil {
 		return nil, nil, err
 	}
 	req.Header = with(page(), "Content-Type", "application/x-www-form-urlencoded")
-	resp, body, err = p.do(p.client, req)
+	resp, body, err = p.do(v.client, req)
 	if err == nil && p.isIssuer(resp.Request.URL.String()) {
 		return nil, nil, errors.New("refused: wrong password, a locked account, or something that the account has to do first")
 	}

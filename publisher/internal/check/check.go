@@ -20,10 +20,14 @@ import (
 //go:embed refused.html
 var refusedHTML string
 
+// NoRoleText is what someone without a role is told. The canary probe looks for
+// it. The page escapes its apostrophe.
+const NoRoleText = "You are signed in, but you haven't been given access yet. Ask the person who invited you."
+
 type refusal struct{ Title, Text string }
 
 var (
-	noRole = render(refusal{"No access yet", "You are signed in, but you haven't been given access yet. Ask the person who invited you."})
+	noRole = render(refusal{"No access yet", NoRoleText})
 	// 403 and not a 5xx, which the proxy would take for a broken check and
 	// answer with an error of its own.
 	noAnswer = render(refusal{"Try again later", "Access can't be checked right now. Try again in a few minutes."})

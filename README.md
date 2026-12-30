@@ -183,13 +183,14 @@ The publisher has the same two as `apps_publisher_access_…`.
 
 `/publisher canary-probe` is a separate program in the same image. Every five
 minutes it asks for the app in `canary/` like a visitor would, without a login,
-with forged ones and signed in as a user of its own, and serves what it found as
-metrics:
+with forged ones and signed in as a user of its own. With `CANARY_NO_ROLE_USER` and
+`CANARY_NO_ROLE_PASSWORD_FILE`, it also asks as someone who can sign in but has no
+role. It serves what it found as metrics:
 
 | Metric | Is |
 |---|---|
 | `apps_canary_token_leak` | 1 if the app received any cookie but the probe's own, or an `Authorization` header |
-| `apps_canary_login_bypass` | 1 if the app answered without a login, or believed forged identity headers |
+| `apps_canary_login_bypass` | 1 if the app answered without a login, answered someone without a role, or believed forged identity headers |
 | `apps_canary_last_success_timestamp_seconds` | When everything was last as it should be. Alert on its age too: the other two keep their last known value |
 
 `/publisher import <directory>` moves the record and the files of a publisher

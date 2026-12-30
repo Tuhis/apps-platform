@@ -2,6 +2,7 @@ package canary
 
 import (
 	"bytes"
+	"context"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -11,6 +12,9 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/check"
 )
 
 // world stands in for the gateway, the login server and the canary app. Each
@@ -23,7 +27,10 @@ type world struct {
 	trust      bool // the visitor's own identity headers
 	eat        bool // cookies don't reach the app at all
 	formTo     string
-	down       bool // the app
+	down       bool         // the app
+	roles      string       // "" refuses "nobody"; "open" doesn't; "other" refuses with another page
+	stuck      bool         // the login page comes back after nobody's login
+	refuse     http.Handler // the real access check, for someone without a role
 	logins     int
 	posted     []string // hosts that got the password
 }
@@ -58,12 +65,13 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if r.Method == "POST" {
 		r.ParseForm()
 		w.posted = append(w.posted, r.Host)
-		if r.PostForm.Get("username") != "canary" || r.PostForm.Get("password") != "secret" {
+		user := r.PostForm.Get("username")
+		if user+"-secret" != r.PostForm.Get("password") {
 			fmt.Fprint(rw, "wrong password")
 			return
 		}
 		w.logins++
-		http.Redirect(rw, r, "https://auth.apps.example.com/oauth2/callback?code=1", http.StatusFound)
+		http.Redirect(rw, r, "https://auth.apps.example.com/oauth2/callback?code="+user, http.StatusFound)
 		return
 	}
 	switch r.Host {
@@ -74,13 +82,22 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		fmt.Fprintf(rw, `<form id="other" action="https://evil.example.com/"></form><form id="kc-form-login" class="x" action="%s" method="post">`, to)
 	case "auth.apps.example.com":
-		http.SetCookie(rw, &http.Cookie{Name: "session", Value: "good", Domain: "apps.example.com", Path: "/", Secure: true})
+		http.SetCookie(rw, &http.Cookie{Name: "session", Value: r.FormValue("code"), Domain: "apps.example.com", Path: "/", Secure: true})
 		http.Redirect(rw, r, "https://canary.apps.example.com/", http.StatusFound)
 	case "canary.apps.example.com":
 		c, err := r.Cookie("session")
 		switch {
-		case err == nil && c.Value == "good":
+		case err == nil && c.Value == "canary":
 			w.app(rw, r, "canary")
+		case err == nil && c.Value == "nobody" && !w.stuck:
+			switch w.roles {
+			case "open":
+				w.app(rw, r, "nobody")
+			case "other":
+				http.Error(rw, "Access can't be checked right now.", http.StatusForbidden)
+			default:
+				w.refuse.ServeHTTP(rw, r)
+			}
 		case w.open != "" && r.Header.Get(w.open) != "":
 			w.app(rw, r, "")
 		case r.Header.Get("Sec-Fetch-Mode") == "cors":
@@ -93,16 +110,23 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
+type noRole struct{}
+
+func (noRole) May(context.Context, string, access.Question) (bool, error) { return false, nil }
+
 func setup(t *testing.T, w *world) (*Probe, *bytes.Buffer) {
+	w.refuse = check.Handler(noRole{}, slog.New(slog.DiscardHandler))
 	s := httptest.NewTLSServer(w)
 	t.Cleanup(s.Close)
-	file := t.TempDir() + "/password"
-	if err := os.WriteFile(file, []byte("secret\n"), 0o600); err != nil {
-		t.Fatal(err)
+	dir := t.TempDir()
+	for _, user := range []string{"canary", "nobody"} {
+		if err := os.WriteFile(dir+"/"+user, []byte(user+"-secret\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
 	}
 	var log bytes.Buffer
-	p := New(Config{URL: "https://canary.apps.example.com", Issuer: "https://login.example.com/realms/apps", User: "canary", PasswordFile: file, Gateway: s.Listener.Addr().String()}, slog.New(slog.NewTextHandler(&log, nil)))
-	p.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
+	p := New(Config{URL: "https://canary.apps.example.com", Issuer: "https://login.example.com/realms/apps", User: "canary", PasswordFile: dir + "/canary", NoRoleUser: "nobody", NoRolePasswordFile: dir + "/nobody", Gateway: s.Listener.Addr().String()}, slog.New(slog.NewTextHandler(&log, nil)))
+	p.viewer.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	return p, &log
 }
 
@@ -136,7 +160,7 @@ func TestAllWell(t *testing.T) {
 	if m := metrics(p); m != "token_leak=0 login_bypass=0 ok" {
 		t.Fatal(m)
 	}
-	if w.logins != 1 {
+	if w.logins != 2 { // one for each user
 		t.Fatalf("signed in %d times", w.logins)
 	}
 }
@@ -153,6 +177,9 @@ func TestFindings(t *testing.T) {
 		"open with a token":         {world{open: "Authorization"}, "login_bypass=1"},
 		"open with an identity":     {world{open: "X-Apps-User-Id"}, "login_bypass=1"},
 		"believes the visitor":      {world{trust: true}, "login_bypass=1"},
+		"open without a role":       {world{roles: "open"}, "login_bypass=1"},
+		"roles can't be checked":    {world{roles: "other"}, ""},
+		"nobody can't sign in":      {world{stuck: true}, ""},
 		"cookies don't get through": {world{eat: true}, ""},
 		"the app is down":           {world{down: true}, ""},
 	} {
@@ -183,6 +210,16 @@ func TestFindingStaysWhileNothingIsKnown(t *testing.T) {
 	w.down = false
 	if err := p.round(t.Context()); err != nil || metrics(p) != "token_leak=0 login_bypass=0 ok" {
 		t.Fatal(metrics(p), err)
+	}
+}
+
+// Until roles are enforced there is no second user.
+func TestWithoutASecondUser(t *testing.T) {
+	w := &world{roles: "open"}
+	p, _ := setup(t, w)
+	p.noRole.user = ""
+	if err := p.round(t.Context()); err != nil || w.logins != 1 {
+		t.Fatal(err, w.logins)
 	}
 }
 
