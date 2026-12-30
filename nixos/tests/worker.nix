@@ -105,11 +105,12 @@ let
   hijacked = pkgs.runCommandCC "hijacked" { } ''
     mkdir -p $out/bin
     cat > hijacked.c <<'C'
+    #include <stdlib.h>
     #include <sys/wait.h>
     #include <unistd.h>
     int main(int argc, char **argv) {
-      if (!fork()) { execv(argv[1], argv + 1); _exit(1); }
-      return wait(0) < 0;
+      if (!fork()) { sleep(1); execv(argv[1], argv + 1); _exit(1); }
+      return getenv("WAIT") && wait(0) < 0;
     }
     C
     $CC -Wall hijacked.c -o $out/bin/runsc
@@ -420,6 +421,11 @@ in
           assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["poll"]
           assert 'apps_worker_apps{state="running"} 1' in client.succeed("curl -s http://${vm}:9101/metrics")
 
+      with subtest("the journal has every program of a flood"):
+          before = int(vm.succeed("journalctl _AUDIT_TYPE=1300 -o cat --no-pager | grep -c 'comm=\"true\"' || true"))
+          vm.succeed("seq 5000 | xargs -P 16 -n 1 $(command -v true)")
+          vm.wait_until_succeeds(f"test $(journalctl _AUDIT_TYPE=1300 -o cat --no-pager | grep -c 'comm=\"true\"') = {before + 5000}", timeout=60)
+
       with subtest("nothing until here looked like a breakout"):
           vm.succeed("auditctl -s | grep -E '^(enabled 1|lost 0|backlog_wait_time 0)$' | wc -l | grep 3")
           vm.succeed("systemctl is-active auditd")
@@ -432,7 +438,13 @@ in
           vm.succeed(f"cp $(readlink -f $(command -v bash)) /run/evil; sh -c 'echo $$ > {cgroup}/cgroup.procs; exec /run/evil -c :'")
           alarm("program", "^/run/evil$")
           # One from the store, but started by gVisor.
-          vm.succeed("${hijacked}/bin/runsc $(command -v id)")
+          vm.succeed("WAIT=1 ${hijacked}/bin/runsc $(command -v id)")
+          alarm("program", "^/nix/store/.*/coreutils$")
+          # And one whose parent is gone before anybody can look.
+          vm.succeed("${hijacked}/bin/runsc $(command -v id) >/dev/null 2>&1")
+          alarm("program", "^/nix/store/.*/coreutils$")
+          # One from the store too, among an app's processes, with an innocent parent.
+          vm.succeed(f"sh -c 'echo $$ > {cgroup}/cgroup.procs; exec sleep 5'")
           alarm("program", "^/nix/store/.*/coreutils$")
           # The worker dies right after an alarm.
           vm.succeed("/run/evil -c :; sleep 1; systemctl kill -s KILL apps-worker")

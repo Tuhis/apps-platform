@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -40,7 +41,25 @@ const (
 // The metrics have no other kinds, whatever the worker says.
 var alarmKinds = []string{"program", "killed", "lost", "other"}
 
-type alarmLine struct{ Kind, Program, Detail, Cursor string }
+type alarmLine struct {
+	Kind, Program, Detail, Cursor string
+	Time                          int64 // in the VM, in nanoseconds
+}
+
+var cursorRE = regexp.MustCompile(`^s=[0-9a-f]{32};i=[0-9a-f]{1,16};b=[0-9a-f]{32};m=[0-9a-f]{1,16};t=([0-9a-f]{1,16});x=[0-9a-f]{1,16}$`)
+
+// cursor is a place in the VM's journal, or "" if it makes no sense or is in the
+// future. Going on from there would mean to hear of nothing.
+func (l *alarmLine) cursor() string {
+	m := cursorRE.FindStringSubmatch(l.Cursor)
+	if m == nil {
+		return ""
+	}
+	if at, err := strconv.ParseInt(m[1], 16, 64); err != nil || at > time.Now().Add(logsAhead).UnixMicro() {
+		return ""
+	}
+	return l.Cursor
+}
 
 // WatchAlarms runs until ctx ends.
 func (p *Publisher) WatchAlarms(ctx context.Context) {
@@ -65,6 +84,13 @@ func (p *Publisher) listen(ctx context.Context) error {
 	silent := time.AfterFunc(alarmSilence, func() { cancel(errors.New("the worker has gone silent")) })
 	defer silent.Stop()
 	stream, err := p.worker.alarms(ctx, saved)
+	if saved != "" && isStatus(err, http.StatusBadRequest) {
+		// The same again would be refused again. What came since is lost to us.
+		if _, err := p.db.ExecContext(ctx, `UPDATE alarm_state SET cursor = ''`); err != nil {
+			return err
+		}
+		return errors.Join(err, p.alarm(ctx, alarmLine{Kind: "other", Detail: "the worker refused to go on from where it was"}))
+	}
 	if err != nil {
 		return errors.Join(err, context.Cause(ctx))
 	}
@@ -82,15 +108,14 @@ func (p *Publisher) listen(ctx context.Context) error {
 			if err := p.alarm(ctx, l); err != nil {
 				return err
 			}
-			saved = l.Cursor
 			continue
 		}
 		p.alarmsAlive.Store(time.Now().Unix())
-		if l.Cursor != "" && l.Cursor != saved && time.Since(savedAt) > alarmSilence {
-			if _, err := p.db.ExecContext(ctx, `UPDATE alarm_state SET cursor = $1`, clean(l.Cursor)); err != nil {
+		if c := l.cursor(); c != "" && time.Since(savedAt) > alarmSilence {
+			if _, err := p.db.ExecContext(ctx, `UPDATE alarm_state SET cursor = $1`, c); err != nil {
 				return err
 			}
-			saved, savedAt = l.Cursor, time.Now()
+			savedAt = time.Now()
 		}
 	}
 	return cmp.Or(context.Cause(ctx), lines.Err(), io.ErrUnexpectedEOF)
@@ -101,13 +126,17 @@ func (p *Publisher) alarm(ctx context.Context, l alarmLine) error {
 	if !slices.Contains(alarmKinds, l.Kind) {
 		l.Detail, l.Kind = "kind="+l.Kind+" "+l.Detail, "other"
 	}
-	l.Program, l.Detail, l.Cursor = clean(l.Program), clean(l.Detail), clean(l.Cursor)
+	l.Program, l.Detail, l.Cursor = clean(l.Program), clean(l.Detail), l.cursor()
+	if l.Time != 0 {
+		l.Detail = "at " + time.Unix(0, l.Time).UTC().Format(time.DateTime) + " UTC " + l.Detail
+	}
 	now := time.Now().Unix()
 	var id int64 // 0 if it was only counted
 	drill := false
 	err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		id, drill = 0, false
-		// Locks the row, in case another copy still thinks that it leads.
+		// Locks the row, in case another copy still thinks that it leads. The two can
+		// then store the same alarm twice, a drill's too, but never lose one.
 		var expected string
 		if err := tx.QueryRowContext(ctx, `UPDATE alarm_state SET cursor = coalesce(nullif($1, ''), cursor) RETURNING drill`, l.Cursor).Scan(&expected); err != nil {
 			return err
@@ -185,8 +214,13 @@ func (p *Publisher) alarmRoutes(mux *http.ServeMux) {
 		fmt.Fprint(rw, text)
 	})
 	mux.HandleFunc("POST /alarm-ack/{id}", func(rw http.ResponseWriter, r *http.Request) {
-		if err := p.acknowledge(context.WithoutCancel(r.Context()), r.PathValue("id")); err != nil {
+		more, err := p.acknowledge(context.WithoutCancel(r.Context()), r.PathValue("id"))
+		if err != nil {
 			http.Error(rw, err.Error(), http.StatusBadRequest)
+			return
+		}
+		if more > 0 {
+			fmt.Fprintf(rw, "done, with the %d that were counted with it. Compare that with what you saw\n", more)
 			return
 		}
 		fmt.Fprintln(rw, "done")
@@ -203,7 +237,9 @@ func (p *Publisher) alarmRoutes(mux *http.ServeMux) {
 
 // alarms is what is open, and what was acknowledged lately, the newest first.
 func (p *Publisher) alarms(ctx context.Context) (string, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, time, kind, detail, more, coalesce(acknowledged, 0) FROM alarms ORDER BY acknowledged IS NOT NULL, id DESC LIMIT 100`)
+	rows, err := p.db.QueryContext(ctx, `SELECT id, time, kind, detail, more, coalesce(acknowledged, 0) FROM alarms
+		WHERE acknowledged IS NULL OR id IN (SELECT id FROM alarms WHERE acknowledged IS NOT NULL ORDER BY id DESC LIMIT 20)
+		ORDER BY acknowledged IS NOT NULL, id DESC`)
 	if err != nil {
 		return "", err
 	}
@@ -235,21 +271,21 @@ func (p *Publisher) alarms(ctx context.Context) (string, error) {
 	return b.String(), rows.Err()
 }
 
-func (p *Publisher) acknowledge(ctx context.Context, id string) error {
+func (p *Publisher) acknowledge(ctx context.Context, id string) (more int64, err error) {
 	n, err := strconv.ParseInt(id, 10, 64)
 	if err != nil {
-		return refuse("an alarm's number is needed, as `admin alarms` shows it")
+		return 0, refuse("an alarm's number is needed, as `admin alarms` shows it")
 	}
-	return inTx(ctx, p.db, func(tx *sql.Tx) error {
-		r, err := tx.ExecContext(ctx, `UPDATE alarms SET acknowledged = unixepoch() WHERE id = $1 AND acknowledged IS NULL`, n)
-		if err != nil {
-			return err
-		}
-		if done, _ := r.RowsAffected(); done == 0 {
+	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `UPDATE alarms SET acknowledged = unixepoch() WHERE id = $1 AND acknowledged IS NULL RETURNING more`, n).Scan(&more)
+		if errors.Is(err, sql.ErrNoRows) {
 			return refuse("there is no open alarm %d", n)
+		} else if err != nil {
+			return err
 		}
 		return p.audit(ctx, tx, operator, "", "alarm.acknowledged", fmt.Sprintf("alarm %d", n), "")
 	})
+	return more, err
 }
 
 // writeAlarmMetrics has every kind, so that a missing one means something. Any

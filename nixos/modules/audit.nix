@@ -5,7 +5,7 @@
 {
   security.audit = {
     enable = true;
-    # A flood must not hold up programs that start. What is lost instead is an
+    # A flood must not hold up programs that start. What the kernel drops instead is an
     # alarm of its own.
     backlogLimit = 8192;
     rules = [

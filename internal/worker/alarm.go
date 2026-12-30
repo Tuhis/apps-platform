@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"os/exec"
@@ -68,15 +69,64 @@ const (
 // judge applies the rules. It remembers which processes are gVisor's, because a
 // parent can be gone by the time that its child is looked at.
 type judge struct {
-	parent func(pid string) string // its program, or "" if it is gone
-	gvisor map[string]bool
+	proc   procs
+	gvisor map[string]string // when each was started, by its number
 }
 
-func newJudge() *judge {
-	return &judge{gvisor: map[string]bool{}, parent: func(pid string) string {
-		exe, _ := os.Readlink("/proc/" + pid + "/exe")
-		return exe
-	}}
+// procs is what the kernel knows of a process now. All of it is empty for one
+// that is gone.
+type procs interface {
+	program(pid string) string
+	cgroup(pid string) string
+	born(pid string) string
+	all() []string
+}
+
+type liveProcs struct{}
+
+func (liveProcs) program(pid string) string {
+	exe, _ := os.Readlink("/proc/" + pid + "/exe")
+	return exe
+}
+
+func (liveProcs) cgroup(pid string) string {
+	b, _ := os.ReadFile("/proc/" + pid + "/cgroup")
+	return string(b)
+}
+
+func (liveProcs) born(pid string) string {
+	b, _ := os.ReadFile("/proc/" + pid + "/stat")
+	// The name is in parentheses, and can have anything in it.
+	f := strings.Fields(string(b[bytes.LastIndexByte(b, ')')+1:]))
+	if len(f) < 20 {
+		return ""
+	}
+	return f[19]
+}
+
+func (liveProcs) all() []string {
+	dirs, _ := filepath.Glob("/proc/[0-9]*")
+	for i, d := range dirs {
+		dirs[i] = filepath.Base(d)
+	}
+	return dirs
+}
+
+func newJudge(proc procs) *judge {
+	j := &judge{proc: proc, gvisor: map[string]string{}}
+	for _, pid := range proc.all() {
+		if isGVisor(proc.program(pid)) {
+			j.gvisor[pid] = proc.born(pid)
+		}
+	}
+	return j
+}
+
+func (j *judge) remember(pid string) {
+	if len(j.gvisor) > 1000 {
+		maps.DeleteFunc(j.gvisor, func(pid, _ string) bool { return j.proc.born(pid) == "" })
+	}
+	j.gvisor[pid] = j.proc.born(pid)
 }
 
 // Nix builds the worker here, tests and all, as these users. What they run is
@@ -87,7 +137,8 @@ var nixBuilder = regexp.MustCompile(`^30(0(0[1-9]|[1-9]\d)|1\d\d)$`)
 func (j *judge) look(e *auditEntry) *alarmLine {
 	text := message(e.Message)
 	if e.Transport == "kernel" {
-		if strings.HasPrefix(text, "audit: backlog limit exceeded") || strings.HasPrefix(text, "audit: audit_backlog=") {
+		// The kernel says one of these, or both, whatever the reason.
+		if strings.HasPrefix(text, "audit: audit_lost=") || strings.HasPrefix(text, "audit: audit_backlog=") {
 			return &alarmLine{Kind: alarmLost, Detail: text}
 		}
 		return nil
@@ -100,28 +151,28 @@ func (j *judge) look(e *auditEntry) *alarmLine {
 		return nil
 	}
 	exe, pid := f["exe"], f["pid"]
-	parent := j.parent(f["ppid"])
-	if parent == "" && j.gvisor[f["ppid"]] {
+	parent := j.proc.program(f["ppid"])
+	if _, ok := j.gvisor[f["ppid"]]; ok && parent == "" {
 		parent = "runsc"
 	}
-	if isGVisor(exe) {
-		if len(j.gvisor) > 10000 {
-			clear(j.gvisor)
-		}
-		j.gvisor[pid] = true
-		if inStore(exe) {
-			return nil
-		}
-	} else {
-		delete(j.gvisor, pid)
+	if isGVisor(exe) && inStore(exe) {
+		j.remember(pid)
+		return nil
 	}
-	fromGVisor, fromShim := isGVisor(parent), strings.HasPrefix(program(parent), "containerd-shim")
+	born := j.proc.born(pid) // the numbers are used again
+	was := born != "" && j.gvisor[pid] == born
+	delete(j.gvisor, pid)
+	builder := nixBuilder.MatchString(f["uid"])
 	switch {
-	case !inStore(exe) && (fromGVisor || fromShim || !nixBuilder.MatchString(f["uid"])):
-	case fromGVisor:
+	// If the process is gone too, only the others are left.
+	case containerRE.MatchString(j.proc.cgroup(pid)):
+	case was, isGVisor(parent):
+	case !inStore(exe) && !builder:
+	case parent != "" && !inStore(parent) && !builder:
 	// It starts gVisor by a script, which is what bash runs then. Docker copies it
 	// under a name with random letters at the end.
-	case fromShim && !(program(exe) == "bash" && scriptRE.MatchString(f["comm"])) && !strings.HasPrefix(program(exe), "containerd-shim"):
+	case strings.HasPrefix(program(parent), "containerd-shim") &&
+		!(program(exe) == "bash" && scriptRE.MatchString(f["comm"])) && !strings.HasPrefix(program(exe), "containerd-shim"):
 	default:
 		return nil
 	}
@@ -143,6 +194,9 @@ func program(exe string) string {
 func isGVisor(exe string) bool {
 	return program(exe) == "runsc" || filepath.Base(filepath.Dir(exe)) == "gvisor-bin"
 }
+
+// Everything in a container's cgroup is gVisor, seen from here.
+var containerRE = regexp.MustCompile(`/docker-[0-9a-f]{64}\.scope`)
 
 var scriptRE = regexp.MustCompile(`^runsc(\.[0-9A-Za-z]+)?$`)
 
@@ -190,6 +244,7 @@ const alarmsBack = "-10min"
 
 const (
 	aliveEvery = 5 * time.Second
+	alarmWrite = 20 * time.Second // or the publisher has gone away
 	drillFor   = 10 * time.Second
 )
 
@@ -230,17 +285,22 @@ func (w *Worker) alarms(rw http.ResponseWriter, r *http.Request) {
 		if err := enc.Encode(l); err != nil {
 			return err
 		}
+		c := http.NewResponseController(rw)
+		if err := c.SetWriteDeadline(time.Now().Add(alarmWrite)); err != nil {
+			return err
+		}
 		if _, err := rw.Write(b.Bytes()); err != nil {
 			return err
 		}
-		return http.NewResponseController(rw).Flush()
+		return c.Flush()
 	}
 	alive := func() error {
 		mu.Lock()
 		defer mu.Unlock()
 		return send(alarmLine{Cursor: cursor})
 	}
-	if alive() != nil {
+	// The first sign of life comes later, when journalctl has had time to fail.
+	if http.NewResponseController(rw).Flush() != nil {
 		return
 	}
 	var beat sync.WaitGroup
@@ -260,7 +320,7 @@ func (w *Worker) alarms(rw http.ResponseWriter, r *http.Request) {
 		}
 	})
 
-	j := newJudge()
+	j := newJudge(liveProcs{})
 	dec := json.NewDecoder(out)
 	for {
 		var e auditEntry

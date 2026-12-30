@@ -5,11 +5,15 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -27,8 +31,27 @@ func said(transport, kind, text string) *auditEntry {
 	return &auditEntry{Transport: transport, Type: kind, Message: b}
 }
 
+// fakeProcs has the program of each process, and whose numbers begin with 5 is
+// in a container.
+type fakeProcs map[string]string
+
+func (p fakeProcs) program(pid string) string { return p[pid] }
+func (p fakeProcs) all() []string             { return slices.Collect(maps.Keys(p)) }
+func (p fakeProcs) born(pid string) string {
+	if p[pid] == "" {
+		return ""
+	}
+	return "1" + pid
+}
+func (p fakeProcs) cgroup(pid string) string {
+	if strings.HasPrefix(pid, "5") {
+		return "0::/apps.slice/docker-" + strings.Repeat("a1", 32) + ".scope\n"
+	}
+	return "0::/system.slice/docker.service\n"
+}
+
 func TestAlarmRules(t *testing.T) {
-	parents := map[string]string{"1": store + "systemd", "2": store + ".runsc-wrapped", "3": store + "containerd-shim-runc-v2", "4": store + "bash", "5": store + "gvisor-bin/gvisor_sentry"}
+	parents := fakeProcs{"1": store + "systemd", "2": store + ".runsc-wrapped", "3": store + "containerd-shim-runc-v2", "4": store + "bash", "5": store + "gvisor-bin/gvisor_sentry", "6": "/run/evil", "8": store + ".runsc-wrapped"}
 	for name, c := range map[string]struct {
 		e    *auditEntry
 		want string // the kind and the program
@@ -54,15 +77,23 @@ func TestAlarmRules(t *testing.T) {
 		"a shell below the shim":           {started("9", "3", "0", `"bash"`, `"`+store+`bash"`), "program " + store + "bash"},
 		"a gVisor from elsewhere":          {started("9", "4", "0", `"runsc"`, `"/tmp/runsc"`), "program /tmp/runsc"},
 		"below a gVisor that is gone":      {started("9", "77", "0", `"id"`, `"`+store+`id"`), "program " + store + "id"},
+		"below one that was there before":  {started("9", "88", "0", `"id"`, `"`+store+`id"`), "program " + store + "id"},
+		"in a container, below nothing":    {started("51", "78", "0", `"id"`, `"`+store+`id"`), "program " + store + "id"},
+		"the same as a build by Nix":       {started("51", "78", "30001", `"x"`, `"/build/x"`), "program /build/x"},
+		"the same under gVisor's name":     {started("51", "3", "0", `"runsc"`, `"`+store+`bash"`), "program " + store + "bash"},
+		"gVisor in a container":            {started("51", "3", "0", `"exe"`, `"`+store+`gvisor-bin/gvisor_sentry"`), ""},
+		"below one from elsewhere":         {started("9", "6", "0", `"sh"`, `"`+store+`bash"`), "program " + store + "bash"},
+		"gVisor turns into another":        {started("8", "1", "0", `"sh"`, `"`+store+`bash"`), "program " + store + "bash"},
 		"below something else that's gone": {started("9", "78", "0", `"id"`, `"`+store+`id"`), ""},
 		"another call":                     {said("audit", auditSyscall, `SYSCALL syscall=44 ppid=1 pid=9 uid=0 comm="x" exe="/run/x" key=(null)`), ""},
 		"killed":                           {said("audit", auditSeccomp, `SECCOMP auid=1 uid=0 pid=9 comm="exe" exe="`+store+`.runsc-wrapped" sig=31 arch=c000003e syscall=163 code=0x80000000`), "killed " + store + ".runsc-wrapped"},
 		"only logged":                      {said("audit", auditSeccomp, `SECCOMP uid=0 pid=9 comm="x" exe="/x" sig=0 syscall=163`), ""},
-		"records lost":                     {said("kernel", "", "audit: backlog limit exceeded"), "lost "},
+		"records lost":                     {said("kernel", "", "audit: audit_lost=3 audit_rate_limit=0 audit_backlog_limit=8192"), "lost "},
 		"the kernel says something else":   {said("kernel", "", "Memory cgroup out of memory"), ""},
 	} {
-		j := newJudge()
-		j.parent = func(pid string) string { return parents[pid] }
+		parents["88"] = store + "gvisor-bin/gvisor_sentry"
+		j := newJudge(parents)
+		delete(parents, "88")
 		j.look(started("77", "3", "0", `"runsc"`, `"`+store+`.runsc-wrapped"`))
 		got := ""
 		if l := j.look(c.e); l != nil {
@@ -75,6 +106,10 @@ func TestAlarmRules(t *testing.T) {
 }
 
 func TestAlarmStream(t *testing.T) {
+	sleep, err := exec.LookPath("sleep")
+	if err != nil {
+		t.Fatal(err)
+	}
 	w, _, _ := testWorker(t, nil)
 	bin := os.Getenv("PATH")
 	entry := func(cursor string, e *auditEntry) string {
@@ -85,7 +120,7 @@ func TestAlarmStream(t *testing.T) {
 	script := "#!/bin/sh\necho \"$@\" >> " + bin + "/args\n" +
 		entry("s=1;i=1", started("9", "1", "0", `"id"`, `"`+store+`id"`)) +
 		entry("s=1;i=2", started("9", "1", "0", `"evil"`, strings.Repeat("0122", 1500))) +
-		"exec sleep 100\n" // as journalctl waits
+		"exec " + sleep + " 100\n" // as journalctl waits
 	if err := os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
 	}
@@ -110,14 +145,19 @@ func TestAlarmStream(t *testing.T) {
 		}
 		return l
 	}
-	if l := next(); l != (alarmLine{}) {
-		t.Errorf("not a sign of life: %+v", l)
-	}
 	if l := next(); l.Kind != alarmProgram || l.Cursor != "s=1;i=2" || l.Time != 1700000000000001000 || len(l.Program) != maxAlarmProgram {
 		t.Errorf("%+v", l)
 	}
+	if l := next(); l != (alarmLine{Cursor: "s=1;i=2"}) {
+		t.Errorf("not a sign of life: %+v", l)
+	}
 	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--after-cursor=s=1;i=0 --follow") {
 		t.Errorf("%s", args)
+	}
+	// One that doesn't work gives no sign of life.
+	os.WriteFile(filepath.Join(bin, "journalctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	if b, err := io.ReadAll(get("").Body); err != nil || len(b) > 0 {
+		t.Errorf("%q %v", b, err)
 	}
 	for _, bad := range []string{"--file=/etc/shadow", "s=1 --file", strings.Repeat("1", 400)} {
 		if res := get(bad); res.StatusCode != 400 {
