@@ -94,6 +94,7 @@ func TestLogsAreCollectedOnce(t *testing.T) {
 	add("nobody", "", "not an app the publisher knows")
 	add("", "docker", "from Docker")
 	add("", "sshd@5-10.0.0.1:22", "a login")
+	add("", "comin-prune", "a branch less")
 	add("", "made-up", "?")
 	check := func(want string) {
 		t.Helper()
@@ -112,7 +113,7 @@ func TestLogsAreCollectedOnce(t *testing.T) {
 	check("")
 	c.down = false
 	e.collect(true)
-	want := `apps-vm/docker=from Docker apps-vm/other=? apps-vm/sshd=a login apps/docker={"telemetry.source":"k8s-logs"} apps/todo=one`
+	want := `apps-vm/comin-prune=a branch less apps-vm/docker=from Docker apps-vm/other=? apps-vm/sshd=a login apps/docker={"telemetry.source":"k8s-logs"} apps/todo=one`
 	check(want)
 	// Also after a restart, only what is new.
 	e.stop()
