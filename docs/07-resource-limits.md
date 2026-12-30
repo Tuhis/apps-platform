@@ -67,16 +67,17 @@ and writes a small file with `fsync` for a third.
 
 ## Questions for the owner
 
-Open. The rest of the doc assumes the recommendations.
+Answered 2026-12-30. The owner decided OD1, OD4 and OD5. OD2, OD3 and OD6 were
+put to them as what happens unless they object, and they didn't.
 
-| # | Question | Recommendation |
-|---|---|---|
-| OD1 | May the limits of all apps together exceed what the VM has? | **Yes, but not what is promised.** Each app is promised a small share, and the promises must fit. The rest is first come, first served, under a ceiling that protects the system (D1, D4). If all limits had to fit, a handful of idle apps would fill the VM. The price: when many apps are busy at once, one that uses more than its promise can be restarted although it is under its own limit. |
-| OD2 | Do the defaults change now: 512 MB of memory, one core, 1 GB of data? | **No.** Nothing measured speaks against them. `RL1` and a month of `RL2`'s numbers decide. |
-| OD3 | Who changes one app's limits? | **Only the operator**, with a command, up to the worker's maximum. The creator and their agent see the limits and the use, and ask. If creators could raise them, the promise in OD1 would be theirs to spend. |
-| OD4 | Is an app stopped if it keeps running into a limit? | **Yes: after ten deaths within an hour it stays down** until its creator deploys, rolls back or starts it. Starting is the most expensive thing an app does, and an app that dies every few minutes helps nobody. Visitors get a page that says so. |
-| OD5 | May `RL1` use a throwaway VM as large as the real one, on the same kind of disk, for an afternoon? | **Yes.** GitHub's runners can show that a limit works, but not how fast our disk is, and the disk limits need that number. It takes a change on the private side, which is undone afterwards. |
-| OD6 | Does this wait for R8's answer? | **No.** [What carries over](#if-r8-moves-apps-into-vms-of-their-own) is most of it, and the rest is small. |
+| # | Question | Recommendation | Answer |
+|---|---|---|---|
+| OD1 | May the limits of all apps together exceed what the VM has? | **Yes, but not what is promised.** Each app is promised a small share, and the promises must fit. The rest is first come, first served, under a ceiling that protects the system (D1, D4). If all limits had to fit, a handful of idle apps would fill the VM. The price: when many apps are busy at once, one that uses more than its promise can be restarted although it is under its own limit. | Yes |
+| OD2 | Do the defaults change now: 512 MB of memory, one core, 1 GB of data? | **No.** Nothing measured speaks against them. `RL1` and a month of `RL2`'s numbers decide. | As recommended |
+| OD3 | Who changes one app's limits? | **Only the operator**, with a command, up to the worker's maximum. The creator and their agent see the limits and the use, and ask. If creators could raise them, the promise in OD1 would be theirs to spend. | As recommended |
+| OD4 | Is an app stopped if it keeps running into a limit? | **Yes: after ten deaths within an hour it stays down** until its creator deploys, rolls back or starts it. Starting is the most expensive thing an app does, and an app that dies every few minutes helps nobody. Visitors get a page that says so. | Yes, stop it |
+| OD5 | May `RL1` use a throwaway VM as large as the real one, on the same kind of disk, for an afternoon? | **Yes.** GitHub's runners can show that a limit works, but not how fast our disk is, and the disk limits need that number. It takes a change on the private side, which is undone afterwards. | **No.** Only the tests in CI |
+| OD6 | Does this wait for R8's answer? | **No.** [What carries over](#if-r8-moves-apps-into-vms-of-their-own) is most of it, and the rest is small. | As recommended |
 
 ## Decisions
 
@@ -146,7 +147,7 @@ source of the release that `flake.lock` pins, and in a VM.
 | Memory | 512 MB, no swap. `/tmp` (64 MB) counts | Ceilings, D1 | `memory.max` | Holds. App memory counts as `shmem`, so read the total, not `anon` |
 | CPU | 1 core | Weights, D5 | `cpu.max`, `cpu.weight` | Holds. The app sees two CPUs at least, whatever the quota |
 | Processes and threads | 256 in the VM's kernel | The kernel's own maximum is far above the sum | `pids.max` | Holds, but counts gVisor's threads, not the app's processes one to one |
-| Disk speed | Bytes and operations per second: `RL1` | The sum may exceed the disk | `io.max` | Holds for data, which gVisor writes from inside the cgroup. The journal of the file system is shared: `RL1` measures what is left |
+| Disk speed | Bytes and operations per second: a cautious number first, then from `RL2`'s metrics | The sum may exceed the disk | `io.max` | Holds for data, which gVisor writes from inside the cgroup. The journal of the file system is shared: `RL1` measures what is left |
 | Files on disk | 1 GB and 10,000 files plus 100 per MB | D7, and 10 % of the disk kept free | XFS project quota | Holds: the VM's file system refuses the write |
 | Copies and images | D7 | The same | The worker, before each deploy | Not involved |
 | Network speed | 100 Mbit/s each way, `RL1` | What is outside the VM decides | nftables, on the app's bridge | Holds: outside the sandbox. Everything the sandbox sends crosses the bridge |
@@ -244,8 +245,8 @@ case has four steps:
 
 A comparison within one run, a minute apart, holds on a slow or busy runner where
 a fixed number of milliseconds doesn't. If a case still can't tell step 2 from
-step 3 there, it checks the counter and the setting on the runner, and the time
-only in `RL1`'s larger VM. The doc then says so in a dated note.
+step 3 there, it checks the counter and the setting only, and the doc says so in
+a dated note.
 
 ## If R8 moves apps into VMs of their own
 
@@ -264,16 +265,17 @@ not what is promised.
 
 ## Chunks
 
-`RL1` first, because its numbers go into the others. `RL2` next, since what apps
+`RL1` first, because its numbers go into the others: the owner chose that order on
+2026-12-30. `RL2` next, since what apps
 really use takes weeks to collect, and because it brings the slice for each app
 (D2) that `RL3` and `RL4` build on. After it, `RL3` to `RL7` don't need each
 other.
 
 | Chunk | What | Accepted when |
 |---|---|---|
-| `RL1` | **Measure.** The quiet and the loud app, a case for every row of the table, and one run in a VM of the real size (OD5). **A case is merged only together with a limit that passes it**, so it may come with a later chunk. A result that shows a weakness goes where `SECURITY.md` says, not in this repo | The owner has the results: the quiet app alone and beside each load, how fast the disk and its `fsync` are, what the system's services need at the worst moment, and what an idle app takes. This doc has what follows from them, with the date: the numbers marked `RL1`, whether D6's cap is enough despite the shared journal (if not, D6 is revised before `RL4`), and whether D4's promise is right. Nothing ran against the running platform |
+| `RL1` | **Measure.** The quiet and the loud app, a case for every row of the table, run on GitHub's runners (OD5). **A case is merged only together with a limit that passes it**, so it may come with a later chunk. A result that shows a weakness goes where `SECURITY.md` says, not in this repo | The owner has the results: the quiet app alone and beside each load, how much of a disk's speed a writer takes from the others, what the system's services need at the worst moment, and what an idle app takes. This doc has what follows from them, with the date: the numbers marked `RL1`, whether D6's cap is enough despite the shared journal (if not, D6 is revised before `RL4`), and whether D4's promise is right. The disk's own speed isn't among them: D6 starts with a cautious number, and the owner corrects it from `RL2`'s metrics. Nothing ran against the running platform |
 | `RL2` | **A slice for each app** (D2), with today's limits, **and the report**: use, events, metrics, the MCP answers and `instructions.md` | Running apps move into their slice with one restart, and keep their data. For each row of "What happens at a limit" that is enforced by then, the test drives an app into it, and the worker's answer names that limit and no other. An app that wasn't at a limit has no event. A false message printed by an app changes nothing. The events are there after a restart of the worker. The private side accepts the series |
-| `RL3` | **Memory and CPU for all**: the three groups, ceilings, promises, weights. Ten deaths in an hour, if OD4 says yes | Apps that together want more than the ceiling: only one above its promise is ended, and Docker, Caddy, the worker, SSH and a running build aren't. Without the ceiling the control fails. The quiet app keeps to the first goal beside as many busy apps as there are cores, twice over. One app too many is refused with a reason. An app that goes from below its promise to its limit as fast as it can, while no other is above its promise, is the one that is ended |
+| `RL3` | **Memory and CPU for all**: the three groups, ceilings, promises, weights. Ten deaths in an hour (OD4) | Apps that together want more than the ceiling: only one above its promise is ended, and Docker, Caddy, the worker, SSH and a running build aren't. Without the ceiling the control fails. The quiet app keeps to the first goal beside as many busy apps as there are cores, twice over. One app too many is refused with a reason. An app that goes from below its promise to its limit as fast as it can, while no other is above its promise, is the one that is ended |
 | `RL4` | **Disk**: speed, and D7's counting | The first goal while another app writes, syncs and reads as fast as it can, and during a build. An app that has filled everything it may leaves another able to deploy. A failed deploy still gets its data back, with the oldest copies gone |
 | `RL5` | **Network, requests and output** (D8 to D10) | The first goal beside an app that sends, connects, prints or answers slowly without end. The loud app is held at its number, measured from outside it. `isolation.nix` passes unchanged, and a firewall reload keeps both the limits and the connections |
 | `RL6` | **Limits for one app** (D12, D13, OD3) | Changed while the app runs: the same container, the new number in its cgroup and quota. It is still there after a deploy, a rollback, a reboot and `rebuild-all`. Above the maximum, or memory below the use, is refused. An app without an exception follows a new default |
@@ -288,6 +290,5 @@ That is also when `README.md` gets the group or limit it added.
   limits that already.
 - Protection from a flood of visitors. They are signed in and invited, and what is
   in front of the VM is the private side's.
-- The size of the VM and the speed of its disks: the private side's, from `RL1`'s
-  numbers.
+- The size of the VM and the speed of its disks: the private side's.
 - More than one VM, or moving apps between VMs.

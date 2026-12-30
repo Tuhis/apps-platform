@@ -23,7 +23,7 @@ change on the private side".
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started |
-| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Its questions for the owner are open |
+| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Its questions are answered, not started |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | 💡 proposed 2026-12-30 |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
@@ -184,16 +184,15 @@ says what an app may use of everything it shares. Above it stands a ceiling for
 all apps together, which may be less than the sum of their limits: each app is
 promised a small part, and only the promises must fit. A creator's agent can see
 which limit an app hit, and the operator can give one app other limits. It
-starts with measuring, in a throwaway VM.
+starts with measuring, in the tests that CI runs.
 
 **Order**: Needs none of the others. Most of it stays whatever R8 finds, and the
-doc says what doesn't. The private side has to accept a few more metrics, and to
-lend a VM of the real size for the measurements.
+doc says what doesn't. The private side has to accept a few more metrics.
 
 **Acceptance**: [RL1 to RL7](docs/07-resource-limits.md#chunks).
 
 **Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD6,
-are open.
+are answered.
 
 ## R8 — Explore lightweight VMs
 
