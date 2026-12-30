@@ -18,7 +18,7 @@ change on the private side".
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
-| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). Its questions are open, not started |
+| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). Its questions are answered, not started |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
@@ -90,7 +90,8 @@ only those invited to it.
 **Design**: [`docs/02-app-access.md`](docs/02-app-access.md). The access check
 outside the VM also asks whether this person may open this app. The publisher's
 database records who may, and OpenFGA gets a copy. A creator changes it in the
-console, and an agent can only prepare the change. Whoever loses access is refused
+console or through their agent. New apps start as invite-only, and today's become so
+once their authors can share them. Whoever loses access is refused
 from the next request, and the proxy ends connections that are still open.
 
 **Order**: Needs R1 and a change on the private side. Built after R7 and R12's
@@ -99,7 +100,7 @@ changes to the publisher.
 **Acceptance**: [OA1 to OA4](docs/02-app-access.md#chunks).
 
 **Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD7,
-are open.
+are answered.
 
 ## R3 — Creators invite viewers
 
