@@ -184,14 +184,14 @@ its data, but every app gets the same defaults, and they were guesses.
 says what an app may use of everything it shares. Above it stands a ceiling for
 all apps together, which may be less than the sum of their limits: each app is
 promised a small part, and only the promises must fit. A person's apps also share
-limits on memory, CPU and disk space. A creator's agent can see
-which limit an app hit, and the operator can give one app other limits. It
-starts with measuring, in the tests that CI runs.
+limits on memory, CPU and disk space. A creator sees in the console how close an
+app is to its limits, and their agent can see which one it hit. The operator can
+give one app other limits. It starts with measuring, in the tests that CI runs.
 
 **Order**: Needs none of the others. Most of it stays whatever R8 finds, and the
 doc says what doesn't. The private side has to accept a few more metrics.
 
-**Acceptance**: [RL1 to RL7](docs/07-resource-limits.md#chunks).
+**Acceptance**: [RL1 to RL8](docs/07-resource-limits.md#chunks).
 
 **Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD7,
 are answered.

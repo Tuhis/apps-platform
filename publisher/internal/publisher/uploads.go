@@ -36,6 +36,12 @@ func (p *Publisher) newUpload(ctx context.Context, u User, app string, hash []by
 		if a.Stopped {
 			return refuse("the operator has stopped %s. Ask them about it", app)
 		}
+		if err := maxUploaded.allow(ctx, tx, u); err != nil {
+			return err
+		}
+		if err := p.audit(ctx, tx, u, app, maxUploaded.event, "", ""); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO uploads (id, app, token, expires) VALUES ($1, $2, $3, $4)`, id, app, hash, time.Now().Add(life).Unix()); err != nil {
 			return err
 		}
@@ -55,7 +61,7 @@ func (p *Publisher) newUpload(ctx context.Context, u User, app string, hash []by
 		return rows.Err()
 	})
 	if err != nil {
-		return err
+		return p.noted(ctx, u, app, err)
 	}
 	for _, id := range old {
 		os.Remove(p.uploadPath(id))
@@ -186,6 +192,10 @@ type sum struct {
 func (p *Publisher) PutFiles(ctx context.Context, u User, app string, files []File, remove []string, baseVersion int, baseUpload string) (id string, sums []sum, info *archiveInfo, err error) {
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return "", nil, nil, err
+	}
+	// Again in newUpload, where it counts. Here it saves the work.
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return maxUploaded.allow(ctx, tx, u) }); err != nil {
+		return "", nil, nil, p.noted(ctx, u, app, err)
 	}
 	free, err := p.takeSlot(u.ID)
 	if err != nil {

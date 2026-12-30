@@ -24,6 +24,7 @@ var (
 	maxDeployed   = atMost{200, 24 * time.Hour, "deploy.started", "deployments"}
 	maxRolledBack = atMost{50, 24 * time.Hour, "rollback.started", "rollbacks"}
 	maxDownloaded = atMost{20, 24 * time.Hour, "data.downloaded", "data downloads"}
+	maxUploaded   = atMost{100, time.Hour, "upload.started", "uploads"}
 )
 
 // maxUnderWay is how many deployments one person can have at the same time.
@@ -51,8 +52,12 @@ func (m atMost) allow(ctx context.Context, tx *sql.Tx, u User) error {
 		return err
 	}
 	next := time.Unix(oldest, 0).Add(m.in + time.Minute).UTC() // shown without seconds
-	return overLimit(m.what, "that is %d %s in %d hours, which is the most for one person. Don't try again now: the next is possible at %s UTC",
-		m.n, m.what, int(m.in.Hours()), next.Format("2006-01-02 15:04"))
+	in := "an hour"
+	if m.in != time.Hour {
+		in = fmt.Sprintf("%d hours", int(m.in.Hours()))
+	}
+	return overLimit(m.what, "that is %d %s in %s, which is the most for one person. Don't try again now: the next is possible at %s UTC",
+		m.n, m.what, in, next.Format("2006-01-02 15:04"))
 }
 
 // overLimit is a refusal that the operator should hear of.

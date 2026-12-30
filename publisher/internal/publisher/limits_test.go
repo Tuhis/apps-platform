@@ -198,3 +198,22 @@ func TestDataDownloadsPerDay(t *testing.T) {
 		t.Errorf("notifications: %q", got)
 	}
 }
+
+func TestUploadsPerHour(t *testing.T) {
+	e := setup(t)
+	e.publish(anna, "todo") // one upload
+	e.did("upload.started", 98)
+	files := args{"app": "todo", "files": []args{{"path": "Dockerfile", "content": "FROM scratch"}}}
+	last := e.must(anna, "put_files", files)
+	e.refused(anna, "put_files", files, "100 uploads in an hour")
+	e.refused(anna, "prepare_upload", args{"app": "todo"}, "Don't try again now")
+	e.refused(anna, "prepare_upload", args{"app": "todo"}, "Tell the person")
+	if got := e.events("limit"); got != "anna reached a limit: uploads" {
+		t.Errorf("notifications: %q", got)
+	}
+	e.publish(bob, "bobs")
+	// What has arrived can still be deployed.
+	e.must(anna, "deploy", args{"app": "todo", "upload_id": find(t, `upload_id:? (\w+)`, last)})
+	e.age(time.Hour + time.Minute)
+	e.must(anna, "prepare_upload", args{"app": "todo"})
+}
