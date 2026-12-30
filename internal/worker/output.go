@@ -74,8 +74,10 @@ func (d *docker) output(ctx context.Context, name string, after int64, max int) 
 			return nil, false, fmt.Errorf("docker: a line without a time: %.40q", b)
 		}
 		// Docker cuts a long line into pieces of maxLine, all with the time of the
-		// first. Only that one is kept: a time couldn't say which come next.
-		if at.UnixNano() == last {
+		// first, and the other stream's lines can come between them. Only what is
+		// newer than all before it is kept: a time couldn't say which piece comes
+		// next, and must never go back.
+		if at.UnixNano() <= last {
 			continue
 		}
 		last = at.UnixNano()

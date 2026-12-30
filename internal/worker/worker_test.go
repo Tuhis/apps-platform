@@ -457,11 +457,13 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		sec, nano, _ := strings.Cut(r.URL.Query().Get("since"), ".")
 		s, _ := strconv.ParseInt(sec, 10, 64)
 		n, _ := strconv.ParseInt(nano, 10, 64)
+		begun := false // the times aren't checked again after the first that fits
 		for _, l := range d.output {
 			stamp, _, _ := strings.Cut(l, " ")
-			if at, _ := time.Parse(time.RFC3339Nano, stamp); at.Before(time.Unix(s, n)) {
+			if at, _ := time.Parse(time.RFC3339Nano, stamp); !begun && at.Before(time.Unix(s, n)) {
 				continue
 			}
+			begun = true
 			rw.Write(binary.BigEndian.AppendUint32([]byte{1, 0, 0, 0}, uint32(len(l))))
 			io.WriteString(rw, l)
 		}
@@ -608,6 +610,18 @@ func TestOutputIsCollectedOnce(t *testing.T) {
 	}
 	if seen != 100 {
 		t.Fatal(seen)
+	}
+
+	// The pieces of a long line can have the other stream's lines between them.
+	fake.output = []string{stamp(1) + " long", stamp(2) + " other\n", stamp(1) + " rest\n"}
+	a = outputAnswer{}
+	ask(t, w, "/v1/apps/poll/output", 200, &a)
+	if len(a.Lines) != 2 || a.Lines[1].Text != "other" {
+		t.Fatalf("%+v", a.Lines)
+	}
+	ask(t, w, fmt.Sprintf("/v1/apps/poll/output?after=%d", a.Lines[0].Time), 200, &a)
+	if len(a.Lines) != 1 || a.Lines[0].Text != "other" {
+		t.Fatalf("%+v", a.Lines)
 	}
 
 	ask(t, w, "/v1/apps/poll/output?after=-1", 400, nil)
