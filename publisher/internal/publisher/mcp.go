@@ -108,7 +108,10 @@ func (p *Publisher) explain(what string, u User, err error) string {
 	var told *userError
 	if !errors.As(err, &told) {
 		p.log.Error("tool failed", "tool", what, "user", u.ID, "err", err)
-		return "Something went wrong in the publisher. Try again later, and tell the operator if it stays that way."
+		if what == sendFeedback {
+			return "Something went wrong in the publisher, and the note wasn't sent. Tell the person, who can pass it on to the operator."
+		}
+		return "Something went wrong in the publisher. Try again. If it stays that way, call send_feedback."
 	}
 	if err != error(told) { // told() has joined the cause to it
 		p.log.Warn("tool failed", "tool", what, "user", u.ID, "err", err)
