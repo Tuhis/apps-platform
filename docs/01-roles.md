@@ -258,6 +258,11 @@ With the Go SDK that the publisher uses (1.9.1), one receiving middleware can an
 all methods like that, and it sees the identity headers. claude.ai and Claude Desktop
 haven't been tried: RO4.
 
+*Added 2026-12-30, in RO4:* Claude Code 2.1.358 against the real server, signed in as
+someone without a role and then as a viewer: `claude mcp list` shows "Failed to connect"
+with the whole reason. After `admin role … creator` it connected without a new login.
+claude.ai is still to be looked at.
+
 > You are signed in as anna, who can open apps here but not publish them. Ask the
 > operator to make you a creator, then reconnect. Signing in again doesn't help.
 
