@@ -103,7 +103,9 @@ in
           h = c["HostConfig"]
           print(json.dumps(h))
           assert h["Runtime"] == "runsc" and h["ReadonlyRootfs"] and h["CapDrop"] == ["ALL"] and not h["CapAdd"]
-          assert h["Memory"] == h["MemorySwap"] == 512 * 2**20 and h["PidsLimit"] == 256 and h["NanoCpus"] == 10**9
+          assert h["Memory"] == h["MemorySwap"] == 576 * 2**20 and h["PidsLimit"] == 256 and h["NanoCpus"] == 10**9
+          # The limit itself is on its slice. The kernel's is an eighth above it.
+          assert vm.succeed("cat /sys/fs/cgroup/apps.slice/*.slice/*-a1001.slice/memory.high").strip() == str(512 * 2**20)
           assert not h["Privileged"] and "no-new-privileges" in h["SecurityOpt"]
           assert h["PortBindings"] == {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "20001"}]}
           assert {(m["Destination"], m["Source"]) for m in c["Mounts"]} == {("/data", "/appdata/apps/poll/data"), ("/etc/resolv.conf", "/etc/apps/resolv.conf")}
@@ -201,7 +203,7 @@ in
           vm.succeed("dmesg | grep 'fork rejected by pids controller in .*/docker-'")
           client.wait_until_succeeds("curl -sf -H 'Host: evil.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=60)
           client.execute("curl -s -m 20 -H 'Host: evil.apps.tuhis.fi' --data-binary 'x=a; while :; do x=$x$x; done' http://${vm}:8080/cgi-bin/run")
-          vm.succeed("dmesg | grep 'Memory cgroup out of memory'")
+          vm.wait_until_succeeds("grep '\"kind\":\"memory\"' /appdata/apps/evil/events.json", timeout=60)
           serves("poll", "v2")
           vm.succeed("systemctl is-active apps-worker apps-caddy docker")
 

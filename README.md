@@ -63,7 +63,9 @@ for each app inside one for its owner (`slices.go`, `groups.go` and `disk.go` in
 they are. Apps, builds and the system share the memory. When the apps' part is
 nearly full, the worker ends the app furthest above the 128 MB that each is
 promised, and Docker starts it again. An app that dies ten times in an hour stays
-down until it is deployed, rolled back or started. To see what they use:
+down until it is deployed, rolled back or started. If the worker is ever
+put back to a version from before these slices, reboot the VM too: nothing would
+end an app that the kernel slows down. To see what they use:
 
 ```bash
 systemd-cgtop apps.slice

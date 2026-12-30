@@ -39,7 +39,7 @@ func TestOutdatedVersions(t *testing.T) {
 
 func TestOldCopiesGoFirstAndTheNewestStays(t *testing.T) {
 	w, _, _ := testWorker(t, nil)
-	for _, v := range []int{3, 1, 2} { // a rollback makes the copy of an old version the newest
+	for _, v := range []int{3, 2, 1} { // the clock was set back: 2 is the newest
 		os.MkdirAll(w.snapshotDir("poll", v), 0o700)
 		time.Sleep(5 * time.Millisecond)
 	}
@@ -47,13 +47,13 @@ func TestOldCopiesGoFirstAndTheNewestStays(t *testing.T) {
 	script := "#!/bin/sh\necho '#1001001 1228800 0 0 00 [--------]'\n"
 	os.WriteFile(filepath.Join(w.cfg.AppData, "bin/xfs_quota"), []byte(script), 0o755)
 	a := w.appStates()[0]
-	if err := w.trimCopies(t.Context(), &a, Limits{DataMB: 700}); err != nil {
+	if err := w.trimCopies(t.Context(), &a, Limits{DataMB: 700}, 2); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := w.copies("poll"); len(left) != 3 {
 		t.Errorf("under the limit, %v are left", left)
 	}
-	if err := w.trimCopies(t.Context(), &a, Limits{DataMB: 500}); err != nil {
+	if err := w.trimCopies(t.Context(), &a, Limits{DataMB: 500}, 2); err != nil {
 		t.Fatal(err)
 	}
 	if left, _ := w.copies("poll"); !slices.Equal(left, []string{w.snapshotDir("poll", 2)}) {

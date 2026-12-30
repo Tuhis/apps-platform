@@ -20,7 +20,8 @@ import (
 )
 
 // What apps use, and which limits they hit. The numbers come from the VM's
-// kernel, by the app's slice, and from Docker. Nothing here is the app's word.
+// kernel, by the app's slice, and from Docker. Only an exit code is the app's
+// word: an image can have a label that Docker shows instead.
 
 const (
 	keptEvents = 20
@@ -63,6 +64,7 @@ type watched struct {
 	memory, milliCPU int64
 	data             int64
 	explained        time.Time // of the last look that saw the kernel end the app
+	reason           string    // the limit that it was ended for
 }
 
 func (w *Worker) historyFile(app string) string {
@@ -148,6 +150,9 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, now 
 	}
 	u.Slice, u.Seen = a.slice(), fresh
 	kill, own, pids := fresh.Kill > seen.Kill, fresh.OOM > seen.OOM, fresh.PIDs > seen.PIDs
+	if pids {
+		u.add(now, "pids", maxPIDs)
+	}
 	switch {
 	case kill && own:
 		u.add(now, "memory", limits.MemoryMB)
@@ -158,19 +163,23 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, now 
 		u.add(now, "server_memory", 0)
 	}
 	if pids {
-		u.add(now, "pids", maxPIDs)
+		u.ended(now, "pids")
 	}
-	if kill || pids {
-		u.explained = now
+	if kill {
+		u.ended(now, u.Events[max(0, len(u.Events)-1)].Kind)
 	}
 	for _, x := range exits {
 		if x.version != strconv.Itoa(a.Current) {
 			continue // it never got to run: its deployment says why
 		}
-		u.Deaths = append(u.Deaths, now.Unix())
 		// Docker may tell of the end only by the next look.
-		if u.explained.IsZero() || now.Sub(u.explained) > 2*w.cfg.LookEvery.Duration {
+		known := now.Sub(u.explained) <= 2*w.cfg.LookEvery.Duration
+		if !known {
 			u.add(now, "exited", x.code)
+		}
+		// That the server was full isn't the app's mistake.
+		if !known || u.reason != "server_memory" {
+			u.Deaths = append(u.Deaths, now.Unix())
 		}
 	}
 	for len(u.Deaths) > 0 && u.Deaths[0] <= now.Add(-time.Hour).Unix() {
@@ -213,6 +222,10 @@ func (w *Worker) crashing(e *entry) bool {
 	defer w.mu.Unlock()
 	return len(e.use.Deaths) >= maxDeaths && !e.app.Stopped
 }
+
+// ended notes that the kernel or the worker ended the app, and for which limit.
+// Its exit, which Docker tells of later, is then explained.
+func (u *watched) ended(now time.Time, reason string) { u.explained, u.reason = now, reason }
 
 func (u *watched) add(now time.Time, kind string, value int64) {
 	u.Events = append(u.Events, Event{now.Unix(), kind, value})

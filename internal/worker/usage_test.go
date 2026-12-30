@@ -179,7 +179,7 @@ func TestLimitsChangeWithoutARestart(t *testing.T) {
 		t.Errorf("quotas were %s", quotas())
 	}
 	units, _ := os.ReadFile(filepath.Join(w.cfg.AppData, "systemctl"))
-	if !strings.Contains(string(units), "MemoryMax=1000M") {
+	if !strings.Contains(string(units), "MemoryHigh=1000M MemoryMax=1179648000") {
 		t.Errorf("slices: %s", units)
 	}
 	if !strings.Contains(calls, "POST /containers/app-poll/update") || strings.Contains(calls, "/stop") || strings.Contains(calls, "create") {

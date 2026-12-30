@@ -24,15 +24,17 @@ type Worker struct {
 	log    *slog.Logger
 	memory int64 // the VM's
 
-	mu       sync.Mutex // guards what follows, and every App and Deployment
-	apps     map[string]*entry
-	counters map[string]int
-	owners   map[int]OwnerLimits // as told, 0 for a default
-	looked   time.Time           // when use was last read
-	oomSeen  map[string]int64    // by person's group
-	used     map[int]int64       // disk space by project, then
-	trash    map[string]int64    // and of deleted apps by person's group
-	applied  map[string]bool     // slices that this worker has set up
+	mu         sync.Mutex // guards what follows, and every App and Deployment
+	apps       map[string]*entry
+	counters   map[string]int
+	owners     map[int]OwnerLimits // as told, 0 for a default
+	looked     time.Time           // when use was last read
+	oomSeen    map[string]int64    // by person's group
+	used       map[int]int64       // disk space by project, then
+	trash      map[string]int64    // and of deleted apps by person's group
+	applied    map[string]bool     // slices that this worker has set up
+	buildKills int64               // by the kernel, before the build that runs
+	buildFull  bool                // the build that runs was ended for memory
 
 	routeMu sync.Mutex
 	builds  sync.Mutex // one at a time
@@ -541,7 +543,7 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		if err := w.update(e, func(a *App) { a.Pending.Snapshot = true }); err != nil {
 			return err
 		}
-		if err := w.trimCopies(ctx, &a, a.limits(w.cfg.DefaultLimits)); err != nil {
+		if err := w.trimCopies(ctx, &a, a.limits(w.cfg.DefaultLimits), version); err != nil {
 			w.log.Warn("dropping old copies", "app", name, "err", err)
 		}
 		a = w.get(e)
@@ -632,7 +634,7 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 	if err := w.confine(ctx, &a, limits); err != nil {
 		return err
 	}
-	memory := limits.MemoryMB << 20
+	memory := limits.memoryCeiling()
 	err = w.docker.call(ctx, "POST", "/containers/create?name="+name, m{
 		"Image":        v.Image,
 		"Hostname":     a.Name,
@@ -665,6 +667,7 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 
 // waitReady returns when the app answers over HTTP, whatever the answer is.
 func (w *Worker) waitReady(ctx context.Context, a App) error {
+	begun := time.Now()
 	deadline := time.Now().Add(w.cfg.StartTimeout.Duration)
 	client := &http.Client{
 		Timeout:       5 * time.Second,
@@ -685,7 +688,7 @@ func (w *Worker) waitReady(ctx context.Context, a App) error {
 		if err != nil {
 			return err
 		}
-		if c.State.OOMKilled {
+		if c.State.OOMKilled || w.outOfMemory(a.Name, begun) {
 			return fmt.Errorf("the app ran out of memory while starting")
 		}
 		if c.RestartCount > 0 || !c.State.Running {
@@ -704,6 +707,13 @@ func (w *Worker) waitReady(ctx context.Context, a App) error {
 		case <-time.After(300 * time.Millisecond):
 		}
 	}
+}
+
+func (w *Worker) outOfMemory(app string, since time.Time) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	e := w.apps[app]
+	return e != nil && e.use.explained.After(since) && strings.HasSuffix(e.use.reason, "memory")
 }
 
 // prune drops the oldest versions and copies of the data.
@@ -942,6 +952,11 @@ func (w *Worker) Housekeep(ctx context.Context) {
 				w.log.Error("routing", "err", err)
 			}
 			w.emptyTrash()
+			if number64(filepath.Join(w.allDir(), "memory.max")) == 0 {
+				if err := w.divide(ctx); err != nil {
+					w.log.Error("dividing the VM's memory", "err", err)
+				}
+			}
 			w.settleAll(ctx)
 		}
 	}

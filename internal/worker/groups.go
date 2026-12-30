@@ -51,15 +51,19 @@ func totalMemory() (int64, error) {
 func (w *Worker) divide(ctx context.Context) error {
 	all := w.ceiling()
 	if all < 8*w.cfg.Promise {
+		// Nothing new is deployed (roomForOne), but what is there must run.
 		w.log.Error("the VM has too little memory for apps", "left", all, "promise", w.cfg.Promise)
-		all = max(all, w.cfg.Promise)
+		all = 8 * w.cfg.Promise
+	}
+	if err := w.slice(ctx, "system.slice", "CPUWeight=400"); err != nil {
+		return err
 	}
 	if err := w.slice(ctx, allApps, "CPUWeight=100", "IOAccounting=yes",
 		fmt.Sprintf("MemoryHigh=%d", mark(all)), fmt.Sprintf("MemoryMax=%d", all), fmt.Sprintf("MemoryLow=%d", mark(all)), "MemorySwapMax=0"); err != nil {
 		return err
 	}
 	return w.slice(ctx, buildsSlice, append(w.speed(w.cfg.BuildSpeed), "CPUWeight=50", "IOAccounting=yes",
-		fmt.Sprintf("MemoryMax=%d", w.cfg.BuildMemory), "MemorySwapMax=0")...)
+		fmt.Sprintf("MemoryHigh=%d", mark(w.cfg.BuildMemory)), fmt.Sprintf("MemoryMax=%d", w.cfg.BuildMemory), "MemorySwapMax=0")...)
 }
 
 // roomForOne refuses an app whose promised memory isn't there. Call it with
@@ -140,6 +144,18 @@ func nearlyFull(dir string) bool {
 }
 
 func (w *Worker) guard(ctx context.Context) {
+	for _, a := range w.appStates() {
+		if dir := w.sliceDir(&a); nearlyFull(dir) {
+			w.end(ctx, &a, memoryOf(dir), "memory", a.limits(w.cfg.DefaultLimits).MemoryMB)
+		}
+	}
+	if builds := filepath.Join(w.cfg.Cgroups, buildsSlice); nearlyFull(builds) {
+		w.log.Warn("ending a build: it is out of memory")
+		w.mu.Lock()
+		w.buildFull = true
+		w.mu.Unlock()
+		w.kill(ctx, builds)
+	}
 	groups, _ := filepath.Glob(filepath.Join(w.allDir(), "apps-u*.slice"))
 	for _, dir := range groups { // a person's first: that may be enough
 		if nearlyFull(dir) {
@@ -163,43 +179,56 @@ func (w *Worker) relieve(ctx context.Context, group string) {
 		return // the ceiling is behind it
 	}
 	a := states[victim.name]
-	dir := w.sliceDir(&a)
 	kind, value := "server_memory", int64(0)
 	if group != "" {
-		kind = "owner_memory"
+		w.mu.Lock()
+		kind, value = "owner_memory", w.owners[a.Owner].orDefault(w.cfg.DefaultOwner).MemoryMB
+		w.mu.Unlock()
 	}
+	w.end(ctx, &a, victim.used, kind, value)
+}
+
+// end ends an app and notes why. Docker starts it again.
+func (w *Worker) end(ctx context.Context, a *App, used int64, kind string, value int64) {
 	w.mu.Lock()
-	if group != "" {
-		value = w.owners[a.Owner].orDefault(w.cfg.DefaultOwner).MemoryMB
-	}
-	e := w.apps[victim.name]
+	e := w.apps[a.Name]
 	if e != nil {
-		e.use.explained = time.Now()
+		e.use.ended(time.Now(), kind)
 		e.use.add(time.Now(), kind, value)
 	}
 	w.mu.Unlock()
-	w.log.Warn("ending an app: memory is short", "app", a.Name, "used", victim.used, "group", group)
-	// Not through Docker, which wouldn't start it again.
-	for range 30 {
-		pids := processes(dir)
-		if len(pids) == 0 {
-			break
+	w.log.Warn("ending an app: memory is short", "app", a.Name, "used", used, "limit", kind)
+	w.kill(ctx, w.sliceDir(a))
+	if e != nil {
+		w.keepHistory(e)
+	}
+}
+
+// kill ends what runs in a slice, and returns when its memory is back, or
+// something else would be ended for the same shortage. Not through Docker, which
+// wouldn't start the app again.
+func (w *Worker) kill(ctx context.Context, dir string) {
+	ended := map[int]bool{} // what Docker starts meanwhile is left alone
+	for _, pid := range processes(dir) {
+		ended[pid] = true
+	}
+	before := memoryOf(dir)
+	for range 50 {
+		left := 0
+		for _, pid := range processes(dir) {
+			if ended[pid] {
+				syscall.Kill(pid, syscall.SIGKILL)
+				left++
+			}
 		}
-		for _, pid := range pids {
-			syscall.Kill(pid, syscall.SIGKILL)
-		}
-		// Nothing else is chosen before its memory is back.
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(guardEvery):
 		}
-		if memoryOf(dir) < w.cfg.Promise {
-			break // Docker may have started it again
+		if left == 0 && memoryOf(dir) < before/2 {
+			return
 		}
-	}
-	if e != nil {
-		w.keepHistory(e)
 	}
 }
 

@@ -98,7 +98,9 @@ in
           same = container("loud")
           limits("loud", owner=8, limits={"memory_mb": 128, "milli_cpu": 500, "data_mb": 20})
           assert container("loud") == same
-          assert cgroup(1002, "memory.max") == cgroup(1002, "docker-*.scope/memory.max") == str(128 * 2**20)
+          assert cgroup(1002, "memory.high") == str(128 * 2**20)
+          # Somewhat higher, for what waits for the disk.
+          assert cgroup(1002, "memory.max") == cgroup(1002, "docker-*.scope/memory.max") == str(160 * 2**20)
           assert cgroup(1002, "cpu.max") == cgroup(1002, "docker-*.scope/cpu.max") == "50000 100000"
           assert "no space left" in get("loud", "/fill?n=40")
           limits("loud", expect=400, owner=8, limits={"memory_mb": 999999})
@@ -257,10 +259,21 @@ in
 
       with case("disk speed"):
           deploy("disk", 1, "${app}", "?owner=70")
-          order("disk", "/fill?n=300")
-          vm.succeed("sync")
           slice = vm.succeed("ls -d /sys/fs/cgroup/apps.slice/apps-u70.slice/apps-*").split("/")[-1].strip()
           assert len(vm.succeed(f"cat /sys/fs/cgroup/apps.slice/apps-u70.slice/{slice}/io.max").splitlines()) == 2
+          # Three times its memory, faster than its disk speed: what waits for the
+          # disk must slow an app down, not end it.
+          deploy("writer", 1, "${app}", "?owner=71&memory_mb=128")
+          same = container("writer"), container("disk")
+          order("writer", "/fill?n=400")
+          order("disk", "/fill?n=900")
+          for name, size in [("writer", 400), ("disk", 900)]:
+              vm.wait_until_succeeds(f"test $(stat -c %s /appdata/apps/{name}/data/fill) = {size * 2**20}", timeout=300)
+              assert kinds(name) == [], of(usage(), name)
+          assert (container("writer"), container("disk")) == same
+          assert vm.succeed("docker inspect -f '{{.RestartCount}}' app-writer app-disk").split() == ["0", "0"]
+          api("DELETE", "/apps/writer")
+          vm.succeed("sync")
           real = vm.succeed("basename $(readlink -f /dev/disk/by-id/virtio-appdata)").strip()
           number = vm.succeed(f"cat /sys/block/{real}/dev").strip()
 
@@ -281,8 +294,6 @@ in
           alone = probe("quiet", "/sync")
           for path, key, most in [("/write", "wbytes", 10 * 2**20), ("/syncs", "wios", 200), ("/read", "rbytes", 20 * 2**20)]:
               if path == "/read":
-                  # What waits for the disk must slow an app down, not end it.
-                  assert kinds("disk") == [], of(usage(), "disk")
                   # Less memory than the file has, so that it is read from the disk.
                   limits("disk", owner=70, limits={"memory_mb": 128})
               held, quiet = rate(path, key)

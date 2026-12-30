@@ -47,8 +47,14 @@ func TestChooseWhomToEnd(t *testing.T) {
 // Guard ends the app when its owner's group is full of memory that can't be
 // taken back, and not when files fill it.
 func TestGuard(t *testing.T) {
-	for name, files := range map[string]string{"files": "900000000", "the app": "0"} {
-		t.Run(name, func(t *testing.T) {
+	for _, test := range []struct{ name, files, full, want string }{
+		{"files", "900000000", "group", ""},
+		{"files at its own limit", "900000000", "app", ""},
+		{"the group", "0", "group", "owner_memory"},
+		{"its own limit", "0", "app", "memory"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			files := test.files
 			sleep, _ := exec.LookPath("sleep")
 			w, _, _ := testWorker(t, func(a *App) { a.Owner = 7 })
 			app := exec.Command(sleep, "60")
@@ -60,7 +66,11 @@ func TestGuard(t *testing.T) {
 			kernel(t, w, map[string]string{"memory.current": "1000000000\n", "memory.stat": stat})
 			a := w.appStates()[0]
 			for file, body := range map[string]string{"memory.high": "1000000000\n", "memory.current": "1000000001\n", "memory.stat": stat} {
-				os.WriteFile(filepath.Join(w.groupDir(&a), file), []byte(body), 0o600)
+				dir := w.groupDir(&a)
+				if test.full == "app" {
+					dir = w.sliceDir(&a)
+				}
+				os.WriteFile(filepath.Join(dir, file), []byte(body), 0o600)
 			}
 			scope := filepath.Join(w.sliceDir(&a), "docker-1.scope")
 			os.Mkdir(scope, 0o700)
@@ -71,10 +81,10 @@ func TestGuard(t *testing.T) {
 			}()
 			w.guard(t.Context())
 			ended := syscall.Kill(app.Process.Pid, 0) != nil
-			if ended != (files == "0") {
+			if ended != (test.want != "") {
 				t.Errorf("ended: %v", ended)
 			}
-			if got := strings.Join(kinds(w), ","); (got == "owner_memory") != ended {
+			if got := strings.Join(kinds(w), ","); got != test.want {
 				t.Errorf("events are %q", got)
 			}
 		})
@@ -121,6 +131,22 @@ func TestTenDeathsInAnHour(t *testing.T) {
 		die(w, fake, 20, "2")
 		if poll(w).Stopped || len(kinds(w)) != 0 {
 			t.Errorf("%+v %q", poll(w), kinds(w))
+		}
+	})
+	t.Run("because the server was full", func(t *testing.T) {
+		w, fake := begin(t)
+		w.apps["poll"].use.ended(time.Now(), "server_memory")
+		die(w, fake, 20, "1")
+		if poll(w).Stopped || len(kinds(w)) != 0 {
+			t.Errorf("%+v %q", poll(w), kinds(w))
+		}
+	})
+	t.Run("because it was itself", func(t *testing.T) {
+		w, fake := begin(t)
+		w.apps["poll"].use.ended(time.Now(), "memory")
+		die(w, fake, 10, "1")
+		if !poll(w).Crashed {
+			t.Error("not stopped")
 		}
 	})
 	t.Run("ten", func(t *testing.T) {

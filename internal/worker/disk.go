@@ -85,13 +85,15 @@ func (w *Worker) countCopies(ctx context.Context, a *App) error {
 }
 
 // trimCopies drops the oldest copies while they are more than twice the app's
-// data limit, and never the newest.
-func (w *Worker) trimCopies(ctx context.Context, a *App, limit Limits) error {
+// data limit, and never the newest, which is of version keep. It is named and not
+// told by its time, because the clock can be wrong and an undo needs it.
+func (w *Worker) trimCopies(ctx context.Context, a *App, limit Limits, keep int) error {
 	copies, err := w.copies(a.Name)
 	if err != nil {
 		return err
 	}
-	for len(copies) > 1 {
+	copies = slices.DeleteFunc(copies, func(c string) bool { return c == w.snapshotDir(a.Name, keep) })
+	for len(copies) > 0 {
 		used, err := quotaUse(ctx, w.cfg.AppData)
 		if err != nil {
 			return err

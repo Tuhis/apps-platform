@@ -37,6 +37,13 @@ func (w *Worker) allDir() string         { return filepath.Join(w.cfg.Cgroups, a
 func (w *Worker) groupDir(a *App) string { return filepath.Join(w.allDir(), a.group()+".slice") }
 func (w *Worker) sliceDir(a *App) string { return filepath.Join(w.groupDir(a), a.slice()) }
 
+// memoryCeiling is where the kernel ends an app by itself. Its limit is somewhat
+// lower, and there the worker ends it. Between the two the kernel slows it down:
+// memory with what it has written to files, and the disk hasn't taken yet, comes
+// back if the app waits. Without that room, an app that writes faster than its
+// disk speed would be ended for memory.
+func (l Limits) memoryCeiling() int64 { return l.MemoryMB<<20 + max(l.MemoryMB<<17, 32<<20) }
+
 // confine makes the app's slice and sets its limits. They hold at once, also for
 // a container that runs in it. They are lost with a reboot, like the slice.
 func (w *Worker) confine(ctx context.Context, a *App, l Limits) error {
@@ -49,7 +56,7 @@ func (w *Worker) confine(ctx context.Context, a *App, l Limits) error {
 		return err
 	}
 	err := w.slice(ctx, a.slice(), append(w.speed(w.cfg.AppSpeed), "CPUWeight=100", fmt.Sprintf("MemoryLow=%d", w.cfg.Promise),
-		fmt.Sprintf("MemoryMax=%dM", l.MemoryMB), "MemorySwapMax=0",
+		fmt.Sprintf("MemoryHigh=%dM", l.MemoryMB), fmt.Sprintf("MemoryMax=%d", l.memoryCeiling()), "MemorySwapMax=0",
 		fmt.Sprintf("CPUQuota=%.1f%%", float64(l.MilliCPU)/10),
 		fmt.Sprintf("TasksMax=%d", maxPIDs), "IOAccounting=yes")...)
 	if err == nil {
@@ -76,7 +83,7 @@ func (w *Worker) enforce(ctx context.Context, a *App, c *containerInfo) error {
 			return err
 		}
 	}
-	memory, cpu := l.MemoryMB<<20, l.MilliCPU*1e6
+	memory, cpu := l.memoryCeiling(), l.MilliCPU*1e6
 	if c.HostConfig.Memory == memory && c.HostConfig.NanoCpus == cpu {
 		return nil
 	}
@@ -176,6 +183,7 @@ func (w *Worker) confined(a *App, l Limits) bool {
 		return false
 	}
 	cpu, _ := os.ReadFile(filepath.Join(w.sliceDir(a), "cpu.max"))
-	return number64(filepath.Join(w.sliceDir(a), "memory.max")) == l.MemoryMB<<20 &&
+	return number64(filepath.Join(w.sliceDir(a), "memory.max")) == l.memoryCeiling() &&
+		number64(filepath.Join(w.sliceDir(a), "memory.high")) == l.MemoryMB<<20 &&
 		string(cpu) == fmt.Sprintf("%d 100000\n", l.MilliCPU*100)
 }
