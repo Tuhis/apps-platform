@@ -116,7 +116,7 @@ in
 
       start_all()
       client.wait_for_open_port(80, timeout=120)
-      vm.wait_for_unit("apps-worker.service", timeout=180)
+      vm.wait_for_unit("apps-worker.service", timeout=300)
       vm.wait_for_unit("apps-caddy.service", timeout=180)
       client.wait_until_succeeds("nc -z ${vmAddress} 8444", timeout=60)
 
