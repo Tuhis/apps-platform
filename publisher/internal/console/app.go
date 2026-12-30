@@ -27,6 +27,10 @@ type App struct {
 	Help   []string // what to do about them
 	MayAsk bool     // for a higher limit
 
+	Everyone bool     // can open it, and else its author and the guests
+	Guests   []string // names
+	NotYet   string   // whether that isn't in force
+
 	NoSecrets string // why there are none to show, in our words
 	Secrets   []string
 	Fixed     bool // nothing can be changed now, so no links offer it

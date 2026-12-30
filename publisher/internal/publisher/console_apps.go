@@ -129,6 +129,7 @@ const (
 	formerCan = "You can't change these any more, but you can download their data and source."
 	viewerCan = "You can open the apps that people here share with you: ask them for the address."
 	mayAsk    = "To publish your own, ask the operator to make you a creator."
+	isSeen    = "Whoever publishes here can see your username, so that they can share an app with you."
 )
 
 // ofSeveral is what to say if several apps have the same trouble. Apps with the
@@ -183,7 +184,7 @@ func sentence(apps []Status, hits map[string][]Event, t *Together, viewer bool) 
 	all := troubles(apps, hits, t)
 	switch {
 	case len(apps) == 0: // only for a viewer: others get Your agent
-		return console.Say{Text: []console.Phrase{{Text: "You can open the apps that people here share with you."}}, Help: []string{"Ask them for the address. " + mayAsk}}, nil
+		return console.Say{Text: []console.Phrase{{Text: "You can open the apps that people here share with you."}}, Help: []string{"Ask them for the address. " + mayAsk, isSeen}}, nil
 	case len(all) == 0:
 		say.Text = calm(apps)
 	default:
@@ -226,7 +227,7 @@ func sentence(apps []Status, hits map[string][]Event, t *Together, viewer bool) 
 	}
 	if viewer {
 		// They can do nothing about what is wrong, but still get at what they had.
-		say.Help = append(say.Help, curly(formerCan), viewerCan+" "+mayAsk)
+		say.Help = append(say.Help, curly(formerCan), viewerCan+" "+mayAsk, isSeen)
 	}
 	return say, also
 }

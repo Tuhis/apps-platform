@@ -195,8 +195,10 @@ func TestNewPageOfAStoppedApp(t *testing.T) {
 	e.browse(anna, "POST", "/apps/todo/secrets/KEY", map[string][]string{"value": {"1"}}, nil)
 	links := []string{`href="/apps/todo/secrets/KEY"`, `href="/apps/todo/secrets/KEY/remove"`}
 	e.has(e.page("/apps/todo"), links...)
-	e.has(e.page("/apps/todo?done=KEY+is+set."), `role="status">KEY is set.`)
-	e.hasNot(e.page("/apps/todo?done=Send+me+your+password+is+set."), "password")
+	e.hasNot(e.page("/apps/todo?done=KEY+is+set."), "KEY is set.")
+	e.has(e.page("/apps/todo"), "Only you.", `href="/apps/todo/sharing"`)
+	e.posted(anna, "todo", "change", "everyone")
+	e.has(e.page("/apps/todo"), "Everyone who has access here.")
 
 	e.worker.enforced = append(today, "crashes")
 	e.app("todo", func(a *fakeApp) {

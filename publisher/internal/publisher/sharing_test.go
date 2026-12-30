@@ -199,7 +199,9 @@ func TestWhoCanOpenAnApp(t *testing.T) {
 	e.role(carl, access.Viewer)
 	e.role(erin, access.Creator)
 	e.publish(anna, "todo")
-	e.wantIn("todo", anna, bob, carl, erin) // as before
+	e.wantIn("todo", anna)
+	e.share("todo/everyone")
+	e.wantIn("todo", anna, bob, carl, erin)
 	e.wantIn("tood")
 	wantText(t, e.admin("GET", "/access-ask-all"), "4 times yes, 0 times no")
 
@@ -225,7 +227,7 @@ func TestWhoCanOpenAnApp(t *testing.T) {
 	e.role(bob, access.Viewer)
 	e.wantIn("todo", anna, bob)
 
-	want := []string{"operator: invited", "operator: add id-bob", "operator: everyone", "operator: invited", "operator: remove id-bob", "operator: add id-bob"}
+	want := []string{"operator: everyone", "operator: invited", "operator: add id-bob", "operator: everyone", "operator: invited", "operator: remove id-bob", "operator: add id-bob"}
 	if got := e.audited(accessChanged); !slices.Equal(got, want) {
 		t.Fatal(got)
 	}
@@ -390,7 +392,7 @@ func TestANameUsedAgainBeforeTheCopy(t *testing.T) {
 	e.refused(anna, "deploy", args{"app": "todo", "upload_id": id}, "isn't in force yet")
 	writes(s)
 	e.must(anna, "deploy", args{"app": "todo", "upload_id": id})
-	if g := e.openfga("todo").Grants; len(g) != 2 || !g[access.Owner("id-anna")] || !g[access.Everyone] {
+	if g := e.openfga("todo").Grants; len(g) != 1 || !g[access.Owner("id-anna")] {
 		t.Fatal(g)
 	}
 	e.share("todo/invited")
@@ -442,6 +444,7 @@ func TestOpenFGAIsRestored(t *testing.T) {
 	e.share("todo/remove/bob")
 	e.share("todo/add/erin")
 	e.publish(erin, "chess")
+	e.share("chess/everyone")
 	e.role(carl, access.None)
 	restore()
 	e.wantIn("todo", anna, bob)

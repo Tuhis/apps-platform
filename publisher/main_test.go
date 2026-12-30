@@ -30,6 +30,7 @@ func TestAdminCommands(t *testing.T) {
 		"admin access-compare give todo":      "POST /access-compare/give/todo",
 		"admin access-compare drop todo anna": "POST /access-compare/drop/todo/anna",
 		"admin access-ask-all":                "GET /access-ask-all",
+		"admin access-close-all":              "POST /access-close-all",
 
 		"admin access":              "",
 		"admin access-compare give": "",

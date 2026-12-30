@@ -70,7 +70,7 @@ const (
 	saysLater  = "Access can't be checked right now. Try again in a few minutes. Signing in again doesn't help."
 )
 
-func (e *env) tools() []string {
+func (e *env) listTools() []*mcp.Tool {
 	e.t.Helper()
 	c := mcp.NewClient(&mcp.Implementation{Name: "test", Version: "1"}, nil)
 	s, err := c.Connect(e.t.Context(), &mcp.StreamableClientTransport{Endpoint: e.url + "/mcp", HTTPClient: &http.Client{Transport: anna}, DisableStandaloneSSE: true}, nil)
@@ -82,8 +82,13 @@ func (e *env) tools() []string {
 	if err != nil {
 		e.t.Fatal(err)
 	}
+	return list.Tools
+}
+
+func (e *env) tools() []string {
+	e.t.Helper()
 	var names []string
-	for _, t := range list.Tools {
+	for _, t := range e.listTools() {
 		names = append(names, t.Name)
 	}
 	if len(names) < 12 {

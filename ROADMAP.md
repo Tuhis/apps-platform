@@ -18,7 +18,7 @@ change on the private side".
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
-| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA3` are built, `OA4` is not. Left: checks in production |
+| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA4` are built. Left: closing today's apps, and checks in production |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). Its questions are answered, not started |
 | R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` are built, the rest is under way |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
@@ -99,10 +99,11 @@ changes to the publisher.
 
 **Acceptance**: [OA1 to OA4](docs/02-app-access.md#chunks).
 
-**Status**: 🔧 `OA1` is done: the comparison found no difference in production on 2026-12-31.
-`OA2` is built, and `OA3`'s limit is in the proxy. Left of them, in production: the canary's
-third visitor is refused and that alert has gone off once on purpose, and a WebSocket ends
-after an hour. `OA4` isn't built.
+**Status**: 🔧 `OA1` and `OA2` are done, checked in production on 2026-12-31: the comparison
+found no difference, the canary's third visitor is refused, and that alert has gone off once on
+purpose. `OA3`'s limit is in the proxy, and `OA4` is built. Left: the trial with a real agent,
+closing today's apps once their authors know, and in production: a WebSocket ends after an
+hour, and an app is shared and unshared.
 
 ## R3 — Creators invite viewers
 
