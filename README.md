@@ -108,7 +108,12 @@ The operator's commands run in the publisher's container:
 /publisher admin stop <app>      # until release: the author can't start or change it
 /publisher admin release <app>
 /publisher admin delete <app>
+/publisher admin rebuild-all     # after losing the VM's disk
 ```
+
+`rebuild-all` deploys the live version of every app that the worker no longer
+has, one after another, and can be repeated. The apps' data and secrets were
+only on that disk: apps start empty, and it lists the secrets to set again.
 
 ```bash
 cd publisher && go test ./...

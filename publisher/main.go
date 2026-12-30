@@ -43,10 +43,12 @@ func admin(args []string) error {
 	switch {
 	case len(args) == 2 && args[0] == "admin" && args[1] == "list":
 		method, path = http.MethodGet, "/list"
+	case len(args) == 2 && args[0] == "admin" && args[1] == "rebuild-all":
+		path = "/rebuild-all"
 	case len(args) == 3 && args[0] == "admin" && (args[1] == "stop" || args[1] == "release" || args[1] == "delete"):
 		path = "/" + args[1] + "/" + url.PathEscape(args[2])
 	default:
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app>")
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all")
 	}
 	req, err := http.NewRequest(method, "http://"+adminListen+path, nil)
 	if err != nil {
@@ -57,15 +59,13 @@ func admin(args []string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return err
-	}
 	if resp.StatusCode != http.StatusOK {
-		return errors.New(strings.TrimSpace(string(b)))
+		b, err := io.ReadAll(resp.Body)
+		return errors.Join(errors.New(strings.TrimSpace(string(b))), err)
 	}
-	fmt.Print(string(b))
-	return nil
+	// As it comes: a rebuild takes a while.
+	_, err = io.Copy(os.Stdout, resp.Body)
+	return err
 }
 
 func run(log *slog.Logger) error {

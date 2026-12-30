@@ -60,6 +60,8 @@ type Publisher struct {
 	running   sync.WaitGroup // deployments being followed
 	workerUp  atomic.Bool
 
+	rebuilding sync.Mutex
+
 	logBudgets  map[[2]string]logBudget // by app and service, of CollectLogs alone
 	logsAt      atomic.Int64            // when it last got lines from every source, in Unix seconds
 	logsDropped atomic.Int64
