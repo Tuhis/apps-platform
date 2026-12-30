@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
 // looks at an app's page like its creator.
@@ -16,7 +18,12 @@ func (e *env) page(path string) string {
 	if status != 200 {
 		e.t.Fatal(path, status, text)
 	}
-	if strings.Contains(text, "<script") || strings.Contains(text, "style=") || strings.Contains(text, "ZgotmplZ") {
+	// The only script is ours, and only on the new page.
+	rest := text
+	if e.p.cfg.NewConsole != "" {
+		rest = strings.Replace(text, `<script type="module" src="`+console.Asset("console.js")+`"></script>`, "", 1)
+	}
+	if strings.Contains(rest, "<script") || strings.Contains(text, "style=") || strings.Contains(text, "ZgotmplZ") {
 		e.t.Fatal("the policy forbids this, or the template refused it: ", text)
 	}
 	return text

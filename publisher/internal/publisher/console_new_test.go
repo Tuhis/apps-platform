@@ -73,7 +73,7 @@ func TestNewConsoleIsForThoseNamed(t *testing.T) {
 var fillIn = strings.NewReplacer("{$}", "", "{app}", "todo", "{version}", "1", "{name}", "KEY")
 
 // onlyNew are the routes that today's console doesn't have.
-var onlyNew = regexp.MustCompile(`/(start|go-back|delete|saved|removed|remove)$`)
+var onlyNew = regexp.MustCompile(`/(start|go-back|delete|saved|removed|remove|state)$`)
 
 func TestEveryRouteNeedsALogin(t *testing.T) {
 	eachConsole(t, func(t *testing.T, e *env) {

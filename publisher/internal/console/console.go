@@ -36,6 +36,16 @@ type Frame struct {
 	Viewer   bool   // has nothing to connect
 	Operator bool   // gets the third entry
 	Bare     bool   // no menu
+	Follow   Follow // or nothing
+}
+
+// Follow is for a page that loads again when something on it has changed. The
+// script asks the address, and State is what that answers as long as the page
+// is true.
+type Follow struct {
+	Address string
+	State   string
+	Busy    bool // something is under way, so ask often
 }
 
 func (f *Frame) frame() *Frame { return f }
@@ -61,11 +71,15 @@ type Page interface {
 	template() string
 }
 
-// policy is the same for every page but for scripts, which none has yet.
 const policy = "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
 
 // Policy is the content policy that the page has to be sent with.
-func Policy(Page) string { return policy }
+func Policy(p Page) string {
+	if p.Scripts() {
+		return policy + "; script-src 'self'; connect-src 'self'"
+	}
+	return policy
+}
 
 // Render draws a page.
 func Render(p Page) ([]byte, error) {

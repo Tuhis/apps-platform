@@ -25,12 +25,21 @@ func render(t *testing.T, p console.Page) string {
 
 const quiet = "default-src 'none'; style-src 'self'; font-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'; require-trusted-types-for 'script'; trusted-types 'none'"
 
+var ourScript = `<script type="module" src="` + console.Asset("console.js") + `"></script>`
+
 func TestEveryPageHasItsPolicy(t *testing.T) {
 	for _, s := range sample.All() {
-		if got := console.Policy(s.Page); got != quiet {
+		text, want := render(t, s.Page), quiet
+		if s.Page.Scripts() {
+			want += "; script-src 'self'; connect-src 'self'"
+			if strings.Count(text, ourScript) != 1 {
+				t.Errorf("%s: doesn't load the script once", s.Name)
+			}
+			text = strings.Replace(text, ourScript, "", 1)
+		}
+		if got := console.Policy(s.Page); got != want {
 			t.Errorf("%s: %s", s.Name, got)
 		}
-		text := render(t, s.Page)
 		for _, never := range []string{" style=", "<style", "<script", "http-equiv", "ZgotmplZ"} {
 			if strings.Contains(text, never) {
 				t.Errorf("%s has %q", s.Name, never)
@@ -98,7 +107,7 @@ func TestHostileTextIsText(t *testing.T) {
 	for _, s := range sample.All() {
 		page := deepCopy(reflect.ValueOf(s.Page)).Interface().(console.Page)
 		fill(reflect.ValueOf(page).Elem(), sample.Awful)
-		text := render(t, page)
+		text := strings.Replace(render(t, page), ourScript, "", 1)
 		if strings.ContainsAny(text, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") {
 			t.Errorf("%s: a name can turn the words after it around", s.Name)
 		}
@@ -128,6 +137,23 @@ func get(t *testing.T, path string) (*http.Response, []byte) {
 	return rw.Result(), b
 }
 
+// Only a page that may load the script says what to follow.
+func TestFollowing(t *testing.T) {
+	f := console.Frame{Follow: console.Follow{Address: "/state", State: "0123", Busy: true}}
+	if text := render(t, &console.Tryout{Frame: f}); !strings.Contains(text, `data-follow="/state" data-state="0123" data-busy>`) {
+		t.Error(text)
+	}
+	f.Follow.Busy = false
+	if text := render(t, &console.Tryout{Frame: f}); !strings.Contains(text, `data-state="0123">`) {
+		t.Error(text)
+	}
+	for _, p := range []console.Page{&console.Tryout{}, &console.Secret{Frame: f}} {
+		if text := render(t, p); strings.Contains(text, "data-follow") {
+			t.Error(text)
+		}
+	}
+}
+
 func TestAssets(t *testing.T) {
 	path := console.Asset("console.css")
 	resp, css := get(t, path)
@@ -137,6 +163,9 @@ func TestAssets(t *testing.T) {
 	// A page of another release still gets its files, but nobody keeps them.
 	resp, other := get(t, "/assets/0123456789abcdef/console.css")
 	if resp.StatusCode != 200 || resp.Header.Get("Cache-Control") != "no-store" || !bytes.Equal(css, other) {
+		t.Fatal(resp.StatusCode, resp.Header)
+	}
+	if resp, _ := get(t, console.Asset("console.js")); resp.StatusCode != 200 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/javascript") {
 		t.Fatal(resp.StatusCode, resp.Header)
 	}
 	for _, m := range regexp.MustCompile(`url\(([^)]*)\)`).FindAllSubmatch(css, -1) {

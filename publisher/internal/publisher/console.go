@@ -178,6 +178,8 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		patterns = append(patterns, pattern)
 		mux.HandleFunc(pattern, answer(q, f))
 	}
+	newer(access.OpenApps, "GET /state", p.newState)
+	newer(access.OpenApps, "GET /apps/{app}/state", p.newState)
 	newer(access.Publish, "POST /apps/{app}/start", p.startPage)
 	newer(access.Publish, "GET /apps/{app}/versions/{version}/go-back", p.goBackPage)
 	newer(access.Publish, "POST /apps/{app}/versions/{version}/go-back", p.goBackPage)

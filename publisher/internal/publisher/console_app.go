@@ -18,6 +18,9 @@ func (p *Publisher) newAppPage(rw http.ResponseWriter, r *http.Request, u User, 
 	if err != nil {
 		return err
 	}
+	if f.Follow, err = p.following(r.Context(), "/apps/"+url.PathEscape(d.Name)+"/state", []Status{d.Status}); err != nil {
+		return err
+	}
 	lastDay, err := p.hitsSince(r.Context(), d.Name, time.Now().Add(-24*time.Hour).Unix())
 	if err != nil {
 		return err

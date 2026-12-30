@@ -33,7 +33,7 @@ func (e *env) post(who as, path string, form url.Values) (*http.Response, string
 func TestNewAddressesDontExistToday(t *testing.T) {
 	e := setup(t)
 	e.publish(anna, "todo")
-	newOnes := []string{"/apps/todo/secrets/KEY/saved", "/apps/todo/secrets/KEY/removed", "/apps/todo/secrets/KEY/remove"}
+	newOnes := []string{"/apps/todo/secrets/KEY/saved", "/apps/todo/secrets/KEY/removed", "/apps/todo/secrets/KEY/remove", "/state", "/apps/todo/state"}
 	for _, setting := range []string{"", "id-bob"} {
 		e.p.cfg.NewConsole = setting
 		for _, who := range []as{anna, {id: "id-stranger", name: "stranger"}} {

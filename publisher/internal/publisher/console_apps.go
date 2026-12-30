@@ -23,6 +23,9 @@ func (p *Publisher) newApps(rw http.ResponseWriter, r *http.Request, u User) err
 	if err != nil {
 		return err
 	}
+	if f.Follow, err = p.following(r.Context(), "/state", apps); err != nil {
+		return err
+	}
 	if len(apps) == 0 && !f.Viewer {
 		p.show(rw, http.StatusOK, &console.Connect{Frame: f})
 		return nil
