@@ -125,6 +125,8 @@ func command(args []string) (method, path string) {
 		for _, a := range args[2:] {
 			path += "/" + url.PathEscape(a)
 		}
+	case len(args) == 4 && args[0] == "admin" && args[1] == "operator":
+		path = "/operator/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
 	case len(args) >= 3 && args[0] == "admin" && args[1] == "limits":
 		path = limitsPath(args[2:])
 	}
@@ -135,7 +137,7 @@ func command(args []string) (method, path string) {
 func admin(args []string) error {
 	method, path := command(args)
 	if path == "" {
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <username or ID> creator|viewer|none | access-init | feedback | feedback-delete <note> |\n" +
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <username or ID> creator|viewer|none | operator <username or ID> on|off | access-init | feedback | feedback-delete <note> |\n" +
 			"  access <app> [everyone | invited | add <who> | remove <who>] | access-compare [give <app> [<who>] | drop <app> [<who>]] | access-ask-all |\n" +
 			"  limits <app> [default | memory=<MB> cpu=<thousandths of a core> data=<MB>] |\n" +
 			"  limits --user <username or ID> [default | memory=<MB> disk=<MB>]")

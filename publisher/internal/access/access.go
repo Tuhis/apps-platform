@@ -32,6 +32,7 @@ type Question string
 const (
 	Publish  Question = "can_publish"
 	OpenApps Question = "can_open_apps"
+	Operate  Question = "can_operate"
 )
 
 type Role string
@@ -41,6 +42,9 @@ const (
 	Viewer  Role = "viewer"
 	Creator Role = "creator"
 )
+
+// operator is no role: who has it also is a creator or a viewer, or neither.
+const operator = "operator"
 
 const platform = "platform:apps"
 
@@ -208,33 +212,75 @@ func (c *Client) SetRole(ctx context.Context, user string, r Role) error {
 	if writes == nil && r != None {
 		return fmt.Errorf("there is no role %q", r)
 	}
+	return c.write(ctx, writes, deletes)
+}
+
+// SetOperator makes someone an operator, or no longer one. It can be repeated.
+func (c *Client) SetOperator(ctx context.Context, user string, on bool) error {
+	if !UserID.MatchString(user) {
+		return errors.New("not a user's ID")
+	}
+	t := []tuple{{"user:" + user, operator, platform}}
+	if on {
+		return c.write(ctx, t, nil)
+	}
+	return c.write(ctx, nil, t)
+}
+
+// write makes all changes or none. What is so already doesn't matter.
+func (c *Client) write(ctx context.Context, writes, deletes []tuple) error {
 	at, err := c.find(ctx)
 	if err != nil {
 		return err
 	}
-	body := map[string]any{"authorization_model_id": at.model,
-		"deletes": map[string]any{"tuple_keys": deletes, "on_missing": "ignore"}}
+	body := map[string]any{"authorization_model_id": at.model}
+	if deletes != nil {
+		body["deletes"] = map[string]any{"tuple_keys": deletes, "on_missing": "ignore"}
+	}
 	if writes != nil {
 		body["writes"] = map[string]any{"tuple_keys": writes, "on_duplicate": "ignore"}
 	}
 	return c.call(ctx, http.MethodPost, "/stores/"+at.store+"/write", body, nil)
 }
 
-// Roles returns everyone who has a role. It is for showing to the operator:
-// what someone may do is for May to say.
+// Standing is who has what. It is for showing to the operator: what someone may
+// do is for May to say.
+type Standing struct {
+	Roles     map[string]Role
+	Operators map[string]bool
+}
+
+// Knows says whether someone has anything.
+func (s *Standing) Knows(user string) bool { return s.Operators[user] || s.Roles[user] != "" }
+
+// Roles returns everyone who has a role.
 func (c *Client) Roles(ctx context.Context) (map[string]Role, error) {
-	all := map[string]Role{}
-	if err := c.read(ctx, map[string]string{"object": platform}, func(t tuple) { addRole(all, t) }); err != nil {
+	s, err := c.Standing(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.Roles, nil
+}
+
+func newStanding() *Standing {
+	return &Standing{Roles: map[string]Role{}, Operators: map[string]bool{}}
+}
+
+func (c *Client) Standing(ctx context.Context) (*Standing, error) {
+	all := newStanding()
+	if err := c.read(ctx, map[string]string{"object": platform}, func(t tuple) { all.add(t) }); err != nil {
 		return nil, err
 	}
 	return all, nil
 }
 
-func addRole(all map[string]Role, t tuple) {
+func (s *Standing) add(t tuple) {
 	user, role := strings.TrimPrefix(t.User, "user:"), Role(t.Relation)
 	// Another relation is a later release's, and no role.
-	if role == Creator || role == Viewer && all[user] != Creator {
-		all[user] = role
+	if role == Creator || role == Viewer && s.Roles[user] != Creator {
+		s.Roles[user] = role
+	} else if role == operator {
+		s.Operators[user] = true
 	}
 }
 

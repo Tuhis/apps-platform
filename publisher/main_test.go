@@ -11,6 +11,8 @@ func TestAdminCommands(t *testing.T) {
 		"admin stop todo":     "POST /stop/todo",
 		"admin role a/b none": "POST /role/a%2Fb/none",
 		"admin feedback":      "GET /feedback",
+		"admin operator a on": "POST /operator/a/on",
+		"admin operator a":    "",
 
 		"admin limits todo":                              "POST /limits?app=todo",
 		"admin limits todo memory=1024 data=5120":        "POST /limits?app=todo&set=memory%3D1024&set=data%3D5120",

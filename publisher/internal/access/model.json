@@ -8,12 +8,15 @@
         "creator": {"this": {}},
         "viewer": {"union": {"child": [{"this": {}}, {"computedUserset": {"relation": "creator"}}]}},
         "can_publish": {"computedUserset": {"relation": "creator"}},
-        "can_open_apps": {"computedUserset": {"relation": "viewer"}}
+        "can_open_apps": {"computedUserset": {"relation": "viewer"}},
+        "operator": {"this": {}},
+        "can_operate": {"computedUserset": {"relation": "operator"}}
       },
       "metadata": {
         "relations": {
           "creator": {"directly_related_user_types": [{"type": "user"}]},
-          "viewer": {"directly_related_user_types": [{"type": "user"}]}
+          "viewer": {"directly_related_user_types": [{"type": "user"}]},
+          "operator": {"directly_related_user_types": [{"type": "user"}]}
         }
       }
     },
