@@ -433,7 +433,7 @@ in
           alarm("program", "^/run/evil$")
           # gVisor's own filter ends it, and Docker starts the app again.
           vm.succeed(f"${forbidden}/bin/forbidden {sandbox}")
-          alarm("killed", "runsc")
+          alarm("killed", "gvisor")
           client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=60)
     '';
 }

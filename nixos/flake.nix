@@ -80,6 +80,7 @@
         system = apps.config.system.build.toplevel;
         isolation = pkgs.testers.runNixOSTest ./tests/isolation.nix;
         worker = pkgs.testers.runNixOSTest ./tests/worker.nix;
+        cost = pkgs.testers.runNixOSTest ./tests/cost.nix;
         limits = pkgs.testers.runNixOSTest ./tests/limits.nix;
       };
     };

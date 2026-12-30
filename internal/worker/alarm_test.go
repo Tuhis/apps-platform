@@ -28,7 +28,7 @@ func said(transport, kind, text string) *auditEntry {
 }
 
 func TestAlarmRules(t *testing.T) {
-	parents := map[string]string{"1": store + "systemd", "2": store + ".runsc-wrapped", "3": store + "containerd-shim-runc-v2", "4": store + "bash"}
+	parents := map[string]string{"1": store + "systemd", "2": store + ".runsc-wrapped", "3": store + "containerd-shim-runc-v2", "4": store + "bash", "5": store + "gvisor-bin/gvisor_sentry"}
 	for name, c := range map[string]struct {
 		e    *auditEntry
 		want string // the kind and the program
@@ -43,6 +43,10 @@ func TestAlarmRules(t *testing.T) {
 		"the same below gVisor":            {started("9", "2", "30001", `"x"`, `"/build/worker.test"`), "program /build/worker.test"},
 		"an ordinary user":                 {started("9", "4", "1000", `"x"`, `"/home/x"`), "program /home/x"},
 		"gVisor's script":                  {started("9", "3", "0", `"runsc"`, `"`+store+`bash"`), ""},
+		"gVisor's script, as a copy":       {started("9", "3", "0", `"runsc.370XKJX28"`, `"`+store+`bash"`), ""},
+		"what gVisor brings along":         {started("9", "2", "0", `"gvisor_sentry"`, `"`+store+`gvisor-bin/gvisor_sentry"`), ""},
+		"a shell below its sandbox":        {started("9", "5", "0", `"sh"`, `"`+store+`bash"`), "program " + store + "bash"},
+		"the same from elsewhere":          {started("9", "5", "0", `"x"`, `"/tmp/gvisor-bin/x"`), "program /tmp/gvisor-bin/x"},
 		"gVisor":                           {started("9", "4", "0", `"runsc"`, `"`+store+`.runsc-wrapped"`), ""},
 		"gVisor by itself":                 {started("9", "2", "0", `"exe"`, `"`+store+`.runsc-wrapped"`), ""},
 		"the shim by itself":               {started("9", "3", "0", `"containerd-shim"`, `"`+store+`containerd-shim-runc-v2"`), ""},

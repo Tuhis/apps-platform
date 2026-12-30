@@ -69,11 +69,11 @@ const (
 // parent can be gone by the time that its child is looked at.
 type judge struct {
 	parent func(pid string) string // its program, or "" if it is gone
-	runsc  map[string]bool
+	gvisor map[string]bool
 }
 
 func newJudge() *judge {
-	return &judge{runsc: map[string]bool{}, parent: func(pid string) string {
+	return &judge{gvisor: map[string]bool{}, parent: func(pid string) string {
 		exe, _ := os.Readlink("/proc/" + pid + "/exe")
 		return exe
 	}}
@@ -101,26 +101,27 @@ func (j *judge) look(e *auditEntry) *alarmLine {
 	}
 	exe, pid := f["exe"], f["pid"]
 	parent := j.parent(f["ppid"])
-	if parent == "" && j.runsc[f["ppid"]] {
+	if parent == "" && j.gvisor[f["ppid"]] {
 		parent = "runsc"
 	}
-	if isRunsc(exe) {
-		if len(j.runsc) > 10000 {
-			clear(j.runsc)
+	if isGVisor(exe) {
+		if len(j.gvisor) > 10000 {
+			clear(j.gvisor)
 		}
-		j.runsc[pid] = true
+		j.gvisor[pid] = true
 		if inStore(exe) {
 			return nil
 		}
 	} else {
-		delete(j.runsc, pid)
+		delete(j.gvisor, pid)
 	}
-	fromRunsc, fromShim := isRunsc(parent), strings.HasPrefix(program(parent), "containerd-shim")
+	fromGVisor, fromShim := isGVisor(parent), strings.HasPrefix(program(parent), "containerd-shim")
 	switch {
-	case !inStore(exe) && (fromRunsc || fromShim || !nixBuilder.MatchString(f["uid"])):
-	case fromRunsc:
-	// It starts gVisor by a script, which is what bash runs then.
-	case fromShim && !(program(exe) == "bash" && f["comm"] == "runsc") && !strings.HasPrefix(program(exe), "containerd-shim"):
+	case !inStore(exe) && (fromGVisor || fromShim || !nixBuilder.MatchString(f["uid"])):
+	case fromGVisor:
+	// It starts gVisor by a script, which is what bash runs then. Docker copies it
+	// under a name with random letters at the end.
+	case fromShim && !(program(exe) == "bash" && scriptRE.MatchString(f["comm"])) && !strings.HasPrefix(program(exe), "containerd-shim"):
 	default:
 		return nil
 	}
@@ -137,7 +138,13 @@ func program(exe string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(name, "."), "-wrapped")
 }
 
-func isRunsc(exe string) bool { return program(exe) == "runsc" }
+// isGVisor is true for runsc and for what it brings along. The program that
+// runs an app is one of those.
+func isGVisor(exe string) bool {
+	return program(exe) == "runsc" || filepath.Base(filepath.Dir(exe)) == "gvisor-bin"
+}
+
+var scriptRE = regexp.MustCompile(`^runsc(\.[0-9A-Za-z]+)?$`)
 
 // auditFields reads "a=1 comm=\"x\" exe=2F62696E". The kernel writes what a
 // process chose either in quotes or, if it has a quote, a space or a control
