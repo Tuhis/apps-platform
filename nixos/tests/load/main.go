@@ -78,9 +78,35 @@ func serve() {
 		return "forked"
 	})
 	order("/fill", func(r *http.Request) any { return write("/data/fill", make([]byte, 1<<20), n(r), true) })
+	order("/write", func(r *http.Request) any { // files of 32 MB, synced, for n seconds
+		go forSeconds(n(r), func() { write("/data/big", make([]byte, 1<<20), 32, true) })
+		return "writing"
+	})
+	order("/syncs", func(r *http.Request) any { // small ones, by 8 at a time
+		for i := range 8 {
+			go forSeconds(n(r), func() { write(fmt.Sprint("/data/small", i), make([]byte, 4096), 1, true) })
+		}
+		return "syncing"
+	})
+	order("/read", func(r *http.Request) any { // what /fill wrote: more than fits in its memory
+		go forSeconds(n(r), func() {
+			f, err := os.Open("/data/fill")
+			if err == nil {
+				io.CopyBuffer(struct{ io.Writer }{io.Discard}, struct{ io.Reader }{f}, make([]byte, 1<<20))
+				f.Close()
+			}
+		})
+		return "reading"
+	})
 	order("/exit", func(r *http.Request) any { os.Exit(n(r)); return nil })
 	order("/print", func(r *http.Request) any { fmt.Println(r.FormValue("text")); return "printed" })
 	fmt.Println(http.ListenAndServe(":8080", nil))
+}
+
+func forSeconds(n int, f func()) {
+	for t := time.Now(); time.Since(t) < time.Duration(n)*time.Second; {
+		f()
+	}
 }
 
 func write(name string, b []byte, times int, sync bool) error {

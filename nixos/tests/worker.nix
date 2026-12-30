@@ -84,6 +84,8 @@ in
       '';
     in
     ''
+      import re
+
       ${prelude nodes}
       with subtest("only the publisher's certificate gets in"):
           assert api("GET", "/apps") == {"apps": []}

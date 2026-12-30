@@ -121,7 +121,7 @@ func (w *Worker) create(ctx context.Context, a *App, limits Limits) error {
 	if err := os.Chmod(data, 0o777); err != nil {
 		return err
 	}
-	if err := w.quota(ctx, fmt.Sprintf("project -s -p %s %d", data, a.Project)); err != nil {
+	if err := w.assign(ctx, data, a.Project); err != nil {
 		return err
 	}
 	return w.applyQuota(ctx, a, limits)
@@ -186,6 +186,13 @@ func clone(ctx context.Context, from, to string) error {
 func (w *Worker) snapshot(ctx context.Context, a *App, version int) error {
 	dir := w.snapshotDir(a.Name, version)
 	if err := os.RemoveAll(dir); err != nil {
+		return err
+	}
+	// Counted, but not limited: a copy that can't be made would stop a deploy.
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	if err := w.assign(ctx, dir, copiesTop+a.Project); err != nil {
 		return err
 	}
 	return clone(ctx, w.dataDir(a.Name), dir)

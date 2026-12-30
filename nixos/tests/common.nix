@@ -50,6 +50,13 @@ in
       BuildDisk = 512 * 1024 * 1024;
       BuildMemory = 1024 * 1024 * 1024;
       SystemMemory = 1024 * 1024 * 1024;
+      # So low that any runner's disk is faster.
+      AppSpeed = {
+        ReadBytes = 20 * 1024 * 1024;
+        WriteBytes = 10 * 1024 * 1024;
+        ReadOps = 1000;
+        WriteOps = 200;
+      };
     };
     networking.interfaces.eth1.ipv4.addresses = [
       {
@@ -104,7 +111,7 @@ in
       vmAddress = nodes.vm.networking.primaryIPAddress;
     in
     ''
-      import json, re, shlex, time
+      import json, shlex, time
 
       start_all()
       client.wait_for_open_port(80, timeout=120)

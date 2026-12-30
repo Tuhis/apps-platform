@@ -70,6 +70,21 @@ let
       memory_mb = 8192;
       disk_mb = 61440;
     };
+    AppImages = 3072 * mib;
+    # In a second, on each of the two disks. Cautious, until the metrics say what
+    # apps need and the disks can do.
+    AppSpeed = {
+      ReadBytes = 100 * mib;
+      WriteBytes = 40 * mib;
+      ReadOps = 1000;
+      WriteOps = 300;
+    };
+    BuildSpeed = {
+      ReadBytes = 200 * mib;
+      WriteBytes = 100 * mib;
+      ReadOps = 2000;
+      WriteOps = 1000;
+    };
   }
   // cfg.settings;
   mib = 1024 * 1024;

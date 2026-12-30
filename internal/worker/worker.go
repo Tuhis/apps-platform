@@ -30,6 +30,9 @@ type Worker struct {
 	owners   map[int]OwnerLimits // as told, 0 for a default
 	looked   time.Time           // when use was last read
 	oomSeen  map[string]int64    // by person's group
+	used     map[int]int64       // disk space by project, then
+	trash    map[string]int64    // and of deleted apps by person's group
+	applied  map[string]bool     // slices that this worker has set up
 
 	routeMu sync.Mutex
 	builds  sync.Mutex // one at a time
@@ -90,7 +93,7 @@ func refuse(status int, format string, args ...any) error {
 var errNoApp = refuse(http.StatusNotFound, "no such app")
 
 func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
-	w := &Worker{cfg: cfg, docker: newDocker(cfg.DockerSocket), log: log, apps: map[string]*entry{}, counters: map[string]int{}, owners: map[int]OwnerLimits{}}
+	w := &Worker{cfg: cfg, docker: newDocker(cfg.DockerSocket), log: log, apps: map[string]*entry{}, counters: map[string]int{}, owners: map[int]OwnerLimits{}, applied: map[string]bool{}}
 	var err error
 	if w.memory, err = totalMemory(); err != nil {
 		return nil, err
@@ -169,6 +172,9 @@ func (w *Worker) recoverApp(ctx context.Context, name string) error {
 		if v.Size == 0 {
 			w.measure(ctx, e, n)
 		}
+	}
+	if err := w.countCopies(ctx, &a); err != nil {
+		w.log.Warn("counting copies", "app", name, "err", err)
 	}
 	return w.applyQuota(ctx, &a, a.limits(w.cfg.DefaultLimits)) // the defaults may be new
 }
@@ -296,6 +302,9 @@ func (w *Worker) Deploy(ctx context.Context, name string, version int, asked Ask
 		return err
 	}
 	if err := w.needRoom(); err != nil {
+		return err
+	}
+	if err := w.roomForPerson(ctx, name, asked, 0); err != nil {
 		return err
 	}
 	// Again in accept. This one spares the upload.
@@ -446,6 +455,15 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 		return err
 	}
 
+	if i, err := w.docker.image(ctx, id); err != nil {
+		return err
+	} else if err := w.roomForPerson(ctx, name, w.askedNow(d), max(1, i.Size)); err != nil {
+		if err := w.docker.removeImage(ctx, image); err != nil {
+			w.log.Warn("removing an image", "app", name, "version", d.Version, "err", err)
+		}
+		return err
+	}
+
 	registered := false
 	err = w.locked(ctx, name, func(current *entry, a App) error {
 		if current != e {
@@ -488,6 +506,12 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 	return err
 }
 
+func (w *Worker) askedNow(d *Deployment) Asked {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return d.asked
+}
+
 func (w *Worker) setState(d *Deployment, state string) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -516,6 +540,9 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		}
 		if err := w.update(e, func(a *App) { a.Pending.Snapshot = true }); err != nil {
 			return err
+		}
+		if err := w.trimCopies(ctx, &a, a.limits(w.cfg.DefaultLimits)); err != nil {
+			w.log.Warn("dropping old copies", "app", name, "err", err)
 		}
 		a = w.get(e)
 		if err := w.applyQuota(ctx, &a, a.limitsWith(version, w.cfg.DefaultLimits)); err != nil {
@@ -682,16 +709,8 @@ func (w *Worker) waitReady(ctx context.Context, a App) error {
 // prune drops the oldest versions and copies of the data.
 func (w *Worker) prune(ctx context.Context, e *entry) {
 	a := w.get(e)
-	for n := range a.Versions {
-		newer := 0
-		for other := range a.Versions {
-			if other > n {
-				newer++
-			}
-		}
-		if newer >= w.cfg.KeepVersions && n != a.Current {
-			w.forget(ctx, e, n)
-		}
+	for _, n := range a.outdated(w.cfg.KeepVersions, w.cfg.AppImages) {
+		w.forget(ctx, e, n)
 	}
 }
 

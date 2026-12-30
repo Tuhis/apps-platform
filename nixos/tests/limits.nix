@@ -228,6 +228,57 @@ in
               vm.succeed("systemctl set-property --runtime apps-u40.slice CPUWeight=100")
           compare("CPU", lambda: [order(a, "/burn?n=4&s=13") for a in crew], unlimit, limit)
 
+      with subtest("disk speed"):
+          deploy("disk", 1, "${app}", "?owner=70&memory_mb=128")
+          order("disk", "/fill?n=300")
+          vm.succeed("sync")
+          slice = vm.succeed("ls -d /sys/fs/cgroup/apps.slice/apps-u70.slice/apps-*").split("/")[-1].strip()
+          assert len(vm.succeed(f"cat /sys/fs/cgroup/apps.slice/apps-u70.slice/{slice}/io.max").splitlines()) == 2
+          real = vm.succeed("basename $(readlink -f /dev/disk/by-id/virtio-appdata)").strip()
+          number = vm.succeed(f"cat /sys/block/{real}/dev").strip()
+
+          def done():
+              line = vm.succeed(f"grep '^{number} ' /sys/fs/cgroup/apps.slice/apps-u70.slice/{slice}/io.stat || echo {number}")
+              return {k: int(v) for k, v in (f.split("=") for f in line.split()[1:])}
+
+          def rate(path, key):
+              """What the loud app gets a second, with the quiet one beside it."""
+              order("disk", f"{path}?n=16")
+              time.sleep(4)
+              begin, t = done().get(key, 0), time.monotonic()
+              quiet = probe("quiet", "/sync", 8)
+              n = (done().get(key, 0) - begin) / (time.monotonic() - t)
+              time.sleep(6)
+              return n, quiet
+
+          alone = probe("quiet", "/sync")
+          for path, key, most in [("/write", "wbytes", 10 * 2**20), ("/read", "rbytes", 20 * 2**20), ("/syncs", "wios", 200)]:
+              held, quiet = rate(path, key)
+              vm.succeed(*[f"systemctl set-property --runtime {slice} 'IO{w}=/appdata infinity'" for w in ["ReadBandwidthMax", "WriteBandwidthMax", "ReadIOPSMax", "WriteIOPSMax"]])
+              free, control = rate(path, key)
+              vm.succeed("systemctl restart apps-worker")
+              client.wait_until_succeeds("nc -z ${nodes.vm.networking.primaryIPAddress} 8444", timeout=60)
+              vm.wait_until_succeeds(f"grep -E '^{number} rbps=[0-9]' /sys/fs/cgroup/apps.slice/apps-u70.slice/{slice}/io.max", timeout=60)
+              print(f"RESULT disk {path}: held to {held:.0f} of {most}, {free:.0f} without; quiet alone {alone}, beside it {quiet}, without the limit {control}")
+              assert most / 4 < held < most * 1.2 and free > held * 1.5, (path, held, free)
+              assert quiet["failed"] == 0 and quiet["p95"] <= 3 * alone["p95"], (path, alone, quiet)
+          assert of(usage(), "disk")["io_wait"] > 0
+
+      with subtest("one person's disk space is theirs alone"):
+          deploy("hoard", 1, "${app}", "?owner=80&owner_disk_mb=100")
+          order("hoard", "/fill?n=60")
+          deploy("hoard", 2, "${app}", "?owner=80&owner_disk_mb=2000")  # this makes a copy
+          u = of(usage(), "hoard")
+          assert u["disk"] >= 2 * u["data"] >= 120 * 2**20, u
+          no = api("PUT", "/apps/hoard/deployments/3?owner=80&owner_disk_mb=100", "@${app}", expect=507)
+          assert "hoard 0." in no["error"], no
+          assert "ok" in get("hoard")
+          # Starting again under another name frees nothing until the trash is emptied.
+          api("DELETE", "/apps/hoard")
+          assert "deleted apps" in api("PUT", "/apps/again/deployments/1?owner=80&owner_disk_mb=50", "@${app}", expect=507)["error"]
+          deploy("other", 1, "${app}", "?owner=81")
+          api("DELETE", "/apps/other")
+
       with subtest("an app that keeps dying is stopped, and its visitors are told"):
           order("mistake", "/doom")
           for _ in range(300):

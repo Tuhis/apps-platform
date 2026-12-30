@@ -49,6 +49,9 @@ type Config struct {
 	MaxLimits     Limits
 	DefaultOwner  OwnerLimits
 	MaxOwner      OwnerLimits
+	AppImages     int64 // of all versions of one app
+	AppSpeed      DiskSpeed
+	BuildSpeed    DiskSpeed
 }
 
 // Limits of one app. The publisher may ask for others than the default, never

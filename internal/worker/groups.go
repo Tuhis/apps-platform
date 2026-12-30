@@ -58,8 +58,8 @@ func (w *Worker) divide(ctx context.Context) error {
 		fmt.Sprintf("MemoryHigh=%d", mark(all)), fmt.Sprintf("MemoryMax=%d", all), fmt.Sprintf("MemoryLow=%d", mark(all)), "MemorySwapMax=0"); err != nil {
 		return err
 	}
-	return w.slice(ctx, buildsSlice, "CPUWeight=50", "IOAccounting=yes",
-		fmt.Sprintf("MemoryMax=%d", w.cfg.BuildMemory), "MemorySwapMax=0")
+	return w.slice(ctx, buildsSlice, append(w.speed(w.cfg.BuildSpeed), "CPUWeight=50", "IOAccounting=yes",
+		fmt.Sprintf("MemoryMax=%d", w.cfg.BuildMemory), "MemorySwapMax=0")...)
 }
 
 // roomForOne refuses an app whose promised memory isn't there. Call it with

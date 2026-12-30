@@ -853,7 +853,7 @@ func TestLimitsFollowTheVersion(t *testing.T) {
 	if err == nil {
 		t.Fatalf("the app that exits was accepted: %s", output)
 	}
-	want := "limit -p bhard=100m ihard=20000 1001\nlimit -p bhard=0 ihard=0 1001\nlimit -p bhard=500m ihard=60000 1001\n"
+	want := "project -s -p " + w.snapshotDir("poll", 2) + " 1001001\nlimit -p bhard=100m ihard=20000 1001\nlimit -p bhard=0 ihard=0 1001\nlimit -p bhard=500m ihard=60000 1001\n"
 	if got := quotas(); got != want {
 		t.Errorf("quotas were\n%swant\n%s", got, want)
 	}

@@ -48,10 +48,16 @@ func (w *Worker) confine(ctx context.Context, a *App, l Limits) error {
 	if err := w.slice(ctx, a.group()+".slice", group...); err != nil {
 		return err
 	}
-	return w.slice(ctx, a.slice(), "CPUWeight=100", fmt.Sprintf("MemoryLow=%d", w.cfg.Promise),
+	err := w.slice(ctx, a.slice(), append(w.speed(w.cfg.AppSpeed), "CPUWeight=100", fmt.Sprintf("MemoryLow=%d", w.cfg.Promise),
 		fmt.Sprintf("MemoryMax=%dM", l.MemoryMB), "MemorySwapMax=0",
 		fmt.Sprintf("CPUQuota=%.1f%%", float64(l.MilliCPU)/10),
-		fmt.Sprintf("TasksMax=%d", maxPIDs), "IOAccounting=yes")
+		fmt.Sprintf("TasksMax=%d", maxPIDs), "IOAccounting=yes")...)
+	if err == nil {
+		w.mu.Lock()
+		w.applied[a.slice()] = true
+		w.mu.Unlock()
+	}
+	return err
 }
 
 func (w *Worker) slice(ctx context.Context, name string, properties ...string) error {
@@ -159,6 +165,12 @@ func (w *Worker) dropSlice(ctx context.Context, a *App) {
 // confined says whether the slices of the app and its owner have their limits. A
 // reboot loses them, and the owner's change with their apps.
 func (w *Worker) confined(a *App, l Limits) bool {
+	w.mu.Lock()
+	applied := w.applied[a.slice()] // by this worker, whose config may be new
+	w.mu.Unlock()
+	if !applied {
+		return false
+	}
 	low, high, _ := w.groupLimits(a)
 	if number64(filepath.Join(w.groupDir(a), "memory.low")) != low || number64(filepath.Join(w.groupDir(a), "memory.high")) != high {
 		return false

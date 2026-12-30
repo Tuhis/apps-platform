@@ -63,7 +63,7 @@ type watched struct {
 	cpu, held, io    float64   // counters in seconds
 	looks            []look    // the last hour
 	memory, milliCPU int64
-	data, copies     int64
+	data             int64
 	explained        time.Time // of the last look that saw the kernel end the app
 }
 
@@ -122,7 +122,7 @@ func (w *Worker) look(ctx context.Context) error {
 		}
 	}
 	w.mu.Lock()
-	w.looked, w.oomSeen = now, ooms
+	w.looked, w.oomSeen, w.used, w.trash = now, ooms, used, w.trashUse(used)
 	w.mu.Unlock()
 	return nil
 }
@@ -178,7 +178,7 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, now 
 	for len(u.Deaths) > 0 && u.Deaths[0] <= now.Add(-time.Hour).Unix() {
 		u.Deaths = u.Deaths[1:]
 	}
-	u.data, u.copies = used[a.Project], used[copiesTop+a.Project]
+	u.data = used[a.Project]
 	if limit := limits.DataMB << 20; u.data >= limit-limit/200 && !u.Full {
 		u.Full = true
 		u.add(now, "data", limits.DataMB)
@@ -260,7 +260,7 @@ type report struct {
 }
 
 // enforced are the limits that hold today.
-var enforced = []string{"memory", "cpu", "pids", "data", "owner_memory", "server_memory", "crashes"}
+var enforced = []string{"memory", "cpu", "pids", "data", "owner_memory", "server_memory", "crashes", "disk", "disk_speed"}
 
 func (w *Worker) report() (*report, error) {
 	w.mu.Lock()
@@ -288,6 +288,7 @@ func (w *Worker) report() (*report, error) {
 		o.Disk += a.Disk
 	}
 	for _, o := range all {
+		o.Disk += w.trash[(&App{Owner: o.Owner}).group()]
 		r.Owners = append(r.Owners, *o)
 	}
 	sort.Slice(r.Owners, func(i, j int) bool { return r.Owners[i].Owner < r.Owners[j].Owner })
@@ -308,7 +309,7 @@ func (w *Worker) useMetrics(out io.Writer) {
 	gauge("apps_app_cpu_held_back_seconds_total", "counter", "Time in which all of an app waited for the CPU.", func(e *entry) float64 { return e.use.held })
 	gauge("apps_app_io_waiting_seconds_total", "counter", "Time in which some of an app waited for the disk.", func(e *entry) float64 { return e.use.io })
 	gauge("apps_app_data_bytes", "gauge", "Size of an app's data.", func(e *entry) float64 { return float64(e.use.data) })
-	gauge("apps_app_disk_bytes", "gauge", "Data, copies and images of an app.", func(e *entry) float64 { return float64(e.app.disk(&e.use)) })
+	gauge("apps_app_disk_bytes", "gauge", "Data, copies and images of an app.", func(e *entry) float64 { return float64(e.app.disk(w.used)) })
 	fmt.Fprintln(out, "# HELP apps_app_limit_events_total Limits that an app hit, and its deaths.\n# TYPE apps_app_limit_events_total counter")
 	for app, e := range w.apps {
 		reasons := map[string]int{"memory": 0, "pids": 0, "exited": 0, "other": 0}
@@ -337,7 +338,7 @@ func (w *Worker) usage() []appUse {
 	for _, e := range w.apps {
 		a, u := &e.app, &e.use
 		s := appUse{Name: a.Name, Owner: a.Owner, Limits: a.limits(w.cfg.DefaultLimits), Memory: u.memory, MemoryPeak: u.memory,
-			MilliCPU: u.milliCPU, Data: u.data, Disk: a.disk(u), Crashed: a.Crashed, Events: append([]Event{}, u.Events...)}
+			MilliCPU: u.milliCPU, Data: u.data, Disk: a.disk(w.used), Crashed: a.Crashed, Events: append([]Event{}, u.Events...)}
 		if a.Set != nil {
 			s.Set = *a.Set
 		}
@@ -360,8 +361,8 @@ func share(seconds float64) float64 {
 
 // disk is what the app takes on the disks: its data, the copies of it, and its
 // images, each counted whole although they may share layers.
-func (a *App) disk(u *watched) int64 {
-	n := u.data + u.copies
+func (a *App) disk(used map[int]int64) int64 {
+	n := used[a.Project] + used[copiesTop+a.Project]
 	for _, v := range a.Versions {
 		n += v.Size
 	}
