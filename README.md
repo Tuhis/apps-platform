@@ -206,6 +206,7 @@ The operator's commands run in the publisher's container:
 /publisher admin access-compare           # what the record and OpenFGA disagree on
 /publisher admin access-compare give <app> [<who>]   # the record is right. Or drop: OpenFGA is
 /publisher admin access-ask-all           # asks about everyone and every app who may open it
+/publisher admin access-close-all         # once: apps from before authors could choose become invite-only
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
@@ -248,8 +249,10 @@ refuses if OpenFGA gives no answer (`internal/publisher/may.go`). `/ready` at
 The database has the record of who can open which app, and OpenFGA gets a copy of it
 ([`docs/02-app-access.md`](docs/02-app-access.md)), which the access check asks. An app is open
 to everyone with a role, or invite-only: then only its author and the guests on its list get
-in. For now every app starts as open, and only the operator can change that. The leading publisher
-copies what waits every few seconds, and compares everything once a minute. It takes
+in. A new app is invite-only, with no guests. Its author changes that on the app's page in the
+console or through an agent, with `share_app` and `restrict_app`, and the operator with
+`admin access`. Agents are told to share only what their person asks for, but nothing here
+enforces that. The leading publisher copies what waits every few seconds, and compares everything once a minute. It takes
 away what OpenFGA has too much, and never adds what could come from a restored backup: that
 is for the operator to decide with `access-compare`. Two metrics need an alert:
 `apps_publisher_access_copies_waiting`, if it stays above 0 for some minutes, and

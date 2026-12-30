@@ -311,9 +311,9 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 			return err
 		}
 		if known { // the trigger renews the other revisions
-			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = $1, everyone = true, access_rev = $2 WHERE name = $3`, time.Now().Unix(), rev, name)
+			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = $1, everyone = false, access_rev = $2 WHERE name = $3`, time.Now().Unix(), rev, name)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO apps (name, owner, created, everyone, access_rev, owner_rev, everyone_rev) VALUES ($1, $2, $3, true, $4, $4, $4)`, name, u.ID, time.Now().Unix(), rev)
+			_, err = tx.ExecContext(ctx, `INSERT INTO apps (name, owner, created, everyone, access_rev, owner_rev, everyone_rev) VALUES ($1, $2, $3, false, $4, $4, $4)`, name, u.ID, time.Now().Unix(), rev)
 		}
 		if err != nil {
 			return err

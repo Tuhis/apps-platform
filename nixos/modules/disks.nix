@@ -30,6 +30,10 @@
     options = [
       "noatime"
       "prjquota"
+      # What XFS sets aside for a file that grows. By itself it takes more the
+      # larger the file is, and counts it as the app's: 900 MB looked like 1024.
+      # Changes only when the disk is mounted afresh.
+      "allocsize=64k"
       "nofail"
       # Apps write here through gVisor. Nothing on it is ever a device or a
       # setuid program for the VM itself.

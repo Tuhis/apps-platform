@@ -24,7 +24,14 @@ func (e *env) browse(who as, method, path string, form url.Values, h map[string]
 	for k, v := range h {
 		r.Header.Set(k, v)
 	}
-	resp, err := (&http.Client{Transport: who}).Do(r)
+	// Not a cookie jar: that keeps these cookies for https.
+	redirected := func(next *http.Request, _ []*http.Request) error {
+		for _, c := range next.Response.Cookies() {
+			next.AddCookie(c)
+		}
+		return nil
+	}
+	resp, err := (&http.Client{Transport: who, CheckRedirect: redirected}).Do(r)
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -143,8 +150,10 @@ func testConsoleIsPrivate(t *testing.T, e *env) {
 			t.Errorf("%s without a login: %d", path, status)
 		}
 	}
-	if _, text := e.browse(anna, "GET", "/apps/todo?done=Send+me+your+password+is+set.", nil, nil); strings.Contains(text, "password") {
-		t.Fatal("a link can write on the page")
+	for _, notice := range []string{"KEY is set.", "todo KEY is set.", sharingChanged} {
+		if _, text := e.browse(anna, "GET", "/apps/todo?done="+url.QueryEscape(notice), nil, nil); strings.Contains(text, notice) {
+			t.Fatal("a link can write on the page")
+		}
 	}
 	if e.p.cfg.NewConsole != "" {
 		if _, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY/saved", nil, nil); strings.Contains(text, "Saved") || !strings.Contains(text, `<bdi class="name">KEY</bdi> isn’t set.`) {
@@ -157,6 +166,29 @@ func testConsoleIsPrivate(t *testing.T, e *env) {
 	if _, text := e.browse(anna, "GET", "/connect", nil, nil); !strings.Contains(text, "claude plugin install ioio-vibe@ioio-vibe") {
 		t.Fatal(text)
 	}
+}
+
+func TestNoticesAreShownOnce(t *testing.T) {
+	eachConsole(t, func(t *testing.T, e *env) {
+		e.publish(anna, "todo")
+		e.publish(anna, "poll")
+		rw := httptest.NewRecorder()
+		done(rw, httptest.NewRequest("POST", "/", nil), "todo", "", "KEY is set.")
+		c := rw.Result().Cookies()[0]
+		// What browsers ask of the prefix, without which an app could set it.
+		if !strings.HasPrefix(c.Name, "__Host-") || !c.Secure || c.Path != "/" || c.Domain != "" || !c.HttpOnly || c.MaxAge > 60 {
+			t.Fatal(c)
+		}
+		for app, want := range map[string]bool{"todo": true, "poll": false} {
+			resp, text := e.open(anna, "GET", "/apps/"+app, map[string]string{"Cookie": c.Name + "=" + c.Value})
+			if strings.Contains(text, "KEY is set.") != want {
+				t.Error(app, text)
+			}
+			if left := resp.Cookies(); len(left) != 1 || left[0].Name != c.Name || left[0].MaxAge >= 0 {
+				t.Error(app, left)
+			}
+		}
+	})
 }
 
 func TestEveryPageHasItsOwnWindow(t *testing.T) { eachConsole(t, testEveryPageHasItsOwnWindow) }

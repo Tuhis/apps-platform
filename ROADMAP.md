@@ -18,12 +18,12 @@ change on the private side".
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
-| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA3` are built, `OA4` is not. Left: checks in production |
+| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA4` are built. Left: closing today's apps, and checks in production |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). Its questions are answered, not started |
 | R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` and `NC8` are built, and everyone has them. Taking out the old pages (`NC7`) is left |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
-| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Built. What is left to check is in its status |
+| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | ✅ done 2026-12-31: [`docs/07-resource-limits.md`](docs/07-resource-limits.md) |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | ✅ done 2026-12-30: keep what we have, gVisor in one VM. Compared on paper and in a first look, without the prototypes: [docs/08](docs/08-lightweight-vms.md) |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
@@ -99,10 +99,11 @@ changes to the publisher.
 
 **Acceptance**: [OA1 to OA4](docs/02-app-access.md#chunks).
 
-**Status**: 🔧 `OA1` is done: the comparison found no difference in production on 2026-12-31.
-`OA2` is built, and `OA3`'s limit is in the proxy. Left of them, in production: the canary's
-third visitor is refused and that alert has gone off once on purpose, and a WebSocket ends
-after an hour. `OA4` isn't built.
+**Status**: 🔧 `OA1` and `OA2` are done, checked in production on 2026-12-31: the comparison
+found no difference, the canary's third visitor is refused, and that alert has gone off once on
+purpose. `OA3`'s limit is in the proxy, and `OA4` is built. Left: the trial with a real agent,
+closing today's apps once their authors know, and in production: a WebSocket ends after an
+hour, and an app is shared and unshared.
 
 ## R3 — Creators invite viewers
 
@@ -163,7 +164,8 @@ way back is the setting. Left:
 - `NC3`: the owner's look at the charts, and a screen reader on them, as for `RL8`.
 - `NC4`: the whole flow on a real phone, from an agent's link, after signing in too.
 - `NC7`: a pass by hand on an iPhone, on an Android phone and with a screen reader, and from
-  2027-01-07 on, taking out today's pages and the setting.
+  2027-01-07 on, taking out today's pages and the setting. Before that, the pages where one
+  chooses who can open an app (`OA4`) need the new look: they still have the old one.
 - `NC8`: someone new gets a role from the owner's phone, in production. R2's
   `access-compare` doesn't have its place on **Repairs** yet, only its command.
 
@@ -229,14 +231,14 @@ doc says what doesn't. The private side has to accept a few more metrics.
 
 **Acceptance**: [RL1 to RL8](docs/07-resource-limits.md#chunks).
 
-**Status**: 🔧 built, not all checked. All chunks run since 2026-12-30.
+**Status**: ✅ done 2026-12-31. All chunks run since 2026-12-30.
 `nixos/tests/limits.nix` and `network-limits.nix` have the VM's cases, the design doc
-their results, and the owner accepted the console's look. Left to check:
-
-- `RL3`, `RL6` and `RL7` with the publisher and the real worker together. The
-  publisher's tests have a worker of their own that answers like it.
-- `RL8` with a screen reader.
-- `RL2`'s series on the private side.
+their results, and the owner accepted the console's look. On the running platform, a test
+app was stopped after ten crashes and came back with `start_app`, kept limits that were
+changed while it ran through a deployment, and waited for its turn behind another build.
+Not tried there, only in the publisher's tests: that another person's build goes before
+someone's second. A screen reader's text was read from the browser's accessibility tree,
+not listened to.
 
 ## R8 — Explore lightweight VMs
 

@@ -28,7 +28,8 @@ func init() {
 	list := frame("Your apps", "apps")
 	viewer := console.Frame{Brand: "ioio-vibe", Title: "Your apps", User: "robin", Current: "apps", Viewer: true}
 	const mayAsk = "To publish your own, ask the operator to make you a creator."
-	former := []string{"You can’t change these any more, but you can download their data and source.", "You can open the apps that people here share with you: ask them for the address. " + mayAsk}
+	const isSeen = "Whoever publishes here can see your username, so that they can share an app with you."
+	former := []string{"You can’t change these any more, but you can download their data and source.", "You can open the apps that people here share with you: ask them for the address. " + mayAsk, isSeen}
 	running := []console.Tile{tile("chore-wheel", "live", "Running"), tile("plant-diary", "live", "Running"), tile("quiz-night", "live", "Running"), tile("trip-split", "live", "Running")}
 	say := func(text string) console.Say { return console.Say{Text: []console.Phrase{{Text: text}}} }
 
@@ -52,7 +53,7 @@ func init() {
 	add("apps-use-not-known", &console.Apps{Frame: list, Say: say("Both apps are running."), Tiles: running[:2], More: true, Unknown: console.Words{From: "The app server says", Text: "it hasn't looked yet"}})
 	add("apps-new", &console.Apps{Frame: list, Say: console.Say{Text: []console.Phrase{named("song-swap", " is on its way.")}}, Tiles: []console.Tile{{Name: "song-swap", Link: "/apps/song-swap", State: console.State{Kind: "building", Text: "Building version 1"}}}, More: true})
 	add("apps-former-creator", &console.Apps{Frame: viewer, Say: console.Say{Text: []console.Phrase{{Text: "Both apps are running."}}, Help: former}, Tiles: running[:2], Together: together("", "")})
-	add("apps-viewer", &console.Apps{Frame: viewer, Say: console.Say{Text: []console.Phrase{{Text: "You can open the apps that people here share with you."}}, Help: []string{"Ask them for the address. " + mayAsk}}})
+	add("apps-viewer", &console.Apps{Frame: viewer, Say: console.Say{Text: []console.Phrase{{Text: "You can open the apps that people here share with you."}}, Help: []string{"Ask them for the address. " + mayAsk, isSeen}}})
 	bad := console.State{Kind: "stopped", Text: "Stopped"}
 	add("awful-apps", &console.Apps{Frame: console.Frame{Brand: "ioio-vibe", Title: "Your apps", User: Awful, Current: "apps"}, More: true,
 		Say:      console.Say{Level: "bad", Text: []console.Phrase{{Name: Awful, Link: "/apps/x", Text: " and"}, {Name: Awful, Link: "/apps/y", Text: " aren’t running, and they should be."}}},

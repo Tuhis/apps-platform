@@ -42,6 +42,7 @@ type sharing struct {
 type guest struct {
 	ID, Name string // no name if they never visited
 	since    int64
+	seen     int64 // when they first visited
 }
 
 // grants are what OpenFGA should have, with the revisions that added them.
@@ -68,7 +69,7 @@ type rowsQuerier interface {
 // included. It is one query, so that what it returns was true at one time.
 func getSharing(ctx context.Context, q rowsQuerier, app string) (map[string]*sharing, error) {
 	rows, err := q.QueryContext(ctx, `SELECT apps.name, owner, everyone, deleted IS NOT NULL, access_rev, owner_rev, everyone_rev,
-			coalesce(user_id, ''), coalesce(users.name, ''), coalesce(rev, 0)
+			coalesce(user_id, ''), coalesce(users.name, ''), coalesce(rev, 0), coalesce(first_seen, 0)
 		FROM apps LEFT JOIN guests ON app = apps.name LEFT JOIN users ON users.id = user_id
 		WHERE $1 = '' OR apps.name = $1 ORDER BY apps.name, users.name, user_id`, app)
 	if err != nil {
@@ -79,7 +80,7 @@ func getSharing(ctx context.Context, q rowsQuerier, app string) (map[string]*sha
 	for rows.Next() {
 		var s sharing
 		var g guest
-		if err := rows.Scan(&s.App, &s.Owner, &s.Everyone, &s.Deleted, &s.revision, &s.ownerSince, &s.sharedSince, &g.ID, &g.Name, &g.since); err != nil {
+		if err := rows.Scan(&s.App, &s.Owner, &s.Everyone, &s.Deleted, &s.revision, &s.ownerSince, &s.sharedSince, &g.ID, &g.Name, &g.since, &g.seen); err != nil {
 			return nil, err
 		}
 		if all[s.App] == nil {
@@ -90,6 +91,29 @@ func getSharing(ctx context.Context, q rowsQuerier, app string) (map[string]*sha
 		}
 	}
 	return all, rows.Err()
+}
+
+// readBoth reads the record of an app, and what OpenFGA has. One comes after the
+// other, so it does both again if the record has changed meanwhile. haveErr says
+// why what OpenFGA has isn't known.
+func (p *Publisher) readBoth(ctx context.Context, app string) (s *sharing, have *access.AppAccess, haveErr, err error) {
+	for range 5 {
+		all, err := getSharing(ctx, p.db, app)
+		if err != nil {
+			return nil, nil, nil, err
+		}
+		before := s
+		if s = all[app]; s == nil || s.Deleted {
+			return nil, nil, nil, refuse("there is no app called %q", app)
+		}
+		if before != nil && before.revision == s.revision {
+			return s, have, nil, nil
+		}
+		if have, haveErr = p.access.App(ctx, app); haveErr != nil {
+			return s, nil, haveErr, nil
+		}
+	}
+	return s, nil, errors.New("it was changed all the time"), nil
 }
 
 func (p *Publisher) accessLock(ctx context.Context, app string) (unlock func(), err error) {
@@ -535,24 +559,20 @@ func (p *Publisher) sharingRoutes(handle func(pattern string, f func(ctx context
 	handle("POST /access-compare/{what}/{app}", p.adminSettle)
 	handle("POST /access-compare/{what}/{app}/{who}", p.adminSettle)
 	handle("GET /access-ask-all", p.adminAskAll)
+	handle("POST /access-close-all", p.adminCloseAll)
 }
 
 // adminAccess shows who can open an app.
 func (p *Publisher) adminAccess(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
 	app := r.PathValue("app")
-	all, err := getSharing(ctx, p.db, app)
+	s, have, haveErr, err := p.readBoth(ctx, app)
 	if err != nil {
 		return err
-	}
-	s := all[app]
-	if s == nil || s.Deleted {
-		return refuse("there is no app called %q", app)
 	}
 	names, err := p.names(ctx)
 	if err != nil {
 		return err
 	}
-	have, haveErr := p.access.App(ctx, app)
 	roles, rolesErr := p.access.Roles(ctx)
 	note := func(g access.Grant, user string) string {
 		var notes []string

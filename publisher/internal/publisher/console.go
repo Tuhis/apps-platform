@@ -162,7 +162,7 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 			} else if err != nil {
 				return err
 			}
-			return done(rw, r, app, name+" is removed.")
+			return done(rw, r, app, "", name+" is removed.")
 		}
 		// Browsers send line breaks as CRLF, and a pasted key often ends in one.
 		value := strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get("value"), "\r\n", "\n"))
@@ -171,8 +171,9 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		} else if err != nil {
 			return err
 		}
-		return done(rw, r, app, name+" is set.")
+		return done(rw, r, app, "", name+" is set.")
 	})
+	p.sharingPages(handle)
 	// The new console's own.
 	newer := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
 		patterns = append(patterns, pattern)
@@ -208,19 +209,32 @@ func (p *Publisher) isViewer(ctx context.Context, u User) (bool, error) {
 	return false, err
 }
 
-func done(rw http.ResponseWriter, r *http.Request, app, notice string) error {
-	http.Redirect(rw, r, "/apps/"+url.PathEscape(app)+"?done="+url.QueryEscape(notice), http.StatusSeeOther)
+// doneCookie has what a page is to say once. It isn't in the address, as a link
+// must not be able to put words in the console's mouth. Browsers take a cookie
+// with this prefix only from this very host, so an app can't set it either.
+const doneCookie = "__Host-done"
+
+// done forwards to one of the app's pages, which shows the notice.
+func done(rw http.ResponseWriter, r *http.Request, app, page, notice string) error {
+	setDone(rw, url.QueryEscape(app+" "+notice), 60)
+	http.Redirect(rw, r, "/apps/"+url.PathEscape(app)+page, http.StatusSeeOther)
 	return nil
 }
 
-// Only what done() writes: a link must not be able to put words in the
-// console's mouth.
-func notice(r *http.Request) string {
-	s := r.URL.Query().Get("done")
-	for _, end := range []string{" is set.", " is removed."} {
-		if name, ok := strings.CutSuffix(s, end); ok && secretRE.MatchString(name) {
-			return s
-		}
+func setDone(rw http.ResponseWriter, value string, seconds int) {
+	http.SetCookie(rw, &http.Cookie{Name: doneCookie, Value: value, Path: "/", MaxAge: seconds, HttpOnly: true, Secure: true, SameSite: http.SameSiteStrictMode})
+}
+
+// notice returns what done left for a page of this app, once.
+func notice(rw http.ResponseWriter, r *http.Request, app string) string {
+	c, err := r.Cookie(doneCookie)
+	if err != nil {
+		return ""
+	}
+	setDone(rw, "", -1)
+	s, _ := url.QueryUnescape(c.Value)
+	if of, text, _ := strings.Cut(s, " "); of == app {
+		return text
 	}
 	return ""
 }
@@ -251,13 +265,16 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if together != nil {
 		data.Page.Why = together.Why
 	}
+	if data.Shared, err = p.Shared(r.Context(), u, app); err != nil {
+		return err
+	}
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}
 	if p.hasNewConsole(u) {
 		return p.newAppPage(rw, r, u, viewer, &data)
 	}
-	p.render(rw, http.StatusOK, "app", page{User: u, Viewer: viewer, Title: app, Notice: notice(r), Data: data})
+	p.render(rw, http.StatusOK, "app", page{User: u, Viewer: viewer, Title: app, Notice: notice(rw, r, app), Data: data})
 	return nil
 }
 
@@ -265,6 +282,7 @@ type appPageData struct {
 	Status
 	URL    string
 	Page   *appUsePage
+	Shared *Shared
 	Recent []recentVersion
 }
 

@@ -300,6 +300,15 @@ guest and closing an app are never refused for a limit.
   (D8).
 - The audit log says whether a change came from the console or from an agent.
 
+*Added 2026-12-31, after a review of OA4:*
+
+- Guests are shown with "as long as they have access here". Whether one of them has lost their
+  role is only for the operator: `admin access` says it.
+- A name also counts as one that two people have if one of them has no role. "someone", which
+  stands for a name that the login didn't give, is refused like one.
+- If `restrict_app` is to remove someone who isn't a guest from an app that is open to all
+  viewers, it says so, as that person can still open it.
+
 ### Turning it on, and back
 
 1. OA1 fills OpenFGA while nothing asks it. Every app is open to all viewers.
@@ -315,7 +324,9 @@ guest and closing an app are never refused for a limit.
    Adding a guest isn't such a choice. The command can be repeated: what the operator opened
    again stays open. It skips the apps of authors who can't publish any more and prints them,
    for the operator to settle. **From here on, people are refused until the author shares
-   the app with them.** The author always gets in.
+   the app with them.** The author always gets in. *Added 2026-12-31:* it also prints what
+   earlier runs closed, from the audit log, and whether that is in force. If an app couldn't be
+   closed, the command fails, after trying the others.
 
 | Way back from | How |
 |---|---|

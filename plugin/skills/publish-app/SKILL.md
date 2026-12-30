@@ -58,7 +58,8 @@ Docker, deploy: a failed deployment changes nothing and returns the output.
 
 Call `get_logs` without being asked. A deployment succeeds as soon as the app
 answers one request, so a page or an API call can still fail. Fix the errors you
-find, then give the person the address.
+find, then give the person the address, and say who can open it. A new app opens only for
+them. Share it only if they ask for that: the server's instructions say how.
 
 ## When something doesn't work
 

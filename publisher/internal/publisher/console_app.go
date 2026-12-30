@@ -25,7 +25,7 @@ func (p *Publisher) newAppPage(rw http.ResponseWriter, r *http.Request, u User, 
 	if err != nil {
 		return err
 	}
-	pg := &console.App{Frame: f, Name: d.Name, State: d.withVersion(), Notice: notice(r), Former: viewer, Panel: d.panel(lastDay, viewer), Data: d.Live != 0,
+	pg := &console.App{Frame: f, Name: d.Name, State: d.withVersion(), Notice: notice(rw, r, d.Name), Former: viewer, Panel: d.panel(lastDay, viewer), Data: d.Live != 0,
 		// The operator has to release it first.
 		Fixed: d.Stopped || viewer}
 	if d.runs() {
@@ -36,6 +36,18 @@ func (p *Publisher) newAppPage(rw http.ResponseWriter, r *http.Request, u User, 
 		pg.Help = slices.DeleteFunc(pg.Help, func(s string) bool {
 			return slices.Contains(pg.Panel.Help, s) || pg.Panel.Send != "" && s == curly(eventKinds["crashes"].help)
 		})
+	}
+	pg.Everyone = d.Shared.Everyone
+	for _, g := range d.Shared.Guests {
+		pg.Guests = append(pg.Guests, g.Called())
+	}
+	switch {
+	case d.Shared.Unknown:
+		pg.NotYet = "Whether the last change is in force can’t be told right now."
+	case !d.Shared.InForce:
+		pg.NotYet = "The last change is saved, but not in force yet. Someone you removed may still get in. This is tried again every few seconds."
+	case d.Shared.Left != nil:
+		pg.NotYet = "Not let in until the operator has looked at it: " + strings.Join(d.Shared.Left, ", ") + "."
 	}
 	switch pg.Secrets = d.Secrets; {
 	case d.State == workerAway:
