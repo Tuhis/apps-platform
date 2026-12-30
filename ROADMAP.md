@@ -23,7 +23,7 @@ change on the private side".
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
-| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). `RL2` to `RL4` are built in the worker, the rest is under way |
+| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). All but `RL5` is built and runs. What is left to check is in its status |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | ✅ done 2026-12-30: keep what we have, gVisor in one VM. Compared on paper and in a first look, without the prototypes: [docs/08](docs/08-lightweight-vms.md) |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
@@ -202,9 +202,14 @@ doc says what doesn't. The private side has to accept a few more metrics.
 
 **Acceptance**: [RL1 to RL8](docs/07-resource-limits.md#chunks).
 
-**Status**: 🔧 under way. The worker's part of `RL2`, `RL3` and `RL4` is built, and
-`nixos/tests/limits.nix` has their cases. The rest of `RL2` and `RL3` is in the
-publisher. `RL1`'s cases came with the limits, and the design doc has their results.
+**Status**: 🔧 under way. All but `RL5` (network, requests and output) is built, and
+runs since 2026-12-30. `nixos/tests/limits.nix` has the worker's cases, the design
+doc their results, and the owner accepted the console's look. Left to check:
+
+- `RL3`, `RL6` and `RL7` with the publisher and the real worker together. The
+  publisher's tests have a worker of their own that answers like it.
+- `RL8` with a screen reader.
+- `RL2`'s series on the private side.
 
 ## R8 — Explore lightweight VMs
 
