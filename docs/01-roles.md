@@ -1,14 +1,18 @@
 # R1 — Roles: viewer and creator
 
-**Scope**: every user is a viewer or a creator. Only creators can publish and
-use the MCP server. The publisher keeps and checks the role. No change to the
-VM, the worker, the proxy or the login.
+**Scope**: a person has a role, viewer or creator, or none. Creators can publish
+and use the MCP server, viewers can open apps, and someone without a role can do
+neither. The roles are kept in [OpenFGA](https://openfga.dev), a standalone service
+for relationship-based access control (ReBAC). No change to the VM or the worker.
 
 **Builds on**: the [publisher](../README.md#the-publisher). R2, R3 and R5 in
-[`ROADMAP.md`](../ROADMAP.md) build on this.
+[`ROADMAP.md`](../ROADMAP.md) build on this, and so do R9 to R11.
 
-**Chunk prefix**: `RO`. The questions below are open for the owner. The rest of
-the doc assumes the recommendations.
+**Chunk prefix**: `RO`.
+
+*Revised 2026-12-30 after the owner's answers. The first draft kept the role in the
+publisher's database, let anyone who can sign in open apps, and left the proxy as it
+is.*
 
 ## Why
 
@@ -16,136 +20,199 @@ Whoever can sign in can do everything today: open every app, connect an agent an
 run code here. Someone who only wants to use a friend's app shouldn't get the
 rest with it.
 
+Two roles alone don't need a service of their own. The owner wants one as the base
+for what comes after: groups and sharing (R9), other services (R10) and apps (R11)
+that ask it who may do what, and a proven engine instead of access rules of our own.
+R1 brings it in with the smallest use there is.
+
 ## What "done" means
 
 | Goal | Verified by |
 |---|---|
-| A viewer can't use the MCP server: every method is refused, not only the tools | RO2 tests: each request is refused for a viewer and works for a creator |
-| A viewer can't change anything in the console or with an upload link | RO2 tests, paired in the same way |
-| A viewer opens apps exactly as before | RO3, in production |
-| A changed role counts from the next request, on every copy of the publisher | RO2 test with two copies on one database |
-| A refused person learns why and whom to ask, and isn't sent to sign in again | RO2 test on the answers; RO3 with Claude Code and claude.ai |
-| Nobody who can publish today loses that by the update | RO1 and RO2 migration tests; the operator compares the record with the login's accounts before RO2 is merged |
+| Someone without a role can't open an app, use the MCP server or see the console, though they can sign in | RO2 and RO3 tests; RO4; from then on the canary |
+| A viewer can open apps, but can't use the MCP server: every method is refused, not only the tools | RO2 and RO3 tests: each request is refused for a viewer and works for a creator |
+| A changed role counts from the next request, on every copy | RO2 and RO3 tests with two copies |
+| If OpenFGA is away or answers nonsense, everything is refused | RO2 and RO3 tests: stopped, slow, a wrong key, an answer that isn't one |
+| A refused person learns why and whom to ask, and isn't sent to sign in again | RO3 tests; RO4 with a browser, Claude Code and claude.ai |
+| Nobody who opens apps today loses them by the update | RO4: every account has a role before anything is refused |
 | Only the operator can make someone a creator | RO1 test: the public handler has no route that writes a role |
 
-## Questions for the owner (open)
+## Questions for the owner
 
-| # | Question | Recommendation |
-|---|---|---|
-| OD1 | What can a viewer open until R2 is there? | **Every app, as everyone who is invited can today.** Authors are already told that on the console's connect page. Until R2, invite as viewers only people who may see every app. The alternative, a list of apps per viewer that the operator keeps in the proxy, would be R2 built twice. |
-| OD2 | What happens to the apps of a creator who becomes a viewer? | **They keep running and stay theirs, but frozen** (D6). The person can still download the data and the source in the console, because there are no other backups. They can't deploy, roll back, delete, or set or remove secrets. If the apps should stop too, the operator uses `admin stop` or `admin delete`. |
-| OD3 | What is someone whose role nobody has set? | **A viewer.** The cost is one command for each new creator. The other way round, a forgotten command would let someone publish. |
-| OD4 | What do today's users become? | **Creators, all of them**, including those who have an account but never opened the console or connected an agent (see [Moving today's users](#moving-todays-users)). Then make viewers of those who don't need more, one by one. |
+| # | Question | Recommendation | Answer |
+|---|---|---|---|
+| OD1 | What can a viewer open until R2 is there? | Every app, as everyone who is invited can today | As recommended, 2026-12-30 |
+| OD2 | What happens to the apps of a creator who becomes a viewer? | They keep running but are frozen (D9). Stopping them is a command of its own | As recommended, 2026-12-30 |
+| OD3 | What is someone whose role nobody has set? | A viewer | **Nothing at all**, 2026-12-30. So every request to an app is checked from R1 on (D4) |
+| OD4 | What do today's users become? | Creators, all of them | **Creators: only those who have ever created an app**, deleted ones included, 2026-12-30. The others learn of it when they try to publish |
+| OD5 | A standalone ReBAC service, or tables in the publisher's database? | Tables, shaped so that a service could replace them | **A standalone service**, for the reasons under [Why](#why), and OpenFGA, 2026-12-30 |
+| OD6 | What happens while it is away? | Refuse everything | As recommended, 2026-12-30. With OD3 this includes opening apps from R1 on, not only from R2: **please confirm** |
+| OD7 | Is it also the authority on who owns an app? | **No: ownership stays in the publisher's database and is copied to OpenFGA when R2 needs it** ([compared below](#who-owns-an-app)) | Open: the owner asked for a comparison |
+| OD8 | What do people get who use apps today but never created one? | **Viewer.** With no role they would lose the apps they use | Open: follows from OD3 and OD4 |
 
 ## Decisions
 
 | # | Decision | Why |
 |---|---|---|
-| D1 | **The role is kept in the publisher's record, not in the login.** The login says who someone is; the publisher decides what they may do, as it does for ownership. | A change counts from the next request. A role in the login's token would count only once the token is renewed. The publisher needs no access to the login's administration, and the proxy needs no change. R2 needs the role and the apps' access lists together, and the lists belong with the apps. |
-| D2 | **Two roles, and a creator can do everything a viewer can.** The operator is not a third role: they have commands, and an ordinary account. | Nothing asks for more. What the operator may open is R2's question. |
-| D3 | **No recorded role means viewer.** So does any value that the code doesn't know. If the database can't be read, the request fails, as it does today. | Each of these fails towards less access. |
-| D4 | **The role is read from the database for every request and never cached.** It is checked where requests come in, before the app is looked up. | The publisher already reads the user's row on each request, so it costs next to nothing. A viewer's refusal is then the same whether or not an app exists. |
-| D5 | **A viewer's agent gets a JSON-RPC error that says why**, with HTTP status 200, for every MCP method. Not a 403. | Measured, see [What an agent sees](#what-an-agent-sees): after a 403, Claude Code asks the person to sign in, which can't help. |
-| D6 | **Losing the role freezes, it doesn't undo.** What was accepted before the change is finished: a request under way, and a deployment that is queued. After it, the author can take copies but change nothing. Becoming a creator again gives everything back. | Stopping someone's apps hurts their visitors, so it is a separate choice with commands of its own. Cutting a deployment short would need a new way to cancel one, to save minutes. |
-| D7 | **Only `publisher admin` writes roles**, and it takes the login's stable ID, not a name. | It is reachable from inside the publisher's container only. Names can change, so the record may show an old one that now belongs to somebody else. |
-| D8 | **An ID can get a role before its first visit.** | The operator can then create the account, make it a creator and send the invitation in one go. |
-| D9 | **Apps aren't told the role.** They get the same two identity headers as today. | No app needs it, and it would tell every author who may publish. |
+| D1 | **The login says who someone is, OpenFGA what they may do.** Roles are not in the login's token. | A change counts from the next request, not once a token is renewed. Later relations (R2, R9) can't live in a token anyway. |
+| D2 | **OpenFGA as a server of its own, two copies, storing in a Postgres database that nothing else uses.** Its cache stays off, which is the default. | Without the cache [every answer is strongly consistent](https://openfga.dev/docs/interacting/consistency), which D1 relies on. |
+| D3 | **We ask "may this person do this", never "what is their role".** The questions in R1 are `can_publish` and `can_open_apps`. | Roles can then gain groups or be split without touching the code that asks. |
+| D4 | **The proxy asks a small program of ours, the *access check*, before each request to an app**, after it has checked the login. The program asks OpenFGA. | OpenFGA's [own proxy integration](https://github.com/openfga/openfga-envoy) is archived. The program turns a host and a user into a question and a refusal into a page. In R2 only its question changes. |
+| D5 | **The access check is a separate process, not a part of the publisher**, in the same image, like `canary-probe`. | Opening apps must not depend on the publisher, its database or its uploads. It needs neither. |
+| D6 | **Only our own services talk to OpenFGA**, each with a key, and the network admits nobody else. Friends' apps and the VM can't reach it. | Whoever has a key can also write. [Rights per client](https://openfga.dev/docs/getting-started/setup-openfga/access-control) are experimental there and "not recommended for production use". R10 and R11 have to settle this. |
+| D7 | **Fail closed.** No answer within two seconds, an error, or an answer we don't understand is a refusal, which says "try again later" and not "you may not". | OD6. The person shouldn't ask the operator for a role they have. |
+| D8 | **Only `publisher admin` can make a creator**, and it takes the login's stable ID, not a name. | It is reachable from inside the publisher's container only. Names can change, so a recorded one may belong to somebody else by now. |
+| D9 | **Losing the creator role freezes, it doesn't undo.** A request under way and a queued deployment are finished. After that the author can take copies (data, source) but change nothing. | OD2. Stopping apps hurts their visitors, so it is a separate choice. There are no other backups of the data. |
+| D10 | **A refused agent gets a JSON-RPC error that says why**, with HTTP status 200, for every MCP method. | Measured, see [What an agent sees](#what-an-agent-sees): after a 403, Claude Code asks the person to sign in, which can't help. |
+| D11 | **Apps aren't told the role.** They get the same two identity headers as today. | No app needs it, and it would tell every author who may publish. |
+| D12 | **A setting, `ACCESS`, switches it on: `off`, `watch`, `enforce`.** `watch` asks and logs what it would refuse, but lets everything through. | Merging or updating can't lock anyone out, and the way back is a setting. It goes away, with `enforce` for good, in RO5. |
 
 ## Considered and rejected
 
 | Option | Why not |
 |---|---|
-| A role in the login's token, checked by the proxy | Slower to take effect, and set in another place than the access lists of R2. It would be a second layer in front of `/mcp`, but two places that must agree are easy to get wrong, and the publisher already decides everything else there |
-| Both: a header with the role from the proxy | The same, and one more header that must never be forged |
-| HTTP 403 for a viewer's agent | D5. With `insufficient_scope` in it, the [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) even tells clients to sign in again for more rights |
-| Letting a viewer's agent connect to a server without tools, whose instructions say why | Claude Code explained it equally well, but the owner asked that viewers can't use the server at all, and a client may ignore instructions |
+| Roles in the publisher's database | Was recommended: one system less, and one transaction with the audit log. The owner decided for a service (OD5) |
+| A role in the login's token, checked by the proxy | Slower to take effect, and it can't express R2 or R9 |
+| SpiceDB | As capable, and it has also had releases this month. More concepts to learn, and nothing we need that OpenFGA lacks |
+| OpenFGA as a library inside the publisher | Other services couldn't ask it (R10), and apps would need the publisher to be up |
+| The publisher answers the proxy | D5 |
+| Keeping opened apps open for a while when OpenFGA is away | Access that was taken away would linger as well (OD6) |
+| HTTP 403 for a refused agent | D10. With `insufficient_scope` in it, the [MCP specification](https://modelcontextprotocol.io/specification/2025-11-25/basic/authorization) even tells clients to sign in again for more rights |
+| A server without tools whose instructions say why | Claude Code explained it equally well, but the owner asked that only creators can use the server at all |
 | Checking the role in each tool | The next tool would forget it |
-| New users are creators, as today | OD3 |
-| Refusing viewers the console altogether | It is where R5 puts their apps, and where a former creator gets their data |
 
 ## Containment
 
-**Nothing changes for an app.** It gets the same requests with the same headers,
-runs in the same container and reaches the same addresses, so
-`nixos/tests/isolation.nix` and `worker.nix` need no new case. No layer in the
-README changes.
+**An app gets no new way out, and one more thing stands in the way in.** It receives
+the same requests with the same headers and reaches the same addresses, so
+`nixos/tests/isolation.nix` and `worker.nix` need no new case. No layer in the README
+is weakened. OpenFGA and the access check run outside the VM.
 
-What a hostile app could try with roles themselves:
-
-| Attempt | What stops it | Shown by |
+| What a hostile app could try | What stops it | Shown by |
 |---|---|---|
-| Make its visitor a creator, by sending their browser to the console | No route there writes a role (D7) | RO1 test |
-| Use a visitor who is a viewer to publish, through their browser or agent | The publisher refuses them, whatever sent the request | RO2 tests |
-| Learn who is a creator | It isn't told (D9) | The canary reports what arrives; RO3 looks at it |
+| Reach OpenFGA, to read or write roles | The layers that keep it from everything private: the VM's firewall, and the network policy outside it. It would also need a key | The isolation test's refusals of private addresses; RO1, from the VM |
+| Make its visitor a creator through their browser | No route of the console writes a role (D8) | RO1 test |
+| Use a visitor who is a viewer to publish | The publisher refuses them, whatever sent the request | RO3 tests |
+| Let in someone without a role | The check is outside the VM and comes before the app | RO2 tests, then the canary |
+| Learn who is a creator | It isn't told (D11), and the access check adds no header | The canary app reports what arrives |
 
-If the VM is taken over, nothing about roles is in it, and the publisher asks it
-nothing about them.
+**A new risk: the engine itself.** OpenFGA has published 16 security advisories in
+2026, many of them about wrong answers. So the model stays free of conditions and
+exclusions, its version is pinned and updated by Renovate, and our own tests run
+against the real server on every update.
 
 ## Design
 
-### Where the role is checked
+### The parts
 
-| Way in | Viewer | Creator | Checked |
-|---|---|---|---|
-| `/mcp` | Every method is refused | As today | In one middleware of the MCP server, on every request |
-| `/`, the console's first page | A page that says what a viewer can do | As today | On every request |
-| `/connect` | The same explanation instead of the setup steps | As today | On every request |
-| Console pages of one's own app, its source and data | Allowed (a former creator's) | As today | Ownership, as today |
-| Console: the form for a secret, setting and removing one | Refused | As today | On every request |
-| `PUT /uploads/<id>` | Refused, also with a token from before | As today | When the token is used, by the app's owner. The refusal doesn't use the token up |
-| `GET /downloads/<id>` | A link from before the change still works for its 10 minutes | As today | Not by role: the console gives the same person the same files |
-| The apps | Open all of them until R2 (OD1) | As today | Only the login, by the proxy |
-| `/.well-known/…` | Open | Open | It has no login |
+```
+ browser ──► proxy ── login ──► access check ──► OpenFGA ◄── publisher ◄── agent, console
+               │                (may they open it?)             (may they publish?)
+               └── only if allowed ──► the VM, the app
+```
 
-A console route needs a creator unless it is marked as open to viewers, so that a
-forgotten mark refuses. In the same way, an MCP request that arrives without a user
-is refused.
+### The model
+
+```
+model
+  schema 1.1
+
+type user
+
+type platform
+  relations
+    define creator: [user]
+    define viewer: [user] or creator
+    define can_publish: creator
+    define can_open_apps: viewer
+```
+
+There is one object, `platform:apps`. Users are `user:<the login's stable ID>`. A role
+is one relation, and having no role is having none.
+
+The model is a file in this repo, and `publisher admin access-init` loads it. The
+services name the version of the model that they ask with, so a new one can be loaded
+before they use it.
+
+Tried on 2026-12-30 with OpenFGA 1.23.1, storing in memory:
+
+- Replacing `creator` by `viewer` in one write works, and none of 300 changes was
+  followed by an old answer. With Postgres this is still to be shown (RO1).
+- A check took 2 ms, and 7 ms at the 99th percentile, from the same machine.
+- A second model with groups (`viewer: [user, group#member] or creator`) kept the
+  roles given under the first, and a group's member became a viewer.
+
+### Where it is checked
+
+| Way in | No role | Viewer | Creator | Checked by |
+|---|---|---|---|---|
+| An app, every path | Refused | Every app until R2 (OD1) | Every app until R2 | The access check |
+| `/mcp` | Every method is refused | Every method is refused | As today | One middleware of the MCP server |
+| Console: `/` and `/connect` | A page that says why | The same, with what a viewer can do | As today | The publisher |
+| Console: one's own app, its source and data | Refused | Allowed (a former creator's) | As today | The publisher, and ownership |
+| Console: the form for a secret, setting and removing one | Refused | Refused | As today | The publisher, and ownership |
+| `PUT /uploads/<id>` | Refused | Refused, also with a token from before | As today | The publisher, when the token is used, for the app's owner. A refusal doesn't use it up |
+| `GET /downloads/<id>` | Refused | A link from before still works for its 10 minutes: the console gives them the same | As today | The same |
+| `/.well-known/…` | Open | Open | Open | It has no login |
+
+A console route needs a creator unless it is marked otherwise, so that a forgotten mark
+refuses. The question comes before the app is looked up, so a refusal doesn't say
+whether an app exists.
 
 ### How fast a change counts
 
 | | After the command returns |
 |---|---|
-| The MCP server, the console, uploads | From the next request (D4), on all copies. An agent that was refused has to reconnect |
-| Requests and deployments under way | They finish (D6) |
-| The apps | Nothing to change until R2 |
+| Apps, the MCP server, the console, uploads | From the next request. A refused agent has to reconnect |
+| Requests and deployments under way | They finish (D9) |
+| A connection to an app that is open, such as a WebSocket | It lasts until it closes. R2 has to settle this for access per app |
 
-Taking someone's access away altogether is still done in the login, not with a
-role.
+Taking everything away at once is still done in the login.
 
-### The record
+### Who owns an app
 
-```sql
-CREATE TABLE roles (
-	user_id text PRIMARY KEY, -- the login's stable ID; may not have visited yet
-	role    text NOT NULL,    -- viewer, creator
-	changed bigint NOT NULL
-);
-```
+The owner asked for both sides (OD7). Ownership is used in two ways: as a *record* (the
+limit on apps, who may reuse a name, the audit log, notifications) and as a
+*permission* (who may change the app).
 
-It is a table of its own and not a column of `users`, because `users` holds those
-who have visited, and a first visit notifies the operator. Giving a role in advance
-(D8) must not hide that.
+| | Ownership stays in the publisher's database, OpenFGA gets a copy | OpenFGA is the authority |
+|---|---|---|
+| Creating an app | One transaction, as today: name, limit, owner, audit. The copy follows from a queue that is retried, like notifications | Two systems. A crash in between leaves a name without an owner, or an owner without an app |
+| Two people take one name at once | The database refuses the second | OpenFGA refuses only the same relation twice, not a second owner. The database would have to decide after all |
+| The limit on apps | Counted in the same transaction | Read from OpenFGA first, so two calls at once could both pass |
+| A copy is late or lost | The author is refused until it arrives. That is safe, and it can be rebuilt from the database at any time | Nothing to rebuild from |
+| Co-authors and groups (R9) | Relations beside the copied one, with OpenFGA as their authority | The same |
+| Its cost | The queue, and a regular comparison | A repair in both directions |
 
-Each change is written to the audit log in the same transaction, as the operator's,
-with the ID and the old and new role.
+**Recommendation: the database.** What must be unique, counted or recorded together
+belongs in a transaction. OpenFGA is the authority on everything that exists only as
+access: roles now, and in R2 who may open an app.
+
+**R1 copies nothing yet.** Changing an app needs `can_publish` from OpenFGA and
+ownership from the database, as today. R2 is the first to ask something that depends
+on the owner.
 
 ### The operator's commands
 
 ```bash
-/publisher admin users                # name, ID, role, first visit, number of apps
-/publisher admin role <id> creator    # or viewer
+/publisher admin users                      # name, ID, role, first visit, apps
+/publisher admin role <id> creator          # or viewer, or none
+/publisher admin access-init                # loads the model; can be repeated
+/publisher admin access-start               # a role for everyone in the record, see below
 ```
 
-- `users` also lists IDs that have a role but haven't visited.
-- `role` prints whom it changed (name, first visit, apps), or that the ID hasn't
-  visited yet, so that a wrong ID is noticed. An ID that can't be one is refused.
-- Making someone a viewer also prints which apps of theirs still run, and that
-  `admin stop` stops them.
-- The notification of a first sign-in gains the role and the ID, ready to paste.
+- `role` prints whom it changed, or that the ID hasn't visited the publisher yet, so
+  that a wrong ID is noticed. It works before a first visit. If a creator loses the
+  role, it lists their running apps and says how to stop them.
+- The change is written to the audit log first, then to OpenFGA: an attempt too many in
+  the log does no harm. That is how secrets are handled today.
+- `users` also lists IDs that have a role but no visit, and people without a role.
+- The notification of a first sign-in to the console or the MCP server gains the ID and
+  the role, ready to paste.
 
-Inviting a creator: create the account, copy its ID from the login's
-administration, `admin role <id> creator`, send the invitation. For a viewer, leave
-out the command.
+Inviting someone: create the account, copy its ID from the login's administration,
+`admin role <id> viewer` or `creator`, send the invitation. **A forgotten command
+means that nothing works for them.** The page they see says to ask the operator.
 
 ### What an agent sees
 
@@ -160,81 +227,83 @@ a stand-in server, one or two runs each:
 | A normal start, then a JSON-RPC error for a tool call, as when the role changes in between | "connected" | The same |
 
 With the Go SDK that the publisher uses (1.9.1), one receiving middleware can answer
-`initialize`, `server/discover`, `tools/list` and `tools/call` like that, and it
-sees the identity headers. claude.ai and Claude Desktop haven't been tried: RO3.
-
-The text, with the name that the login gave:
+all methods like that, and it sees the identity headers. claude.ai and Claude Desktop
+haven't been tried: RO4.
 
 > You are signed in as anna, who can open apps here but not publish them. Ask the
 > operator to make you a creator, then reconnect. Signing in again doesn't help.
 
-The plugin's skill says today that missing tools mean a missing login. It gains the
+The plugin's skill says today that missing tools mean a missing login. It gains this
 other reason.
 
 ### What a browser sees
 
-- **`/` and `/connect`**: "You can open the apps that people here share with you: ask
-  them for the address. To publish your own, ask the operator to make you a
-  creator." The link **Connect your agent** is gone from the header.
+- **An app, without a role**: status 403 and a page of ours, "You are signed in, but
+  you haven't been given access yet. Ask the person who invited you." It is plain HTML
+  without scripts, and doesn't say whether the app exists. `fetch()` and other requests
+  that aren't page loads get a line of text.
+- **An app, while OpenFGA is away**: status 503, "Access can't be checked right now. Try
+  again in a few minutes."
+- **The console, for a viewer**: "You can open the apps that people here share with you:
+  ask them for the address. To publish your own, ask the operator to make you a
+  creator."
 - **A former creator** also sees the list of their apps, with "You can't change these
-  any more, but you can download their data and source." The secrets' links and
-  buttons are gone.
-- **Anything else** answers 403 with the same explanation, on the console's error
-  page.
+  any more, but you can download their data and source."
 
 ### Moving today's users
 
-1. **RO1 brings the table and the commands, and nothing is refused yet.** A person
-   without a role is still treated as a creator, and `admin users` shows them as
-   such.
-2. Before RO2 is merged, the operator compares `admin users` with the login's accounts. Who has an account
-   but never visited the publisher isn't in the record, so it can't know about them:
-   they get `admin role <id> creator`.
-3. **RO2 starts to refuse.** Its migration makes a creator of everyone in `users` who
-   has no role yet, and keeps the roles that were set. From then on, no role means
-   viewer (D3).
+1. With `ACCESS=off`, `admin access-start` gives a role to everyone in the publisher's
+   record who has none: creator to those who have ever created an app, viewer to the
+   others (OD4, OD8). It prints both lists.
+2. The record knows only those who have visited the console or connected an agent. The
+   operator compares it with the login's accounts and gives the rest a role by ID.
+3. With `ACCESS=watch` for a few days, nothing is refused, and the log names whoever
+   would be. The operator gives them a role, or doesn't.
+4. `ACCESS=enforce`.
 
-Both migrations only add, so the release before keeps working beside the new one.
-While RO2 rolls out, and after a rollback to RO1, nobody is refused. Nobody is
-invited as a viewer before RO2 is in place everywhere.
-
-`publisher import` brings users from before roles, so it makes them creators too.
-
-The canary probe's user only opens its own app. The operator makes it a viewer after
-RO2, and a creator again for the moment that a new canary is published.
+People who could publish and become viewers aren't told beforehand (OD4). Their agent
+and the console explain it. The canary probe's user created the canary app, so it starts
+as a creator. The operator makes it a viewer.
 
 ### What this side expects of the private side
 
-No change for R1 to work, only what already holds: both identity headers come from
-a checked login, a client's own copies are removed, and an ID never passes to
-another person. The operator's notes there on inviting people gain the command
-above.
+- **OpenFGA**: two copies, a Postgres database of its own that is backed up like the
+  publisher's, and a key. Only the publisher and the access check can connect to it.
+  Nothing on it is public, its playground is off.
+- **The access check**: two copies, reachable from the proxy only.
+- **The proxy** asks the access check on every request to an app, **after** it has
+  checked the login and set the identity headers, and refuses if there is no answer. It
+  sends the host and the user's ID, and no cookie or token. A proxy may by default ask
+  before it checks the login. Then the check sees no user and refuses everyone, so RO2
+  proves the order first.
+- **Alerts** when OpenFGA or the access check is down, because then no app opens.
 
 ### What it leaves ready
 
-- **R2** finds the role beside the apps' owners, so the publisher can answer "may this
-  person open this app". The proxy will have to ask it, and R2 must settle what
-  happens to running apps while the publisher is away: today they don't need it.
-  R2 also has to find people who have only ever opened apps: they are in neither
-  table.
-- **R3** has nothing to write for a new viewer (D3), so accepting an invitation needs
-  no code that can write a role. That keeps D7 true.
-- **R5** gets a first page of its own for viewers to replace, on a route that is
-  already open to them.
+- **R2** changes the access check's question from the platform to one app, adds
+  relations for apps, and starts the copy of ownership. Its check outside the VM exists.
+- **R3**: accepting an invitation has to write the viewer role. That code gets a way to
+  write only that, so that D8 stays true.
+- **R5** gets a first page for viewers to replace, and can ask OpenFGA which apps to
+  list.
+- **R9** adds a group to the model without touching roles, as tried above.
 
 ## Chunks
 
 | Chunk | What | Done when |
 |---|---|---|
-| **RO1** | The table, `admin users`, `admin role`, the role and ID in the first sign-in's notification. Nothing is refused | Tests: a role is set, changed, audited and listed, also for an ID that hasn't visited, whose first visit still notifies. A malformed ID and an unknown role are refused. No request to the public handler, signed in or not, changes a role. The release before works on the migrated database. README lists the commands |
-| **RO2** | The migration, the checks, the console's pages for viewers, the skill's text | Before the merge, every account in the login is in `admin users`. Tests: for each row of [Where the role is checked](#where-the-role-is-checked) that the publisher serves, a viewer gets what it says, and the same request from a creator succeeds. Every MCP method and tool is covered by going through the server's own list. A role changed on one copy counts on the other's next request. An upload token from before is refused, and works again after the role is given back. A queued deployment goes live after its author became a viewer. A former creator downloads data and source. Everyone in `users` without a role is a creator after the migration, a viewer set before it stays one, and a new user is a viewer. README describes the roles |
-| **RO3** | Roll-out by the operator, then R1 is marked done. No code | An existing creator publishes. A new test account opens an app, gets the viewer's page, and is refused in Claude Code and claude.ai with the reason shown. After `admin role`, the same account publishes. Made a viewer again, it is refused, and its app still runs. The canary's metrics stay good with its user as a viewer, and its app reports no new header |
+| **RO1** | The model, a client for OpenFGA in the publisher, `ACCESS` (`off` by default), the commands. On the private side: OpenFGA runs | Tests against a real OpenFGA on Postgres: each role allows exactly what the model says; a role is set, changed, removed, audited and listed, also before a first visit; no old answer after a change, with two servers; `access-start` gives the right roles, also to those who deleted all their apps, keeps roles that are set, and can be repeated; a malformed ID or unknown role is refused; no request to the public handler changes a role. Without OpenFGA configured, everything works as before. In production: from the VM, OpenFGA can't be reached, while the publisher reaches it. README lists the commands |
+| **RO2** | The access check. On the private side: the proxy asks it, in `watch` | Tests: viewer and creator pass, no role is refused, and so are a missing, double or malformed ID; each failure of OpenFGA is a refusal within three seconds; `watch` lets all of these through and logs them. Before production, in a throwaway copy of the proxy and login: a signed-in request arrives with its user, one without a login never gets as far, a forged ID header doesn't count, no cookie or token is sent, and a WebSocket is checked too. Then, in production, apps work as before |
+| **RO3** | The publisher's checks, the console's pages, the skill's text | Tests: for each row of [Where it is checked](#where-it-is-checked) that the publisher serves, all three kinds of user get what it says, with every MCP tool taken from the server's own list. A role changed through one copy counts on the other's next request. An upload token from before is refused, and works once the role is back. A queued deployment goes live after its author became a viewer. A former creator downloads data and source |
+| **RO4** | [Moving today's users](#moving-todays-users), then `enforce`. The canary probe also asks as a second user of its own, without a role | Every account in the login has a role or was left out on purpose, and `watch` has logged nobody else for three days. Then: a new account is refused everywhere; as a viewer it opens an app, and is refused in Claude Code and claude.ai with the reason shown; as a creator it publishes; as a viewer again its app still runs. With OpenFGA stopped, apps and publishing are refused, and both work again by themselves after it is back. An app that answers the user without a role raises `apps_canary_login_bypass`, tried once on purpose |
+| **RO5** | `ACCESS` goes away and `enforce` is what is left. README describes the roles and the access check | A publisher or access check without OpenFGA configured doesn't start. R1 is marked done |
 
 ## Out of scope
 
 - **Access per app** (R2), **invitations** (R3), and a list of apps for viewers (R5).
-- **Asking for the creator role in the console**, or giving it there. A message to
-  the operator does it for a small group.
+- **Groups, co-authors and collections of apps** (R9), **other services** that use
+  OpenFGA (R10), and **apps that ask it themselves** (R11). Each needs a design.
+- **Asking for a role in the console**, or giving one there.
 - **Handing an app over to another creator.** Someone who takes over can publish the
   source under a new name.
 - **Telling a person that their role has changed.** The publisher can only notify the

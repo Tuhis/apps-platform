@@ -17,7 +17,7 @@ change on the private side".
 | # | Item | Status |
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
-| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 designed 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). Its questions for the owner are open |
+| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 designed 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). OD6 to OD8 wait for the owner |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 💡 proposed 2026-12-30 |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
@@ -25,6 +25,9 @@ change on the private side".
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 💡 proposed 2026-12-30 |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | 💡 proposed 2026-12-30 |
+| R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
+| R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
+| R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -33,13 +36,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R9 — Title
+## R12 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/09-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/12-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -50,27 +53,27 @@ A new item takes the next free number and this shape:
 
 ## R1 — Roles: viewer and creator
 
-**Goal**: every user has a role. A viewer can open the apps they have access
-to. A creator can also publish apps, and only creators can use the MCP server
-at all.
+**Goal**: a person is a viewer, a creator, or nothing yet. A viewer can open the
+apps they have access to. A creator can also publish apps, and only creators can
+use the MCP server at all.
 
 **Why**: today everyone who is invited can do everything: open every app and
 publish their own. Someone who only wants to use a friend's app shouldn't need
 the right to run code here.
 
-**Design**: [`docs/01-roles.md`](docs/01-roles.md). The publisher keeps the role
-and checks it on every request, so a change counts at once and the login stays as
-it is. The operator sets it with a command. Today's users become creators, and
-whoever is new is a viewer until the operator says otherwise. Until R2, a viewer
-can open every app.
+**Design**: [`docs/01-roles.md`](docs/01-roles.md). Roles are kept in OpenFGA, a
+standalone access service, and checked on every request, so a change counts at
+once. The operator sets them with a command. Whoever has no role can't open
+anything, so the proxy asks before each request to an app. Until R2, a viewer can
+open every app. Those who have ever created an app become creators.
 
-**Order**: The base for R2, R3 and R5. Needs no change on the private side, only
-the operator's steps when it is rolled out.
+**Order**: The base for R2, R3, R5 and R9 to R11. Needs a change on the private
+side: OpenFGA, and the proxy's question.
 
-**Acceptance**: [RO1 to RO3](docs/01-roles.md#chunks).
+**Acceptance**: [RO1 to RO5](docs/01-roles.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD4,
-are open.
+**Status**: 🔧 designed 2026-12-30, not started. OD6 to OD8 in the doc wait for the
+owner.
 
 ## R2 — Who can open an app
 
@@ -206,5 +209,51 @@ isolation tests.
 
 **Order**: Needs none of the others. Worth answering before much is built for
 R7.
+
+**Status**: 💡 proposed 2026-12-30.
+
+## R9 — Groups and co-authors
+
+**Goal**: access can be given to a group of people, and an app can have more than
+one author.
+
+**Why**: naming the same people again for each app is tedious, and two friends who
+make an app together have to share one account's agent.
+
+**Design**: not designed yet. To settle: who makes a group and who sees its members,
+what a co-author may do, and whether apps can be collected and shared together.
+
+**Order**: Needs R1 and R2.
+
+**Status**: 💡 proposed 2026-12-30.
+
+## R10 — Other services use the access service
+
+**Goal**: services outside this platform can ask the access service that R1 brings
+for their own decisions.
+
+**Why**: one place that says who may do what, instead of one for each service.
+
+**Design**: not designed yet. To settle: how services are kept from reading and
+changing each other's relations, and who may be told what. R1 admits only the
+platform's own services.
+
+**Order**: Needs R1 and a change on the private side.
+
+**Status**: 💡 proposed 2026-12-30.
+
+## R11 — Apps ask who may do what
+
+**Goal**: an app can use the platform's groups and relations for what it keeps,
+instead of building its own.
+
+**Why**: apps know who is calling, but each has to invent sharing by itself.
+
+**Design**: not designed yet. Apps are hostile and can't reach anything private
+today, so this is a new way out of a container: it needs a case in the isolation
+test. To settle: how an app asks without reaching the access service itself, that it
+sees and changes only its own relations, and what it learns about people.
+
+**Order**: Needs R1, R2 and probably R9.
 
 **Status**: 💡 proposed 2026-12-30.
