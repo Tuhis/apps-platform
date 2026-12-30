@@ -49,7 +49,7 @@ All answered 2026-12-30.
 | D1 | **The publisher seals and the worker opens.** The publisher has only the public key, the worker has the private one. | The publisher never needs a value again after it was typed. So its database, its backups and its settings together open nothing. |
 | D2 | **HPKE ([RFC 9180](https://www.rfc-editor.org/rfc/rfc9180)) from Go's standard library**, `crypto/hpke`, with MLKEM768-X25519, HKDF-SHA256 and AES-256-GCM. | No new dependency in the worker. The key exchange is a post-quantum hybrid, which matters for old backups. Tried 2026-12-30 with Go 1.26.8: the private key is 32 bytes, the public one 1,216, and sealing adds 1,136 bytes to a value. |
 | D3 | **The app's and the secret's name are part of the seal**, as HPKE's `info`, with a version of the format in front. | A value moved to another app or name doesn't open, whether by a mistake or on purpose. |
-| D4 | **The VM keeps a sealed copy, and the worker opens it only to start a container.** | The worker starts apps by itself, and nothing in the VM may open a connection to the publisher. Asking the database at each start would need a new way out of the VM, and would take apps down with the database. |
+| D4 | **The VM keeps a sealed copy, and the worker opens it only to start a container.** | The worker starts apps by itself, and nothing in the VM may open a connection to the publisher. Asking the database at each start would need a new way out of the VM, and would take apps down with the database. *Revised 2026-12-30: the worker also opens it when it lists the apps or gets a new set, to see that the copy isn't damaged. The values go nowhere.* |
 | D5 | **The publisher always sends an app's whole set, with a revision number that only grows.** The worker replaces its copy in one step, refuses a lower revision, and reports the one it has. The leading publisher sends the set again where the VM is behind. | One order that can be repeated, instead of single changes that can get lost. A refused revision keeps a database restored from an old backup from overwriting newer secrets: the operator decides (D8). |
 | D6 | **A change is saved in the database first.** If the worker can't be reached, the creator is told that the secret is saved and the app doesn't have it yet. | The database is the truth (OD1), and D5 brings it to the VM within a minute or so. |
 | D7 | **The set goes to the worker before a deploy.** So a secret can be set before the first deploy, and a rebuild has them from the start. | Today an app has to be deployed once, and possibly fail, before it can have a secret. |
@@ -99,9 +99,14 @@ CREATE TABLE secrets (
 	name   text COLLATE "C" NOT NULL,
 	key    text  NOT NULL, -- which key it is sealed for
 	sealed bytea NOT NULL,
+	revision bigint NOT NULL, -- of the app, when this was written
 	PRIMARY KEY (app, name, key)
 );
 ```
+
+An app's set is the newest row of each name. *Added 2026-12-30: `revision`. Two copies of
+the publisher can have different public keys in their settings while a key is being
+replaced, and must still send the same set.*
 
 The limits stay: 50 secrets of 32 KB for each app, so 8 MB for a person with five
 apps. They are now checked in the publisher too.
@@ -110,13 +115,79 @@ apps. They are now checked in the publisher too.
 once. Older backups of the database still have the sealed value
 until they expire.
 
-**The worker** gets an order to replace an app's sealed set, one to seal what it has
-(D8), and one to seal for another key (D9). It reports the revision and the names,
-never a value. While publishers of two releases run side by side, it refuses the old
-order that sets a single plaintext value for an app that has a sealed set.
+**The worker** gets an order to replace an app's sealed set, and one to seal what it has
+for a given key (D8 and D9; *one order for both since 2026-12-30*). It reports the
+revision and the names, never a value. While publishers of two releases run side by side,
+it refuses the old order that sets a single plaintext value for an app that has a sealed
+set.
 
-**The key** arrives in a share of its own, and is copied to memory like the
-certificates. It isn't in the certificates' share, because their issuer owns that.
+### The contract between the two
+
+They are separate modules and are deployed separately, so this is fixed here. The format is
+also pinned by `internal/worker/testdata/sealed-v1.json`, which the tests of both read.
+
+| | |
+|---|---|
+| Sealed value | HPKE's encapsulated key followed by the ciphertext, no `aad`, and as `info`: `apps-platform secret v1`, NUL, the app, NUL, the name |
+| Keys, as text | Standard base64 of the 32 or the 1,216 bytes |
+| Key ID | The first 8 bytes of the public key's SHA-256, in hex |
+| A set, in JSON | `{"revision": 7, "secrets": {"API_KEY": {"key": "<ID>", "sealed": "<base64>"}}}` |
+
+`GET /v1/apps` also has `secret_keys`, the IDs of the keys that the worker holds. Each app
+has `secrets_revision`, which is 0 without a sealed set, `secrets_error` if its secrets
+can't be opened, and `secrets_plaintext` as long as the VM has a file with their plaintext.
+
+`PUT /v1/apps/{app}/secrets` takes a set. The worker opens every value before it keeps
+any. An app that it doesn't know is made, without a version. It answers 200 with
+`{"revision": 7, "started": true}` once it has the set. If the app then doesn't start,
+`started` is false and `error` says why: the set is kept all the same. The same set again
+is fine, and changes nothing. **An app is restarted only if its values are other than what
+it runs with.** Refusals:
+
+| Status | When |
+|---|---|
+| 400 | A bad name, too many, or a value that doesn't open for this app and name, is larger than 32 KB, has a NUL or isn't UTF-8 (Docker takes the environment as JSON) |
+| 409 | A lower revision, the same one with another content, or, while the plaintext is there, a set without some of the secrets in it, adopted or not |
+| 412 | The worker doesn't hold a key that the set names |
+
+`POST /v1/apps/{app}/secrets/seal` with `{"key": "<ID>", "revision": 8}` seals what the
+app has, plaintext or sealed for another key, for that one. It keeps the result as that
+revision and answers with the set. If there is nothing to change, it answers with the set
+and the revision that it has. 404 for an app that it doesn't know, 409 if the revision isn't
+higher than its own, 412 as above. The app isn't restarted. If the answer is lost, the
+worker is ahead of the database, which the same order settles.
+
+The worker checks what an app runs with against the container's environment. If a restart
+for new secrets fails, it tries again every minute.
+
+If the VM's file can't be read, or doesn't open although its keys are there, the app reports
+revision 0 and an error, and any revision may replace it: it is only a copy (D4). While the
+plaintext is there too, that counts instead, as before the adoption. It also counts, for
+sealing again, if the key of the adopted set is gone.
+
+The plaintext file stays until the worker gets a set that has every secret in it, by name.
+That shows that the publisher has them, so the publisher sends the adopted set back once it
+has stored it. *Revised 2026-12-30: at first any newer set removed the plaintext. If the
+answer with the adopted secrets had been lost, a set without them would have removed the only
+copy.* If that file can't be read and there is no sealed copy, nobody can tell what would be
+lost, so every order gets a 409. The operator then removes `/appdata/apps/<app>/secrets.json`
+in the VM, and the publisher sends what it has. An app that is deleted loses its secrets at once, not with its data.
+
+**What the publisher makes of it.** With a public key in its settings:
+
+- It doesn't seal for a key that the worker says it doesn't hold: a wrong setting would
+  otherwise lose what people type.
+- An app that still has plaintext secrets is adopted before its first change. If
+  `secrets_plaintext` is still true after that, the adopted set is sent back first.
+- If the worker has a higher revision, nothing is changed or sent, and the creator is told
+  to ask the operator (D5). **One case is left**: the database is restored from an old
+  backup, the worker is away, and secrets are changed often enough to pass its revision.
+  The set from the database then wins.
+- The leader sends sets again only for apps that the worker knows. The others get theirs
+  with a deploy (D7) or `rebuild-all`.
+
+**The key** arrives in a share of its own, `apps-secret-keys`, with one file for each key,
+whatever its name. It is copied to memory like the certificates. It isn't in the certificates' share, because their issuer owns that.
 
 **What the private side has to do**: keep the encrypted private key, deliver it to the
 VM in a second share, give the publisher the public key as a setting, and keep the

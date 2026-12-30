@@ -102,7 +102,10 @@ type containerInfo struct {
 		Running, Paused, Restarting, OOMKilled bool
 		ExitCode                               int
 	}
-	Config     struct{ Labels map[string]string }
+	Config struct {
+		Labels map[string]string
+		Env    []string
+	}
 	HostConfig struct {
 		CgroupParent     string
 		Memory, NanoCpus int64
@@ -154,6 +157,7 @@ type imageInfo struct {
 	ID     string `json:"Id"`
 	Size   int64
 	Config struct {
+		Env     []string
 		Volumes map[string]struct{}
 	}
 }

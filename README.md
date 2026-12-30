@@ -89,6 +89,17 @@ before its deploys go within a minute or so, except one that an unfinished undo
 still needs. If deploys are refused because the disk is almost full, that is the
 first place to look.
 
+An app's secrets are sealed for a key that only the worker has
+([`docs/12`](docs/12-durable-secrets.md)). The VM copies the private key from a share to
+memory, and the worker opens an app's secrets to start it or to check them. Without the key, what
+runs stays up, but an app that has sealed secrets can't be started. The publisher doesn't
+use this yet. For the operator:
+
+```bash
+worker new-key | <what encrypts it>   # makes a pair. The private key goes to a pipe only: there is no other copy
+apps-check-key <public key>           # in the VM: whether what is sealed for that key opens there
+```
+
 ```bash
 go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM

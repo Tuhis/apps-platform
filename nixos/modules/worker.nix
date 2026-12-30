@@ -16,12 +16,57 @@ let
   # nobody can connect, and apps keep running.
   tls = "/run/apps-tls";
 
+  # The private keys that open apps' secrets, in memory only. Without them, apps
+  # that have secrets aren't started, and what runs stays up.
+  secretKeys = "/run/apps-secret-keys";
+
+  # Copies a virtiofs share into the VM's memory, and unmounts it again, because
+  # KubeVirt stops its virtiofs server at the same moment as it asks the VM to
+  # shut down, and unmounting would then hang.
+  copyShare =
+    {
+      what,
+      share,
+      files,
+      to,
+    }:
+    {
+      description = "Copies ${what} into the VM";
+      wantedBy = [ "multi-user.target" ];
+      path = [
+        pkgs.coreutils
+        pkgs.util-linux
+      ];
+      script = ''
+        mkdir -p ${to}-share
+        if ! mount -t virtiofs -o ro ${share} ${to}-share; then
+          echo "Not here: the VM has no share named ${share}." >&2
+          exit 0
+        fi
+        # One rename, so the worker never sees a certificate beside the key of
+        # another.
+        new=$(mktemp -d ${to}.XXXXXX)
+        cp -L ${to}-share/${files} "$new"
+        umount ${to}-share
+        ln -sfn "$new" ${to}.new
+        old=$(readlink ${to} || true)
+        mv -T ${to}.new ${to}
+        [ -z "$old" ] || rm -r "$old"
+      '';
+      serviceConfig = {
+        Type = "oneshot";
+        PrivateMounts = true;
+        UMask = "0077";
+      };
+    };
+
   settings = {
     Listen = ":8444";
     CertFile = "${tls}/tls.crt";
     KeyFile = "${tls}/tls.key";
     CAFile = "${tls}/ca.crt";
     ClientName = "apps-publisher";
+    SecretKeys = secretKeys;
     Metrics = ":9101";
 
     Domain = "apps.tuhis.fi";
@@ -105,6 +150,12 @@ in
 
   config = {
     environment.etc."apps/worker.json".text = builtins.toJSON settings;
+    # Whether what is sealed for a public key opens here.
+    environment.systemPackages = [
+      (pkgs.writeShellScriptBin "apps-check-key" ''
+        exec ${lib.getExe worker} -keys ${secretKeys} check-key "$@"
+      '')
+    ];
 
     # If Docker's first start fails, systemd drops the worker's, and later starts
     # only Docker again.
@@ -118,6 +169,7 @@ in
         "docker.service"
         "apps-caddy.service"
         "apps-tls.service"
+        "apps-secret-keys.service"
         "network-online.target"
       ];
       wants = [
@@ -212,46 +264,28 @@ in
       };
     };
 
-    # The certificates come as a virtiofs share. They are copied and the share is
-    # unmounted again, because KubeVirt stops its virtiofs server at the same
-    # moment as it asks the VM to shut down, and unmounting would then hang.
-    systemd.services.apps-tls = {
-      description = "Copies the worker's certificates into the VM";
-      wantedBy = [ "multi-user.target" ];
-      path = [
-        pkgs.coreutils
-        pkgs.util-linux
-      ];
-      script = ''
-        mkdir -p /run/apps-tls-share
-        if ! mount -t virtiofs -o ro worker-tls /run/apps-tls-share; then
-          echo "No certificates: the VM has no share named worker-tls." >&2
-          exit 0
-        fi
-        # One rename, so the worker never sees a certificate beside the key of
-        # another.
-        new=$(mktemp -d /run/apps-tls.XXXXXX)
-        cp -L /run/apps-tls-share/{tls.crt,tls.key,ca.crt} "$new"
-        umount /run/apps-tls-share
-        ln -sfn "$new" /run/apps-tls.new
-        old=$(readlink /run/apps-tls || true)
-        mv -T /run/apps-tls.new ${tls}
-        [ -z "$old" ] || rm -r "$old"
-      '';
-      serviceConfig = {
-        Type = "oneshot";
-        PrivateMounts = true;
-        UMask = "0077";
-      };
+    # Both come as a virtiofs share.
+    systemd.services.apps-tls = copyShare {
+      what = "the worker's certificates";
+      share = "worker-tls";
+      files = "{tls.crt,tls.key,ca.crt}";
+      to = tls;
     };
-    # Certificates are renewed long before they expire.
-    systemd.timers.apps-tls = {
+    systemd.services.apps-secret-keys = copyShare {
+      what = "the keys that open apps' secrets";
+      share = "apps-secret-keys";
+      files = "*"; # one or two, whatever they are called
+      to = secretKeys;
+    };
+    # Certificates are renewed long before they expire, and a new key is there
+    # long before it is used.
+    systemd.timers = lib.genAttrs [ "apps-tls" "apps-secret-keys" ] (_: {
       wantedBy = [ "timers.target" ];
       timerConfig = {
         OnCalendar = "hourly";
         RandomizedDelaySec = "5m";
       };
-    };
+    });
 
     # Who may connect from outside is the network policy's decision.
     networking.firewall.allowedTCPPorts = [
