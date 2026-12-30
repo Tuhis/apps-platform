@@ -44,7 +44,7 @@ func (r *room) take(l Line) bool {
 // output returns what a container wrote after a time, oldest first, and
 // whether there is more.
 func (d *docker) output(ctx context.Context, name string, after int64, max int) (lines []Line, more bool, err error) {
-	from := after + 1
+	from, now := after+1, time.Now().UnixNano()
 	res, err := d.do(ctx, "GET", fmt.Sprintf("/containers/%s/logs?stdout=1&stderr=1&timestamps=1&since=%d.%09d", name, from/1e9, from%1e9), nil, "")
 	if err != nil {
 		return nil, false, err
@@ -77,7 +77,9 @@ func (d *docker) output(ctx context.Context, name string, after int64, max int) 
 		// first, and the other stream's lines can come between them. Only what is
 		// newer than all before it is kept: a time couldn't say which piece comes
 		// next, and must never go back.
-		if at.UnixNano() <= last {
+		// Lines from the future are left for later: the clock was ahead when they
+		// were written, and they would keep out everything until then.
+		if at.UnixNano() <= last || at.UnixNano() > now {
 			continue
 		}
 		last = at.UnixNano()
