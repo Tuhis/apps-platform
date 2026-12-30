@@ -347,6 +347,15 @@ func (p *Publisher) Rollback(ctx context.Context, u User, app string, version in
 		return err
 	}
 	ctx = context.WithoutCancel(ctx)
+	// Recorded first: one that fails has restarted the app too.
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if err := maxRolledBack.allow(ctx, tx, u); err != nil {
+			return err
+		}
+		return p.audit(ctx, tx, u, app, maxRolledBack.event, fmt.Sprintf("to version %d", version), "")
+	}); err != nil {
+		return p.noted(ctx, u, app, err)
+	}
 	if err := p.worker.rollback(ctx, app, version); isStatus(err, http.StatusNotFound) {
 		return refuse("the app server no longer has version %d. To build it again, call put_files with base_version %d and no files, then deploy", version, version)
 	} else if err != nil {
