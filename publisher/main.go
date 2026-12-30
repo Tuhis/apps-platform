@@ -116,6 +116,9 @@ func admin(args []string) error {
 func probe(log *slog.Logger) error {
 	env, missing := settings()
 	cfg := canary.Config{URL: env("CANARY_URL"), Issuer: env("ISSUER"), User: env("CANARY_USER"), PasswordFile: env("CANARY_PASSWORD_FILE"), Gateway: env("GATEWAY")}
+	if cfg.NoRoleUser = os.Getenv("CANARY_NO_ROLE_USER"); cfg.NoRoleUser != "" { // once roles are enforced
+		cfg.NoRolePasswordFile = env("CANARY_NO_ROLE_PASSWORD_FILE")
+	}
 	listen := env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err

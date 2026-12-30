@@ -17,7 +17,7 @@ change on the private side".
 | # | Item | Status |
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
-| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 being built since 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). The code of RO1 to RO3 is there. Nobody is refused for a role yet |
+| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 being built since 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). RO1 to RO3 are done. Nobody is refused for a role yet |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 💡 proposed 2026-12-30 |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
@@ -72,10 +72,10 @@ side: OpenFGA, and the proxy's question.
 
 **Acceptance**: [RO1 to RO5](docs/01-roles.md#chunks).
 
-**Status**: 🔧 being built since 2026-12-30. In this repo RO1 to RO3 are there: the
-model, the operator's commands, the access check, and the publisher's own checks, which
-`ACCESS` turns on. Left of RO1: a role for everyone who has an account. Left of RO2: the
-proxy's order proven in a copy, and the access check running in production. Then RO4.
+**Status**: 🔧 being built since 2026-12-30. RO1 to RO3 are done: OpenFGA
+and the access check run in production and answer rightly for each role, everyone with an
+account has a role, the proxy's order was proven in a copy, and the publisher has its own
+checks. Nothing asks yet. Next is RO4, which turns it on.
 
 ## R2 — Who can open an app
 
