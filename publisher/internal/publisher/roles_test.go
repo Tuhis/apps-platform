@@ -153,6 +153,11 @@ func TestAccessStart(t *testing.T) {
 	e.p.access.SetRole(t.Context(), "id-bob", access.None)
 	wantText(t, e.admin("POST", "/access-start"), "bob (id-bob): now creator")
 
+	// A removal that failed isn't passed over in silence.
+	s.Drop.Store(2)
+	e.admin("POST", "/role/id-eve/none")
+	wantText(t, e.admin("POST", "/access-start"), "eve (id-eve): still creator, though you decided none. Run `admin role` again")
+
 	e.cfg.Enforce = true
 	e.start()
 	wantText(t, e.admin("POST", "/access-start"), "enforced already")

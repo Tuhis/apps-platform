@@ -293,3 +293,42 @@ func TestACallerThatLeftIsNoFailure(t *testing.T) {
 		t.Fatal(m.String())
 	}
 }
+
+// fake answers May's question with one text after another.
+func fake(t *testing.T, store string, answers ...string) string {
+	model, _ := os.ReadFile("model.json")
+	s := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/stores":
+			fmt.Fprintf(rw, `{"stores":[{"id":"s","name":%q}]}`, store)
+		case r.Method == http.MethodGet:
+			fmt.Fprintf(rw, `{"authorization_models":[{"id":"m",%s]}`, strings.TrimSpace(string(model))[1:])
+		default:
+			io.WriteString(rw, answers[0])
+			answers = answers[1:]
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func TestHalfOfABadAnswerIsForgotten(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	s.Config.URL = fake(t, s.Config.Store, `{"allowed":true,"allowed":"x"}`, `{}`)
+	if ok, err := access.New(s.Config, slog.New(slog.DiscardHandler)).May(t.Context(), "anna", access.OpenApps); ok || err == nil {
+		t.Fatal(ok, err)
+	}
+}
+
+func TestAModelForEveryoneIsNotOurs(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	model, _ := os.ReadFile("model.json")
+	open := strings.ReplaceAll(string(model), `"directly_related_user_types": [{"type": "user"}]`, `"directly_related_user_types": [{"type": "user", "wildcard": {}}]`)
+	store := post(t, s, "/stores", fmt.Sprintf(`{"name":%q}`, s.Config.Store))["id"].(string)
+	post(t, s, "/stores/"+store+"/authorization-models", open)
+	if text, err := access.New(s.Config, slog.New(slog.DiscardHandler)).Init(t.Context()); err != nil || !strings.HasPrefix(text, "loaded the model") {
+		t.Fatal(text, err)
+	}
+}
