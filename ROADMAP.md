@@ -20,7 +20,7 @@ change on the private side".
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). Its questions are answered, not started |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). Its questions are answered, not started |
-| R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` is built, the rest is under way |
+| R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` and `NC2` are built, the rest is under way |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Built. What is left to check is in its status |
@@ -153,8 +153,9 @@ wait.
 
 **Acceptance**: [NC1 to NC8](docs/04-new-console.md#chunks).
 
-**Status**: 🔧 under way. `NC1` is built: the ground, with the refusals as its first pages.
-Nobody sees it until the setting names them.
+**Status**: 🔧 under way. `NC1` and `NC2` are built: the ground, the refusals, the list of
+apps and Your agent. Nobody sees them until the setting names them. Left of `NC2`: following
+its steps for Claude Code, Claude Desktop and claude.ai with a real account.
 
 ## R5 — The console for viewers
 

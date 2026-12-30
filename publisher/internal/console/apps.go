@@ -1,0 +1,42 @@
+package console
+
+// Apps is the list of someone's apps.
+type Apps struct {
+	Frame
+	Say      Say
+	Also     []Also
+	Tiles    []Tile
+	More     bool        // one may create another
+	Together []SharedBar // or
+	Unknown  Words       // why there is none, and
+	Old      []OldUse    // what was measured last
+}
+
+// SharedBar is a limit that one's apps share, and each one's part of it.
+type SharedBar struct {
+	Meter
+	Shares []Share
+}
+
+// Share is one app's part. The places are percentages.
+type Share struct {
+	Name     string // empty for what is left of deleted apps
+	Text     string
+	Color    int // 1 to 5, or 0 for deleted apps
+	X, Width string
+}
+
+// OldUse is the newest that is known of an app.
+type OldUse struct {
+	Name string
+	Text string
+	Age  string
+}
+
+func (*Apps) template() string { return "apps" }
+
+// Connect is about one's agent. It is also what someone without an app gets to
+// see instead of a list.
+type Connect struct{ Frame }
+
+func (*Connect) template() string { return "connect" }

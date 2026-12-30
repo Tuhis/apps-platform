@@ -10,7 +10,10 @@
 
 {{define "say-below"}}<section class="say below {{.Level}}"><h2>{{template "phrases" .Text}}</h2>{{range .Help}}<p>{{.}}</p>{{end}}</section>{{end}}
 
-{{define "also"}}<a class="also" href="/apps/{{.App}}">{{template "icon" .App}}<span>{{template "name" .App}}{{.Text}}</span></a>{{end}}
+{{define "also"}}{{if .App}}<a class="also" href="/apps/{{.App}}">{{template "icon" .App}}<span>{{template "name" .App}}{{.Text}}</span></a>{{else}}<a class="also" href="#together"><span>{{.Text}}</span></a>{{end}}{{end}}
+
+{{/* What one copies. The script adds a button to it. */}}
+{{define "copy"}}<pre data-copy>{{.}}</pre>{{end}}
 
 {{define "icon"}}{{with icon .}}<svg class="icon" viewBox="0 0 100 100" aria-hidden="true"><rect width="100" height="100" fill="{{.Ground}}"/>{{range .Shapes}}<path transform="{{.Transform}}" d="{{.Path}}" fill="{{.Fill}}"/>{{end}}</svg>{{end}}{{end}}
 

@@ -1,0 +1,29 @@
+{{define "connect"}}{{template "top" .}}
+<section class="say"><h1><span>Connect your agent,</span> <span>then ask it to make something.</span></h1><p>Apps are made by your agent, not here. When one is published, it shows up under Apps.</p></section>
+<div class="cards">
+<section class="card three"><h2>Claude Code</h2>
+<ol class="steps">
+<li>Run these once in a terminal:{{template "copy" "claude plugin marketplace add Tuhis/apps-platform\nclaude plugin install ioio-vibe@ioio-vibe"}}</li>
+<li>Start <code>claude</code> and type <code>/mcp</code>.</li>
+<li>Choose <code>ioio-vibe</code> and sign in.</li>
+</ol></section>
+<section class="card three"><h2>Claude Desktop or claude.ai</h2>
+<ol class="steps">
+<li>Open <b>Customize</b>, then <b>Plugins</b>, and choose <b>Add marketplace</b>.</li>
+<li>Enter <code>Tuhis/apps-platform</code>.</li>
+<li>Install <code>ioio-vibe</code> from the list.</li>
+<li>Connect the plugin’s <code>ioio-vibe</code> connector and sign in.</li>
+</ol></section>
+<section class="card"><h2>Then ask for an app</h2>
+<p class="example">“Make a page where we can vote on Friday’s film, and publish it.”</p>
+<p>The first time you sign in, you may be asked to give Claude access.</p></section>
+<section class="card"><h2>Good to know</h2>
+<ul class="facts">
+<li>Everyone who has been given access here can open your apps.</li>
+<li class="mind"><b>There are no backups.</b> Don’t keep the only copy of something in an app.</li>
+<li>An app’s page here has a link to download its data.</li>
+<li>The operator can read what your apps print to their logs.</li>
+<li>If something here gets in your agent’s way, it may send the operator a short note about it. It should tell you when it does. If you don’t want that, tell your agent.</li>
+</ul></section>
+</div>
+{{template "bottom" .}}{{end}}

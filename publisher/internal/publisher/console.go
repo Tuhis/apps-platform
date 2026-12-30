@@ -74,6 +74,9 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		needs(access.Publish, pattern, f)
 	}
 	needs(access.OpenApps, "GET /{$}", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		if p.hasNewConsole(u) {
+			return p.newApps(rw, r, u)
+		}
 		viewer, err := p.isViewer(r.Context(), u)
 		if err != nil {
 			return err
@@ -86,6 +89,9 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		return nil
 	})
 	needs(access.OpenApps, "GET /connect", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		if p.hasNewConsole(u) {
+			return p.newConnect(rw, r, u)
+		}
 		viewer, err := p.isViewer(r.Context(), u)
 		if err != nil {
 			return err
