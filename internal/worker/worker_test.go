@@ -442,16 +442,17 @@ func TestExportSize(t *testing.T) {
 
 // fakeDocker answers for one container. It refuses whatever refuse matches.
 type fakeDocker struct {
-	mu      sync.Mutex
-	refuse  string
-	dying   int    // how many times Docker won't remove a container
-	running string // the image
-	calls   []string
-	output  []string // with times
-	events  string
-	created map[string]any
-	state   string // what inspect answers, if not an app that exited with code 7
-	labels  map[string]string
+	mu       sync.Mutex
+	refuse   string
+	dying    int    // how many times Docker won't remove a container
+	running  string // the image
+	calls    []string
+	output   []string // with times
+	events   string
+	created  map[string]any
+	state    string // what inspect answers, if not an app that exited with code 7
+	labels   map[string]string
+	networks string
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -497,6 +498,8 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			rw.Write(binary.BigEndian.AppendUint32([]byte{1, 0, 0, 0}, uint32(len(l))))
 			io.WriteString(rw, l)
 		}
+	case call == "GET /networks":
+		io.WriteString(rw, d.networks)
 	case strings.HasPrefix(call, "GET /containers/"):
 		if d.running == "" {
 			http.Error(rw, `{"message":"none"}`, 404)

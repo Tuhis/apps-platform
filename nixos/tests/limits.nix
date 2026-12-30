@@ -31,20 +31,6 @@ in
     { nodes, ... }:
     ''
       ${prelude nodes}
-      import contextlib, traceback
-
-      failures = []
-
-      @contextlib.contextmanager
-      def case(name):
-          """One case that fails doesn't hide what the others find."""
-          try:
-              with subtest(name):
-                  yield
-          except Exception as e:
-              traceback.print_exc()
-              failures.append(f"{name}: {type(e).__name__} {e}"[:1000])
-
       def usage():
           """What the worker knows once it has looked again."""
           before = api("GET", "/usage")["at"]
@@ -349,8 +335,6 @@ in
           api("POST", "/apps/mistake/start")
           assert get("mistake") == "ok\n" and not of(usage(), "mistake")["crashed"]
 
-      for f in failures:
-          print("FAILED", f)
-      assert not failures
+      no_failures()
     '';
 }

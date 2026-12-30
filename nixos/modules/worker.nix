@@ -30,6 +30,7 @@ let
     DockerSocket = "/run/docker.sock";
     CaddySocket = "/run/apps-caddy/admin.sock";
     CaddyConfig = "/var/lib/apps-caddy/config.json";
+    CaddyBusyLog = "/run/apps-caddy/busy.log";
     ResolvConf = "/etc/apps/resolv.conf";
     Runtime = "runsc";
     Cgroups = "/sys/fs/cgroup";
@@ -54,6 +55,7 @@ let
     Promise = 128 * mib;
     MaxLog = 64 * 1024;
     MaxSecret = 32 * 1024;
+    MaxRequests = 200;
     DefaultLimits = {
       memory_mb = 512;
       milli_cpu = 1000;
@@ -125,6 +127,7 @@ in
       path = [
         config.virtualisation.docker.package
         pkgs.coreutils
+        pkgs.nftables
         pkgs.xfsprogs
         config.systemd.package # systemctl, for the slices
       ];
@@ -155,6 +158,7 @@ in
           "AF_UNIX"
           "AF_INET"
           "AF_INET6"
+          "AF_NETLINK" # nft, to read what was refused to each app
         ];
       };
     };

@@ -58,7 +58,7 @@ everything, stop `apps-worker` first, or the VM.
 
 **What an app may use** is limited by systemd slices around its container, one
 for each app inside one for its owner (`slices.go`, `groups.go` and `disk.go` in
-`internal/worker`). All limits are in `nixos/modules/worker.nix`, and
+`internal/worker`). Those limits are in `nixos/modules/worker.nix`, and
 [`docs/07-resource-limits.md`](docs/07-resource-limits.md) says why they are what
 they are. Apps, builds and the system share the memory. When the apps' part is
 nearly full, the worker ends the app furthest above the 128 MB that each is
@@ -72,6 +72,13 @@ systemd-cgtop apps.slice
 curl -s localhost:9101/metrics | grep apps_app_
 ```
 
+Outside the slices:
+
+| | Limit for each app | Where |
+|---|---|---|
+| Network | 100 Mbit/s each way, 512 connections open to the outside, 100 new ones a second after the first 500. The same for a build | `nixos/modules/network-limits.nix`, by the app's bridge |
+| Visitors' requests | 200 at a time, then a 503 page | Caddy (`internal/worker/caddy.go`) |
+
 An update of gVisor doesn't reach a container that already runs, so the worker
 starts every app again after one. Each is away for a few seconds.
 
@@ -84,6 +91,7 @@ first place to look.
 go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM
 cd nixos && nix build -L .#checks.x86_64-linux.limits   # runs a quiet app beside a loud one
+cd nixos && nix build -L .#checks.x86_64-linux.network-limits   # the same for network and requests
 ```
 
 ## The publisher

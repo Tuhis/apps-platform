@@ -1,4 +1,4 @@
-// load is both apps of limits.nix, the quiet one and the loud one, and the
+// load is both apps of limits.nix and network-limits.nix, the quiet one and the loud one, and the
 // client that times the quiet one. The loud one takes its orders over HTTP.
 package main
 
@@ -23,7 +23,11 @@ func main() {
 	case os.Args[1] == "sleep":
 		time.Sleep(time.Hour)
 	case os.Args[1] == "probe":
-		probe(os.Args[2], os.Args[3], os.Args[4])
+		probe(os.Args[2], os.Args[3], os.Args[4], len(os.Args) > 5)
+	case os.Args[1] == "peer":
+		peer()
+	case os.Args[1] == "stay":
+		stay(os.Args[2], os.Args[3], os.Args[4], os.Args[5])
 	}
 }
 
@@ -100,6 +104,7 @@ func serve() {
 	})
 	order("/exit", func(r *http.Request) any { os.Exit(n(r)); return nil })
 	order("/print", func(r *http.Request) any { fmt.Println(r.FormValue("text")); return "printed" })
+	networkOrders()
 	fmt.Println(http.ListenAndServe(":8080", nil))
 }
 
@@ -126,10 +131,11 @@ func write(name string, b []byte, times int, sync bool) error {
 	return nil
 }
 
-// probe asks an app again and again and prints how long it took, in ms.
-func probe(url, host, seconds string) {
+// probe asks an app again and again and prints how long it took, in ms. With
+// fresh, each time on a new connection.
+func probe(url, host, seconds string, fresh bool) {
 	s, _ := strconv.Atoi(seconds)
-	client := &http.Client{Timeout: 10 * time.Second}
+	client := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{DisableKeepAlives: fresh}}
 	var times []float64
 	failed := 0
 	for begin := time.Now(); time.Since(begin) < time.Duration(s)*time.Second; time.Sleep(10 * time.Millisecond) {

@@ -38,6 +38,8 @@ type Worker struct {
 
 	routeMu sync.Mutex
 	builds  sync.Mutex // one at a time
+
+	refused refused
 }
 
 type entry struct {
@@ -666,7 +668,16 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 	if err != nil {
 		return err
 	}
-	return w.docker.call(ctx, "POST", "/containers/"+name+"/start", nil, nil)
+	if err := w.docker.call(ctx, "POST", "/containers/"+name+"/start", nil, nil); err != nil {
+		return err
+	}
+	if e, err := w.entry(a.Name); err == nil {
+		w.mu.Lock()
+		e.use.Began = time.Now().Unix()
+		w.mu.Unlock()
+		w.keepHistory(e)
+	}
+	return nil
 }
 
 // waitReady returns when the app answers over HTTP, whatever the answer is.
