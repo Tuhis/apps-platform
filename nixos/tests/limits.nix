@@ -168,8 +168,7 @@ in
           vm.succeed("systemctl set-property --runtime apps-u40.slice MemoryHigh=infinity MemoryMax=infinity")
           count = len(of(usage(), "crew4")["events"])
           order("crew4", "/hold?n=400")
-          assert get("crew4") == "ok
-" and len(of(usage(), "crew4")["events"]) == count
+          assert get("crew4") == "ok\n" and len(of(usage(), "crew4")["events"]) == count
           vm.succeed("docker restart app-crew4")
           back("crew4")
           limits("crew4", owner=40, owner_limits={"memory_mb": 512})
