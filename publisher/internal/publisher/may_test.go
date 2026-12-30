@@ -278,8 +278,13 @@ func TestStartAndRollbackByRole(t *testing.T) {
 	e.role(dave, access.None)
 	for who, app := range apps {
 		e.app(app, func(a *fakeApp) { a.stopped, a.use = true, args{"crashed": true} })
-		for tool, more := range map[string]args{"start_app": {"app": app}, "rollback": {"app": app, "version": 1}} {
-			_, code, text := e.raw(who, "tools/call", map[string]any{"name": tool, "arguments": more})
+		// In this order: going back starts the app too.
+		for _, call := range []struct {
+			tool string
+			args args
+		}{{"start_app", args{"app": app}}, {"rollback", args{"app": app, "version": 1}}} {
+			tool := call.tool
+			_, code, text := e.raw(who, "tools/call", map[string]any{"name": tool, "arguments": call.args})
 			if refused := code == refusedCode; refused != (who != anna) {
 				t.Errorf("%s as %s: %s", tool, who.name, text)
 			}

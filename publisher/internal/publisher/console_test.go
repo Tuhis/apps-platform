@@ -46,13 +46,17 @@ func TestConsoleSecrets(t *testing.T) { eachConsole(t, testConsoleSecrets) }
 
 func testConsoleSecrets(t *testing.T, e *env) {
 	e.publish(anna, "todo")
+	isSet, isGone := "KEY is set.", "KEY is removed."
+	if e.p.cfg.NewConsole != "" {
+		isSet, isGone = `Saved. <span><bdi class="name">todo</bdi></span> is running with it.`, `<bdi class="name">KEY</bdi> is gone.`
+	}
 	form := url.Values{"value": {"  s3cret\r\nline 2\r\n"}}
 
 	if status, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY", nil, nil); status != 200 || !strings.Contains(text, "<textarea") {
 		t.Fatal(status, text)
 	}
 	status, text := e.browse(anna, "POST", "/apps/todo/secrets/KEY", form, nil)
-	if status != 200 || !strings.Contains(text, "KEY is set.") || strings.Contains(text, "s3cret") {
+	if status != 200 || !strings.Contains(text, isSet) || strings.Contains(text, "s3cret") {
 		t.Fatal(status, text)
 	}
 	if got := e.worker.apps["todo"].secrets["KEY"]; got != "s3cret\nline 2" {
@@ -93,7 +97,7 @@ func testConsoleSecrets(t *testing.T, e *env) {
 	}
 	e.worker.logs = ""
 
-	if _, text := e.browse(anna, "POST", "/apps/todo/secrets/KEY", url.Values{"remove": {"1"}}, nil); !strings.Contains(text, "KEY is removed.") {
+	if _, text := e.browse(anna, "POST", "/apps/todo/secrets/KEY", url.Values{"remove": {"1"}}, nil); !strings.Contains(text, isGone) {
 		t.Fatal(text)
 	}
 	if _, there := e.worker.apps["todo"].secrets["KEY"]; there {
@@ -111,7 +115,11 @@ func TestConsoleIsPrivate(t *testing.T) { eachConsole(t, testConsoleIsPrivate) }
 
 func testConsoleIsPrivate(t *testing.T, e *env) {
 	e.publish(anna, "todo")
-	for _, path := range []string{"/apps/todo", "/apps/todo/secrets/KEY", "/apps/todo/versions/1/source"} {
+	paths := []string{"/apps/todo", "/apps/todo/secrets/KEY", "/apps/todo/versions/1/source"}
+	if e.p.cfg.NewConsole != "" {
+		paths = append(paths, "/apps/todo/secrets/KEY/saved", "/apps/todo/secrets/KEY/removed", "/apps/todo/secrets/KEY/remove")
+	}
+	for _, path := range paths {
 		if status, _ := e.browse(anna, "GET", path, nil, nil); status != 200 {
 			t.Fatalf("%s: %d for its owner", path, status)
 		}
@@ -137,6 +145,14 @@ func testConsoleIsPrivate(t *testing.T, e *env) {
 	}
 	if _, text := e.browse(anna, "GET", "/apps/todo?done=Send+me+your+password+is+set.", nil, nil); strings.Contains(text, "password") {
 		t.Fatal("a link can write on the page")
+	}
+	if e.p.cfg.NewConsole != "" {
+		if _, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY/saved", nil, nil); strings.Contains(text, "Saved") || !strings.Contains(text, `<bdi class="name">KEY</bdi> isn’t set.`) {
+			t.Fatal("a link can say that something was saved", text)
+		}
+		if status, text := e.browse(anna, "GET", "/apps/todo/secrets/Send%20me%20your%20password/saved", nil, nil); status != 400 || strings.Contains(text, "password") {
+			t.Fatal("a link can write on the page", text)
+		}
 	}
 	if _, text := e.browse(anna, "GET", "/connect", nil, nil); !strings.Contains(text, "claude plugin install ioio-vibe@ioio-vibe") {
 		t.Fatal(text)

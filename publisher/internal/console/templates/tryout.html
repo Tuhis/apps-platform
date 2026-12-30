@@ -1,0 +1,12 @@
+{{define "tryout"}}{{template "top" .}}
+<section class="say"><h1>What the script does</h1></section>
+<div class="cards">
+<section class="card"><h2>Times</h2><ul class="rows">{{range .Times}}<li>{{template "time" .}}</li>{{end}}</ul></section>
+<section class="card"><h2>What one copies</h2><pre data-copy>{{.Command}}</pre></section>
+<section class="card"><h2 id="chart">A chart</h2>
+<svg data-chart role="img" aria-labelledby="chart" width="100%" height="120"><line x1="0" x2="100%" y1="60" y2="60" stroke="currentColor"/>
+{{range .Points}}<rect x="{{.At}}%" width="10%" height="120" fill="transparent"><title>{{.Text}}</title></rect>{{end}}</svg></section>
+<section class="card"><h2>What a new page would lose</h2><label for="typed">Something typed</label><input id="typed">
+<details><summary class="link">More</summary><p>This stays open.</p></details></section>
+</div>
+{{template "bottom" .}}{{end}}
