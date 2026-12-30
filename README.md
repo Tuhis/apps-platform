@@ -8,6 +8,7 @@ agents, each behind a shared login, without trusting the code they publish.
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
 | `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use |
 | `publisher/` | The part outside it that decides who may do what | In use |
+| `canary/` | An app that tells the publisher's `canary-probe` what reached it | In use |
 | `plugin/` | The Claude Code plugin: a skill, app templates and the MCP server's address | In use |
 
 The Kubernetes manifests and the design are in a private repo.
@@ -118,6 +119,19 @@ only on that disk: apps start empty, and it lists the secrets to set again.
 ```bash
 cd publisher && go test ./...
 ```
+
+### The canary
+
+`/publisher canary-probe` is a separate program in the same image. Every five
+minutes it asks for the app in `canary/` like a visitor would, without a login,
+with forged ones and signed in as a user of its own, and serves what it found as
+metrics:
+
+| Metric | Is |
+|---|---|
+| `apps_canary_token_leak` | 1 if the app received any cookie but the probe's own, or an `Authorization` header |
+| `apps_canary_login_bypass` | 1 if the app answered without a login, or believed forged identity headers |
+| `apps_canary_last_success_timestamp_seconds` | When everything was last as it should be. Alert on its age too: the other two keep their last known value |
 
 Settings are environment variables: see `main.go`. The `publisher` workflow
 pushes `ghcr.io/tuhis/apps-publisher`.

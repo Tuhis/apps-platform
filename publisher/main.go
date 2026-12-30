@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Tuhis/apps-platform/publisher/internal/canary"
 	"github.com/Tuhis/apps-platform/publisher/internal/publisher"
 )
 
@@ -22,6 +23,13 @@ import (
 const adminListen = "127.0.0.1:9091"
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "canary-probe" {
+		if err := probe(slog.New(slog.NewJSONHandler(os.Stdout, nil))); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		if err := admin(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -68,15 +76,52 @@ func admin(args []string) error {
 	return err
 }
 
-func run(log *slog.Logger) error {
-	var missing []string
-	env := func(name string) string {
+// probe is a program of its own that shares the image. It has none of the
+// publisher's access.
+func probe(log *slog.Logger) error {
+	env, missing := settings()
+	cfg := canary.Config{URL: env("CANARY_URL"), Issuer: env("ISSUER"), User: env("CANARY_USER"), PasswordFile: env("CANARY_PASSWORD_FILE"), Gateway: env("GATEWAY")}
+	listen := env("METRICS_LISTEN")
+	if err := missing(); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	p := canary.New(cfg, log)
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", p)
+	failed := make(chan error, 1)
+	go func() { failed <- publisher.Server(listen, mux).ListenAndServe() }()
+	go p.Run(ctx)
+	log.Info("probing", "url", cfg.URL)
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// settings reads the environment, and says at the end what wasn't there.
+func settings() (env func(string) string, missing func() error) {
+	var names []string
+	env = func(name string) string {
 		v := strings.TrimSuffix(os.Getenv(name), "/")
 		if v == "" {
-			missing = append(missing, name)
+			names = append(names, name)
 		}
 		return v
 	}
+	return env, func() error {
+		if names != nil {
+			return fmt.Errorf("not set: %s", strings.Join(names, ", "))
+		}
+		return nil
+	}
+}
+
+func run(log *slog.Logger) error {
+	env, missing := settings()
 	cfg := publisher.Config{
 		Name:      env("NAME"),
 		PublicURL: env("PUBLIC_URL"), Issuer: env("ISSUER"), Scope: env("SCOPE"), AppsDomain: env("APPS_DOMAIN"), DataDir: env("DATA_DIR"),
@@ -85,8 +130,8 @@ func run(log *slog.Logger) error {
 	}
 	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
-	if missing != nil {
-		return fmt.Errorf("not set: %s", strings.Join(missing, ", "))
+	if err := missing(); err != nil {
+		return err
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
