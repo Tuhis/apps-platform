@@ -54,9 +54,13 @@ let
     v2 = source { index = "v2"; };
     broken = source { dockerfile = steps "echo this step fails; exit 3"; };
     nodockerfile = pkgs.runCommand "source.tar.gz" { } "mkdir a; touch a/README; tar czf $out -C a .";
-    volume = source { dockerfile = "FROM scratch\nCOPY bin /bin\nVOLUME /cache\nCMD [\"/bin/httpd\", \"-f\", \"-p\", \"8080\"]\n"; };
+    volume = source {
+      dockerfile = "FROM scratch\nCOPY bin /bin\nVOLUME /cache\nCMD [\"/bin/httpd\", \"-f\", \"-p\", \"8080\"]\n";
+    };
     # The device file comes first in the image, with much left to read after it.
-    device = source { dockerfile = steps "busybox mknod /a c 10 229 && dd if=/dev/zero of=/b bs=1M count=100"; };
+    device = source {
+      dockerfile = steps "busybox mknod /a c 10 229 && dd if=/dev/zero of=/b bs=1M count=100";
+    };
     crash = source {
       dockerfile = runs "";
       start = "echo wrecked > /data/note; echo cannot find my config; exit 7";
