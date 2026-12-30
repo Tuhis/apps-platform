@@ -61,7 +61,7 @@ type Publisher struct {
 	workerUp  atomic.Bool
 
 	logBudgets  map[string]logBudget // of CollectLogs alone
-	logsAt      atomic.Int64         // when it last had everything, in Unix seconds
+	logsAt      atomic.Int64         // when it last got lines from every source, in Unix seconds
 	logsDropped atomic.Int64
 
 	poll time.Duration

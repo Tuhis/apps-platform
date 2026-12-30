@@ -204,7 +204,7 @@ func (p *Publisher) MetricsHandler() http.Handler {
 			{"apps", "gauge", "Apps that aren't deleted.", apps},
 			{"notifications_unsent", "gauge", "Notifications ntfy hasn't accepted yet.", unsent},
 			{"notifications_oldest_seconds", "gauge", "Age of the oldest unsent notification.", oldest},
-			{"logs_behind_seconds", "gauge", "Time since the log collector last had everything apps wrote.", behind},
+			{"logs_behind_seconds", "gauge", "Time since collecting logs last worked for every app. One that writes too much may still be behind.", behind},
 			{"logs_dropped_total", "counter", "Lines left out because an app wrote too many.", p.logsDropped.Load()},
 			{"deployments_live_total", "counter", "Deployments that went live.", live},
 			{"deployments_failed_total", "counter", "Deployments that failed.", failed},

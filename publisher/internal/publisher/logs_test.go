@@ -163,12 +163,22 @@ func TestLogTimes(t *testing.T) {
 	e.worker.output[""] = []logLine{{Time: 5, Unit: "comin", Text: "from long ago"}}
 	e.collect(true)
 	for _, at := range c.at {
-		if d := time.Since(time.Unix(0, at)); d < 0 || d > logsBack+time.Minute {
+		if d := time.Since(time.Unix(0, at)); d < -logsAhead || d > logsBack+time.Minute {
 			t.Error(d)
 		}
 	}
+	// A clock a little ahead is no lie, and its lines come once.
+	c.got["apps/todo"] = nil
+	e.worker.output["todo"] = []logLine{{Time: time.Now().Add(20 * time.Second).UnixNano(), Text: "ahead"}}
+	e.publish(anna, "other")
+	e.worker.output["other"] = e.worker.output["todo"]
+	e.collect(true)
+	e.collect(true)
+	if n := len(c.got["apps/other"]); n != 1 {
+		t.Error("came", n, "times")
+	}
 	// It must not hide what comes later.
-	e.worker.output["todo"] = []logLine{{Time: time.Now().UnixNano(), Text: "now"}}
+	e.worker.output["todo"] = []logLine{{Time: time.Now().Add(2 * logsAhead).UnixNano(), Text: "now"}}
 	e.collect(true)
 	if !slices.Contains(c.got["apps/todo"], "now") {
 		t.Error(c.got)

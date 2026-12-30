@@ -25,6 +25,8 @@ const (
 	logPages  = 3                  // of one source, before the next gets its turn
 	logsBack  = 6 * 24 * time.Hour // Loki refuses lines older than a week
 
+	logsAhead = time.Minute // how far the VM's clock may be ahead
+
 	// The limit for one app. A line costs one, and one more for each 256 bytes:
 	// so 50 short lines a second, or 12 KB/s. It counts by the lines' own
 	// times, so that catching up after an outage drops nothing.
@@ -125,7 +127,7 @@ func (p *Publisher) logSources(ctx context.Context) ([]logSource, error) {
 
 func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, err error) {
 	now := time.Now()
-	oldest := now.Add(-logsBack).UnixNano()
+	oldest, newest := now.Add(-logsBack).UnixNano(), now.Add(logsAhead).UnixNano()
 	var page *logPage
 	position := s.position
 	if s.app == "" {
@@ -143,9 +145,9 @@ func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, e
 		} else if err != nil {
 			return false, err
 		}
-		// Never back, and never past now: that would hide what comes until then.
+		// Never back, and never far past now: that would hide what comes until then.
 		for _, l := range page.Lines {
-			after = max(after, min(l.Time, now.UnixNano()))
+			after = max(after, min(l.Time, newest))
 		}
 		position = strconv.FormatInt(after, 10)
 	}
@@ -160,7 +162,7 @@ func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, e
 	var kept []logLine
 	dropped := 0
 	for _, l := range page.Lines {
-		l.Time = min(max(l.Time, oldest), now.UnixNano())
+		l.Time = min(max(l.Time, oldest), newest)
 		if !budget.take(l) {
 			dropped++
 			continue
@@ -169,7 +171,7 @@ func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, e
 		kept = append(kept, l)
 	}
 	if dropped > 0 {
-		kept = append(kept, logLine{Time: min(max(page.Lines[len(page.Lines)-1].Time, oldest), now.UnixNano()),
+		kept = append(kept, logLine{Time: min(max(page.Lines[len(page.Lines)-1].Time, oldest), newest),
 			Unit: "apps-worker", Text: fmt.Sprintf("[%d lines left out here: more than %d a second]", dropped, logRate)})
 	}
 	if err := p.sendLogs(ctx, s.app, kept); err != nil {
