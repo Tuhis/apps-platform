@@ -393,9 +393,12 @@ in
 
       with subtest("a deleted app is gone, and its data is kept for a while"):
           client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+          vm.succeed("ls -d /appdata/apps/evil/snapshots/*")
           api("DELETE", "/apps/evil")
           assert "no app here" in get("evil")
           vm.succeed("ls /appdata/trash/evil-*/data/own", "test ! -e /appdata/apps/evil")
+          vm.wait_until_fails("ls -d /appdata/trash/evil-*/snapshots/*", timeout=120)
+          vm.succeed("ls /appdata/trash/evil-*/data/own")
           vm.fail("docker container inspect app-evil")
           assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["poll"]
           assert 'apps_worker_apps{state="running"} 1' in client.succeed("curl -s http://${vm}:9101/metrics")
