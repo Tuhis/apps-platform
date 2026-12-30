@@ -55,6 +55,7 @@ func (p *Publisher) mcpHandler() http.Handler {
 	s := mcp.NewServer(&mcp.Implementation{Name: p.cfg.Name, Version: "1"},
 		&mcp.ServerOptions{Logger: log, Instructions: strings.ReplaceAll(instructions, "{{DOMAIN}}", p.cfg.AppsDomain)})
 	p.addTools(s)
+	s.AddReceivingMiddleware(p.onlyCreators)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, Logger: log, MaxRequestBodyBytes: 2 << 20})
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {

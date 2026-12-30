@@ -13,6 +13,11 @@ If the tools aren't there, or say that the login is missing, ask the person to
 type `/mcp`, choose `ioio-vibe` and sign in. Only people with an invitation can.
 Don't look for another way to publish.
 
+If `/mcp` shows that `ioio-vibe` failed, or its answer says that the person may not
+publish, signing in again doesn't help: their account can open apps but not publish
+them, or has no access yet. Tell them what the message says. The operator can change it,
+and then they reconnect in `/mcp`.
+
 ## A new app
 
 Start from a template, unless the person already has code or asks for something

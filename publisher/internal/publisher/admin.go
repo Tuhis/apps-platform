@@ -9,6 +9,8 @@ import (
 	"syscall"
 	"text/tabwriter"
 	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/check"
 )
 
 var operator = User{ID: "operator", Name: "the operator"}
@@ -179,6 +181,7 @@ func (p *Publisher) check(ctx context.Context) error {
 
 func (p *Publisher) MetricsHandler() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /ready", check.Ready(p.Ready))
 	mux.HandleFunc("GET /metrics", func(rw http.ResponseWriter, r *http.Request) {
 		var users, apps, unsent, oldest, live, failed int64
 		err := p.db.QueryRowContext(r.Context(), `SELECT

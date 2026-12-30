@@ -144,8 +144,19 @@ has, one after another, and can be repeated. The apps' data and secrets were
 only on that disk: apps start empty, and it lists the secrets to set again.
 
 People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, with
-the model in `internal/access/model.json`. The commands for roles need it. **Nothing
-asks for a role yet**: see R1 in [`ROADMAP.md`](ROADMAP.md).
+the model in `internal/access/model.json`. The commands for roles need it.
+
+| | No role | Viewer | Creator |
+|---|---|---|---|
+| Open apps | No | Every app | Every app |
+| `/mcp`, uploads, setting secrets | No | No | Yes |
+| The console | Says why not | Can see their apps from before, and download data and source | Yes |
+
+The publisher asks at each request, so a changed role counts from the next one, and it
+refuses if OpenFGA gives no answer (`internal/publisher/may.go`). **Only with
+`ACCESS=enforce`.** With `off`, the default until R1 in [`ROADMAP.md`](ROADMAP.md) is done,
+it lets everyone who is signed in do everything. `/ready` at `METRICS_LISTEN` waits until
+it can ask.
 
 ```bash
 cd publisher
