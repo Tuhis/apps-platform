@@ -276,7 +276,8 @@ in
           d = deploy("poll", 6, "${sources.crash}", "?data_mb=1", state="failed")
           assert "5242880" in inside("poll", "ls -l /data/five")
           assert "full" not in inside("poll", "dd if=/dev/zero of=/data/more bs=1M count=5 && rm /data/more || echo full")
-          assert "code 7" in d["error"] and "cannot find my config" in d["output"], d
+          # Without the code if Docker was quicker to start it again.
+          assert re.search("exited while starting(, with code 7)?$", d["error"]) and "cannot find my config" in d["output"], d
           serves("poll", "v2")
           assert "precious" in inside("poll", "cat /data/note")
           d = deploy("poll", 7, "${sources.silent}", state="failed")
