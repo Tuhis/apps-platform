@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"text/tabwriter"
@@ -69,21 +70,46 @@ func (p *Publisher) setRole(ctx context.Context, user string, role access.Role) 
 	return nil
 }
 
-func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
-	user, role := r.PathValue("user"), access.Role(r.PathValue("role"))
-	if !access.UserID.MatchString(user) {
-		return errors.New("that isn't a user's ID. `admin users` shows them, and so does the login's administration")
+// The login's IDs look like this. Whoever chose such a username would otherwise
+// get the role of the person with that ID.
+var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
+
+// findPerson takes an ID or a username. A username only counts if exactly one
+// person in the record has it. name is empty for someone who never visited.
+func (p *Publisher) findPerson(ctx context.Context, who string, roles map[string]access.Role) (id, name string, err error) {
+	people, err := p.people(ctx)
+	if err != nil {
+		return "", "", err
 	}
+	var named []person
+	for _, u := range people {
+		if u.id == who {
+			return u.id, u.name, nil
+		}
+		if u.name == who {
+			named = append(named, u)
+		}
+	}
+	if _, ok := roles[who]; ok || uuidRE.MatchString(who) {
+		return who, "", nil
+	}
+	switch len(named) {
+	case 0:
+		return "", "", errors.New("nobody with that name has visited the console or connected an agent. Check it with `admin users`, or give the ID from the login's administration")
+	case 1:
+		return named[0].id, who, nil
+	}
+	var ids []string
+	for _, u := range named {
+		ids = append(ids, u.id)
+	}
+	return "", "", fmt.Errorf("more than one person has that name. Give the ID: %s", strings.Join(ids, " or "))
+}
+
+func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
+	role := access.Role(r.PathValue("role"))
 	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
 		return errors.New("the role must be viewer, creator or none")
-	}
-	who := user
-	var name string
-	switch err := p.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, user).Scan(&name); {
-	case err == nil:
-		who = fmt.Sprintf("%s (%s)", name, user)
-	case !errors.Is(err, sql.ErrNoRows):
-		return err
 	}
 	unlock, err := p.roleLock(ctx)
 	if err != nil {
@@ -93,6 +119,14 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	roles, err := p.access.Roles(ctx)
 	if err != nil {
 		return err
+	}
+	user, name, err := p.findPerson(ctx, r.PathValue("user"), roles)
+	if err != nil {
+		return err
+	}
+	who := user
+	if name != "" {
+		who = fmt.Sprintf("%s (%s)", name, user)
 	}
 	before := roles[user]
 	if before == "" {
