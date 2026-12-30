@@ -80,7 +80,6 @@ func run(log *slog.Logger) error {
 	cfg := publisher.Config{
 		Name:      env("NAME"),
 		PublicURL: env("PUBLIC_URL"), Issuer: env("ISSUER"), Scope: env("SCOPE"), AppsDomain: env("APPS_DOMAIN"), DataDir: env("DATA_DIR"),
-		CodeClientID: env("CODE_CLIENT_ID"), CodeCallbackPort: env("CODE_CALLBACK_PORT"), WebClientID: env("WEB_CLIENT_ID"),
 		NtfyURL: env("NTFY_URL"), NtfyTokenFile: env("NTFY_TOKEN_FILE"),
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}

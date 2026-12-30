@@ -278,7 +278,7 @@ func setup(t *testing.T) *env {
 	t.Cleanup(ws.Close)
 	e := &env{t: t, worker: f, cfg: Config{Name: "my-apps", PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", Scope: "publish",
 		AppsDomain: "apps.example.com", DataDir: dir, WorkerURL: strings.Replace(ws.URL, "127.0.0.1", "localhost", 1),
-		CodeClientID: "code", CodeCallbackPort: "1234", WebClientID: "web", NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
+		NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
 		WorkerCert: dir + "/client.crt", WorkerKey: dir + "/client.key", WorkerCA: dir + "/ca.crt"}}
 	e.start()
 	return e

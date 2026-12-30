@@ -47,17 +47,25 @@
 
 {{define "connect"}}{{template "top" .}}
 <h2>Claude Code</h2>
-<p>Run this once in a terminal:</p>
-<pre>claude mcp add --scope user --transport http --client-id {{.Data.CodeClientID}} --callback-port {{.Data.CodeCallbackPort}} {{.Data.Name}} {{.Data.PublicURL}}/mcp</pre>
-<p>Then start <code>claude</code>, type <code>/mcp</code>, choose <code>{{.Data.Name}}</code> and sign in.</p>
-<h2>claude.ai and Claude Desktop</h2>
-<p>In Settings, open Connectors and add a custom connector:</p>
+<p>Run these once in a terminal:</p>
+<pre>claude plugin marketplace add Tuhis/apps-platform
+claude plugin install ioio-vibe@ioio-vibe</pre>
+<p>Then start <code>claude</code>, type <code>/mcp</code>, choose <code>ioio-vibe</code> and sign in.</p>
+<h2>Claude Desktop</h2>
+<ol>
+<li>Open <b>Customize</b>, then <b>Plugins</b>, and choose <b>Add marketplace</b>.</li>
+<li>Enter <code>Tuhis/apps-platform</code>.</li>
+<li>Install <code>ioio-vibe</code> from the list.</li>
+<li>Connect the plugin's <code>ioio-vibe</code> connector and sign in.</li>
+</ol>
+<h2>Without the plugin</h2>
+<p>The plugin adds templates and a short guide for Claude. Publishing works without it, also in claude.ai:</p>
 <ul>
-<li>Name: <code>{{.Data.Name}}</code></li>
-<li>URL: <code>{{.Data.PublicURL}}/mcp</code></li>
-<li>OAuth client: choose <b>Your own OAuth client</b>, with the client ID <code>{{.Data.WebClientID}}</code></li>
-<li>Leave the client secret empty.</li>
+<li>claude.ai and Claude Desktop: in Settings, open Connectors and add a custom connector with the URL <code>{{.Data.PublicURL}}/mcp</code>. It needs no client ID.</li>
+<li>Claude Code: <code>claude mcp add --scope user --transport http {{.Data.Name}} {{.Data.PublicURL}}/mcp</code></li>
 </ul>
+<h2>First time</h2>
+<p>When you sign in, you may be asked to give Claude access. Then ask it to make something and publish it.</p>
 <h2>Good to know</h2>
 <ul>
 <li>Everyone who is invited here can open your apps.</li>
