@@ -363,7 +363,7 @@ func checkID(id string) error {
 }
 
 // canonical is a model without its ID and without the empty fields that OpenFGA
-// adds. "this" is always empty, and means something.
+// adds. "this" and "wildcard" (everyone) are always empty, and mean something.
 func canonical(b []byte) any {
 	var v map[string]any
 	if json.Unmarshal(b, &v) != nil {
@@ -378,7 +378,7 @@ func strip(v any) any {
 	case map[string]any:
 		out := map[string]any{}
 		for k, e := range v {
-			if k == "this" {
+			if k == "this" || k == "wildcard" && e != nil {
 				out[k] = true
 			} else if e = strip(e); e != nil {
 				out[k] = e
@@ -425,6 +425,9 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 		return err
 	}
 	c.http.CloseIdleConnections() // they may lead to the same server
+	if out != nil {
+		reflect.ValueOf(out).Elem().SetZero() // a bad answer may have left something
+	}
 	return c.once(ctx, method, path, in, out)
 }
 

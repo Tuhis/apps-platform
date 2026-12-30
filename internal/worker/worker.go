@@ -722,7 +722,8 @@ func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string)
 	})
 }
 
-// Delete stops an app and moves its data to the trash.
+// Delete stops an app and moves its data to the trash. Housekeeping removes the
+// copies from before deploys there, which could take a while.
 func (w *Worker) Delete(ctx context.Context, name string) error {
 	err := w.lockedAsItIs(name, func(e *entry, a App) error {
 		if err := w.docker.remove(ctx, containerName(name)); err != nil {
@@ -761,7 +762,13 @@ func (w *Worker) emptyTrash() {
 	for _, e := range entries {
 		_, stamp, _ := cutLast(e.Name(), "-")
 		deleted, err := strconv.ParseInt(stamp, 10, 64)
-		if err != nil || time.Since(time.Unix(deleted, 0)) < w.cfg.TrashFor.Duration {
+		if err != nil {
+			continue
+		}
+		if time.Since(time.Unix(deleted, 0)) < w.cfg.TrashFor.Duration {
+			if err := dropCopies(filepath.Join(dir, e.Name())); err != nil {
+				w.log.Error("removing a deleted app's copies", "entry", e.Name(), "err", err)
+			}
 			continue
 		}
 		w.log.Info("emptying the trash", "entry", e.Name())
@@ -769,6 +776,30 @@ func (w *Worker) emptyTrash() {
 			w.log.Error("emptying the trash", "err", err)
 		}
 	}
+}
+
+// dropCopies leaves a deleted app only its data. If an undo never worked, the
+// copy that it needed stays too: it may be the only good one.
+func dropCopies(app string) error {
+	copies, err := os.ReadDir(filepath.Join(app, "snapshots"))
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	var a App
+	if err := readJSON(filepath.Join(app, "app.json"), &a); err != nil {
+		return err
+	}
+	for _, c := range copies {
+		if a.Pending != nil && a.Pending.Snapshot && c.Name() == strconv.Itoa(a.Pending.Version) {
+			continue
+		}
+		if err := os.RemoveAll(filepath.Join(app, "snapshots", c.Name())); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func cutLast(s, sep string) (before, after string, found bool) {
