@@ -105,9 +105,6 @@ func (w *Worker) look(ctx context.Context) error {
 		return err
 	}
 	apps, ooms := w.appStates(), map[string]int64{}
-	if used, err = w.reallyUsed(ctx, apps, used); err != nil {
-		return err
-	}
 	for _, a := range apps {
 		ooms[a.group()] = w.ooms(&a)
 	}
@@ -457,29 +454,6 @@ func stalled(file, line string) float64 {
 }
 
 func full(data int64, l Limits) bool { return data >= l.DataMB<<20-l.DataMB<<20/200 }
-
-// reallyUsed measures again if some app's data has just become full. XFS sets
-// space aside for a file that grows, and counts it as used until something else
-// needs it.
-func (w *Worker) reallyUsed(ctx context.Context, apps []App, used map[int]int64) (map[int]int64, error) {
-	again := false
-	for _, a := range apps {
-		w.mu.Lock()
-		e := w.apps[a.Name]
-		told := e == nil || e.use.Full
-		w.mu.Unlock()
-		if !told && full(used[a.Project], a.limits(w.cfg.DefaultLimits)) {
-			again = true
-			if err := run(ctx, "xfs_spaceman", "-c", fmt.Sprintf("prealloc -s -p %d", a.Project), w.cfg.AppData); err != nil {
-				w.log.Warn("freeing space set aside", "app", a.Name, "err", err)
-			}
-		}
-	}
-	if !again {
-		return used, nil
-	}
-	return quotaUse(ctx, w.cfg.AppData)
-}
 
 // quotaUse maps projects to the bytes they use.
 func quotaUse(ctx context.Context, disk string) (map[int]int64, error) {

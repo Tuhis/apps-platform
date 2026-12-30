@@ -263,6 +263,15 @@ in
           same = container("writer"), container("disk")
           order("writer", "/fill?n=400")
           order("disk", "/fill?n=900")
+          # Only what is in the file counts, also while it grows.
+          project = slice.removesuffix(".slice").split("-a")[-1]
+          counted = vm.succeed(
+              "while [ $(stat -c %s /appdata/apps/disk/data/fill || echo 0) -lt $((900 << 20)) ]; do "
+              f"xfs_quota -x -c 'report -p -n -N -b' /appdata | awk '$1 == \"#{project}\" {{ print $2 }}'; sleep 0.2; done | sort -n | tail -1",
+              timeout=300,
+          )
+          print(f"RESULT a file of 900 MB counted as at most {int(counted) / 1024} MB while it grew")
+          assert 800 << 10 < int(counted) < 905 << 10, counted
           for name, size in [("writer", 400), ("disk", 900)]:
               vm.wait_until_succeeds(f"test $(stat -c %s /appdata/apps/{name}/data/fill) = {size * 2**20}", timeout=300)
               assert kinds(name) == [], of(usage(), name)
