@@ -126,8 +126,11 @@ func TestOnlyCreatorsUseMCP(t *testing.T) {
 	}
 }
 
-func TestConsoleByRole(t *testing.T) {
-	e, _ := enforced(t)
+func justEnforced(t *testing.T) *env { e, _ := enforced(t); return e }
+
+func TestConsoleByRole(t *testing.T) { eachConsoleWith(t, justEnforced, testConsoleByRole) }
+
+func testConsoleByRole(t *testing.T, e *env) {
 	e.role(bob, access.Creator)
 	e.role(dave, access.Creator)
 	apps := map[as]string{anna: "annas", bob: "bobs", dave: "daves"}
@@ -206,7 +209,10 @@ func TestConsoleByRole(t *testing.T) {
 
 // Use, limits and events go with the app: a viewer still sees those of their own.
 func TestUseInTheConsoleByRole(t *testing.T) {
-	e, _ := enforced(t)
+	eachConsoleWith(t, justEnforced, testUseInTheConsoleByRole)
+}
+
+func testUseInTheConsoleByRole(t *testing.T, e *env) {
 	e.role(bob, access.Creator)
 	e.role(dave, access.Creator)
 	apps := map[as]string{anna: "annas", bob: "bobs", dave: "daves"}
@@ -371,13 +377,16 @@ func TestFailuresOfOpenFGARefuse(t *testing.T) {
 		if took := time.Since(start); took > 9*time.Second {
 			t.Fatalf("%s took %v for three", how, took)
 		}
-		for _, page := range []string{"/", "/apps/todo", "/apps/todo/secrets/KEY"} {
-			start := time.Now()
-			if status, text := e.browse(anna, "GET", page, nil, nil); status != 503 || !strings.Contains(strings.ReplaceAll(text, "&#39;", "'"), "Access can't be checked right now") {
-				t.Fatalf("%s: %s: %d %s", how, page, status, text)
-			}
-			if took := time.Since(start); took > 3*time.Second {
-				t.Fatalf("%s took %v", how, took)
+		for _, setting := range []string{"", "everyone"} {
+			e.p.cfg.NewConsole = setting
+			for _, page := range []string{"/", "/apps/todo", "/apps/todo/secrets/KEY"} {
+				start := time.Now()
+				if status, text := e.browse(anna, "GET", page, nil, nil); status != 503 || !strings.Contains(strings.ReplaceAll(text, "&#39;", "'"), "Access can't be checked right now") {
+					t.Fatalf("%s: %s: %d %s", how, page, status, text)
+				}
+				if took := time.Since(start); took > 3*time.Second {
+					t.Fatalf("%s took %v, new console: %q", how, took, setting)
+				}
 			}
 		}
 		if status, _ := e.request("PUT", path, token, nil); status != 503 {

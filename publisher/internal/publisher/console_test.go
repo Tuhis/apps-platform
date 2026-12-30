@@ -42,8 +42,9 @@ func (e *env) publish(who as, app string) {
 	e.must(who, "deploy", args{"app": app, "upload_id": e.upload(who, app, "Dockerfile", "FROM scratch")})
 }
 
-func TestConsoleSecrets(t *testing.T) {
-	e := setup(t)
+func TestConsoleSecrets(t *testing.T) { eachConsole(t, testConsoleSecrets) }
+
+func testConsoleSecrets(t *testing.T, e *env) {
 	e.publish(anna, "todo")
 	form := url.Values{"value": {"  s3cret\r\nline 2\r\n"}}
 
@@ -106,8 +107,9 @@ func TestConsoleSecrets(t *testing.T) {
 	}
 }
 
-func TestConsoleIsPrivate(t *testing.T) {
-	e := setup(t)
+func TestConsoleIsPrivate(t *testing.T) { eachConsole(t, testConsoleIsPrivate) }
+
+func testConsoleIsPrivate(t *testing.T, e *env) {
 	e.publish(anna, "todo")
 	for _, path := range []string{"/apps/todo", "/apps/todo/secrets/KEY", "/apps/todo/versions/1/source"} {
 		if status, _ := e.browse(anna, "GET", path, nil, nil); status != 200 {
@@ -141,8 +143,9 @@ func TestConsoleIsPrivate(t *testing.T) {
 	}
 }
 
-func TestEveryPageHasItsOwnWindow(t *testing.T) {
-	e := setup(t)
+func TestEveryPageHasItsOwnWindow(t *testing.T) { eachConsole(t, testEveryPageHasItsOwnWindow) }
+
+func testEveryPageHasItsOwnWindow(t *testing.T, e *env) {
 	e.publish(anna, "todo")
 	for path, status := range map[string]int{"/": 200, "/apps/todo": 200, "/apps/todo/secrets/KEY": 200, "/apps/nope": 400} {
 		r, _ := http.NewRequest("GET", e.url+path, nil)

@@ -41,10 +41,17 @@ type page struct {
 }
 
 func (p *Publisher) console() http.Handler {
+	h, _ := p.consoleRoutes()
+	return h
+}
+
+// consoleRoutes also returns the pattern of every route, for the tests.
+func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 	mux := http.NewServeMux()
 	// Whatever isn't marked otherwise needs a creator. The question comes before
 	// the app is looked up, so a refusal doesn't say whether there is one.
 	needs := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
+		patterns = append(patterns, pattern)
 		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
 			u, ok := userFrom(r.Header)
 			if !ok {
@@ -147,7 +154,7 @@ func (p *Publisher) console() http.Handler {
 		}
 		return done(rw, r, app, name+" is set.")
 	})
-	return http.NewCrossOriginProtection().Handler(mux)
+	return http.NewCrossOriginProtection().Handler(mux), patterns
 }
 
 // isViewer is for what a page says. Someone with less doesn't get that far.
@@ -293,6 +300,10 @@ func (p *Publisher) failPage(rw http.ResponseWriter, r *http.Request, u User, er
 	}
 	if told == nil || err != error(told) {
 		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	if p.hasNewConsole(u) {
+		p.refused(rw, r, u, status, pg, err)
+		return
 	}
 	p.render(rw, status, "failed", pg)
 }
