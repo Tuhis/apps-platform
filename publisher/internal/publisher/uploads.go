@@ -36,11 +36,11 @@ func (p *Publisher) newUpload(ctx context.Context, u User, app string, hash []by
 		if a.Stopped {
 			return refuse("the operator has stopped %s. Ask them about it", app)
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO uploads (id, app, token, expires) VALUES (?, ?, ?, ?)`, id, app, hash, time.Now().Add(life).Unix()); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO uploads (id, app, token, expires) VALUES ($1, $2, $3, $4)`, id, app, hash, time.Now().Add(life).Unix()); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `DELETE FROM uploads WHERE app = ?1 AND rowid NOT IN
-			(SELECT rowid FROM uploads WHERE app = ?1 ORDER BY rowid DESC LIMIT ?2) RETURNING id`, app, maxUploads)
+		rows, err := tx.QueryContext(ctx, `DELETE FROM uploads WHERE app = $1 AND seq NOT IN
+			(SELECT seq FROM uploads WHERE app = $1 ORDER BY seq DESC LIMIT $2) RETURNING id`, app, maxUploads)
 		if err != nil {
 			return err
 		}
@@ -84,7 +84,7 @@ func (p *Publisher) keep(ctx context.Context, id, tmp string) error {
 	if err := os.Rename(tmp, p.uploadPath(id)); err != nil {
 		return err
 	}
-	r, err := p.db.ExecContext(ctx, `UPDATE uploads SET ready = 1, expires = ? WHERE id = ?`, time.Now().Add(uploadLife).Unix(), id)
+	r, err := p.db.ExecContext(ctx, `UPDATE uploads SET ready = true, expires = $1 WHERE id = $2`, time.Now().Add(uploadLife).Unix(), id)
 	if err != nil {
 		return err
 	}
@@ -116,11 +116,14 @@ var errToken = refuse("this upload token is wrong, used or too old. Call prepare
 
 func (p *Publisher) receive(rw http.ResponseWriter, r *http.Request) (*archiveInfo, string, error) {
 	id := r.PathValue("id")
+	if !idRE.MatchString(id) {
+		return nil, "", errToken
+	}
 	h := sha256.Sum256([]byte(r.Header.Get("Upload-Token")))
 	var app string
 	var u User
 	err := p.db.QueryRowContext(r.Context(), `SELECT apps.name, users.id, users.name FROM uploads JOIN apps ON apps.name = app JOIN users ON users.id = owner
-		WHERE uploads.id = ? AND token = ? AND expires > ?`, id, h[:], time.Now().Unix()).Scan(&app, &u.ID, &u.Name)
+		WHERE uploads.id = $1 AND token = $2 AND expires > $3`, id, h[:], time.Now().Unix()).Scan(&app, &u.ID, &u.Name)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", errToken
 	} else if err != nil {
@@ -143,7 +146,7 @@ func (p *Publisher) receive(rw http.ResponseWriter, r *http.Request) (*archiveIn
 	defer f.Close()
 	// Checked and used up in one statement, so that two requests can't both
 	// succeed.
-	used, err := p.db.ExecContext(r.Context(), `UPDATE uploads SET token = NULL WHERE id = ? AND token = ?`, id, h[:])
+	used, err := p.db.ExecContext(r.Context(), `UPDATE uploads SET token = NULL WHERE id = $1 AND token = $2`, id, h[:])
 	if err != nil {
 		return nil, "", err
 	}
@@ -267,7 +270,10 @@ func (c *cappedWriter) Write(b []byte) (int, error) {
 
 func (p *Publisher) readyUpload(ctx context.Context, q querier, app, id string) error {
 	var ready bool
-	err := q.QueryRowContext(ctx, `SELECT ready FROM uploads WHERE id = ? AND app = ? AND expires > ?`, id, app, time.Now().Unix()).Scan(&ready)
+	err := sql.ErrNoRows
+	if idRE.MatchString(id) {
+		err = q.QueryRowContext(ctx, `SELECT ready FROM uploads WHERE id = $1 AND app = $2 AND expires > $3`, id, app, time.Now().Unix()).Scan(&ready)
+	}
 	switch {
 	case errors.Is(err, sql.ErrNoRows):
 		return refuse("%s has no upload %.40q. It may be too old, or already deployed", app, id)
@@ -284,7 +290,7 @@ func (p *Publisher) PrepareData(ctx context.Context, u User, app string) (id, to
 		return "", "", err
 	}
 	id, token, hash := newToken()
-	_, err = p.db.ExecContext(ctx, `INSERT INTO downloads (id, app, version, token, expires) VALUES (?, ?, 0, ?, ?)`, id, app, hash, time.Now().Add(ticketLife).Unix())
+	_, err = p.db.ExecContext(ctx, `INSERT INTO downloads (id, app, version, token, expires) VALUES ($1, $2, 0, $3, $4)`, id, app, hash, time.Now().Add(ticketLife).Unix())
 	return id, token, err
 }
 
@@ -353,7 +359,7 @@ func (p *Publisher) PrepareDownload(ctx context.Context, u User, app string, ver
 		return "", "", err
 	}
 	id, token, hash := newToken()
-	_, err = p.db.ExecContext(ctx, `INSERT INTO downloads (id, app, version, token, expires) VALUES (?, ?, ?, ?, ?)`, id, app, version, hash, time.Now().Add(ticketLife).Unix())
+	_, err = p.db.ExecContext(ctx, `INSERT INTO downloads (id, app, version, token, expires) VALUES ($1, $2, $3, $4, $5)`, id, app, version, hash, time.Now().Add(ticketLife).Unix())
 	return id, token, err
 }
 
@@ -363,8 +369,11 @@ func (p *Publisher) downloadHandler(rw http.ResponseWriter, r *http.Request) {
 	var u User
 	h := sha256.Sum256([]byte(r.Header.Get("Download-Token")))
 	id, now := r.PathValue("id"), time.Now().Unix()
+	if !idRE.MatchString(id) {
+		id = ""
+	}
 	err := p.db.QueryRowContext(r.Context(), `SELECT app, version, users.id, users.name FROM downloads JOIN apps ON apps.name = app JOIN users ON users.id = owner
-		WHERE downloads.id = ? AND token = ? AND expires > ?`, id, h[:], now).Scan(&app, &version, &u.ID, &u.Name)
+		WHERE downloads.id = $1 AND token = $2 AND expires > $3`, id, h[:], now).Scan(&app, &version, &u.ID, &u.Name)
 	if err == nil && version == 0 {
 		// Before the token is used up: this refusal says to try the same again.
 		free, err := p.takeSlot(u.ID)
@@ -375,7 +384,7 @@ func (p *Publisher) downloadHandler(rw http.ResponseWriter, r *http.Request) {
 		defer free()
 	}
 	if err == nil { // only one of two at the same time gets a row back
-		err = p.db.QueryRowContext(r.Context(), `DELETE FROM downloads WHERE id = ? AND token = ? AND expires > ? RETURNING version`, id, h[:], now).Scan(&version)
+		err = p.db.QueryRowContext(r.Context(), `DELETE FROM downloads WHERE id = $1 AND token = $2 AND expires > $3 RETURNING version`, id, h[:], now).Scan(&version)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		p.failText(rw, r, refuse("this download token is wrong, used or too old. Ask for a new one"))
@@ -433,7 +442,7 @@ func (p *Publisher) tidy(ctx context.Context) error {
 			continue
 		}
 		var known bool
-		if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM uploads WHERE id = ?)`, strings.TrimSuffix(f.Name(), ".tar.gz")).Scan(&known); err != nil {
+		if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM uploads WHERE id = $1)`, strings.TrimSuffix(f.Name(), ".tar.gz")).Scan(&known); err != nil {
 			return err
 		}
 		if !known {

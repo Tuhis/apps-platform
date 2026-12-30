@@ -115,7 +115,7 @@ func TestLogsAreCollectedOnce(t *testing.T) {
 	want := `apps-vm/docker=from Docker apps-vm/other=? apps-vm/sshd=a login apps/docker={"telemetry.source":"k8s-logs"} apps/todo=one`
 	check(want)
 	// Also after a restart, only what is new.
-	e.p.Close()
+	e.stop()
 	e.start()
 	e.collect(true)
 	check(want)
@@ -251,7 +251,7 @@ func TestLogsRecover(t *testing.T) {
 	c.some = false
 
 	// Our own clock was wrong when the position was saved.
-	e.p.db.Exec(`UPDATE log_positions SET position = ? WHERE app = 'todo'`, at(1000*time.Hour))
+	e.p.db.Exec(`UPDATE log_positions SET position = $1 WHERE app = 'todo'`, at(1000*time.Hour))
 	e.worker.output["todo"] = []logLine{{Time: at(0), Text: "still here"}}
 	e.collect(true)
 	if !slices.Contains(c.got["apps/todo"], "still here") {

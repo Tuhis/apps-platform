@@ -67,6 +67,9 @@ func (p *Publisher) sendNext(ctx context.Context, client *http.Client) (sent boo
 	if resp.StatusCode != http.StatusOK {
 		return false, fmt.Errorf("ntfy answered %s", resp.Status)
 	}
-	_, err = p.db.ExecContext(ctx, `UPDATE outbox SET sent = unixepoch() WHERE id = ?`, id)
+	// Also if ctx has just ended, or the next leader would send it again.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
+	defer cancel()
+	_, err = p.db.ExecContext(ctx, `UPDATE outbox SET sent = unixepoch() WHERE id = $1`, id)
 	return err == nil, err
 }

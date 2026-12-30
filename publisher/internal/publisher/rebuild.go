@@ -3,6 +3,7 @@ package publisher
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"net/http"
 	"slices"
@@ -14,11 +15,15 @@ import (
 // one after another, and says how each went. It goes on if the caller leaves,
 // and can be repeated: an app that has a version there is left alone.
 func (p *Publisher) adminRebuildAll(rw http.ResponseWriter, r *http.Request) {
-	if !p.rebuilding.TryLock() {
+	unlock, err := p.tryLock(r.Context(), "rebuild")
+	if errors.Is(err, errLocked) {
 		http.Error(rw, "a rebuild is under way: follow it with `publisher admin list`", http.StatusConflict)
 		return
+	} else if err != nil {
+		http.Error(rw, err.Error(), http.StatusInternalServerError)
+		return
 	}
-	defer p.rebuilding.Unlock()
+	defer unlock()
 	ctx := context.WithoutCancel(r.Context())
 	there, err := p.worker.apps(ctx)
 	if err != nil {
@@ -83,7 +88,7 @@ func (p *Publisher) published(ctx context.Context) ([]App, error) {
 // lostSecrets names what was set and isn't there. Only the worker had the
 // values.
 func (p *Publisher) lostSecrets(ctx context.Context, app string, there []string) (lost []string, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT detail FROM audit AS a WHERE app = ? AND event = 'secret.set'
+	rows, err := p.db.QueryContext(ctx, `SELECT detail FROM audit AS a WHERE app = $1 AND event = 'secret.set'
 		AND id = (SELECT max(id) FROM audit WHERE app = a.app AND detail = a.detail AND event IN ('secret.set', 'secret.removed'))
 		AND id > (SELECT coalesce(max(id), 0) FROM audit WHERE app = a.app AND event = 'app.created') ORDER BY detail`, app)
 	if err != nil {
@@ -109,7 +114,6 @@ func (p *Publisher) rebuild(ctx context.Context, app string, ahead int) (*Versio
 	if err != nil {
 		return nil, err
 	}
-	p.follow(app, version)
 	for {
 		if v, err := getVersion(ctx, p.db, app, version); err != nil || v.done() {
 			return v, err
@@ -119,7 +123,7 @@ func (p *Publisher) rebuild(ctx context.Context, app string, ahead int) (*Versio
 }
 
 func (p *Publisher) redeploy(ctx context.Context, app string, ahead int) (version int, err error) {
-	unlock, err := p.lock(app)
+	unlock, err := p.lock(ctx, app)
 	if err != nil {
 		return 0, err
 	}
@@ -127,7 +131,7 @@ func (p *Publisher) redeploy(ctx context.Context, app string, ahead int) (versio
 	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
 		// Again, now that nothing else changes it.
 		u := User{}
-		if err := tx.QueryRowContext(ctx, `SELECT owner FROM apps WHERE name = ?`, app).Scan(&u.ID); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT owner FROM apps WHERE name = $1`, app).Scan(&u.ID); err != nil {
 			return err
 		}
 		a, err := changeable(ctx, tx, u, app)

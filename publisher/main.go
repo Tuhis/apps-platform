@@ -30,6 +30,13 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "import" {
+		if err := importOld(os.Args[2]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
 	if len(os.Args) > 1 {
 		if err := admin(os.Args[1:]); err != nil {
 			fmt.Fprintln(os.Stderr, err)
@@ -44,8 +51,17 @@ func main() {
 	}
 }
 
-// admin passes a command on to the publisher that runs in the same pod, so that
-// only one process writes the database.
+// importOld moves what a publisher from before Postgres kept in a directory.
+func importOld(dir string) error {
+	env, missing := settings()
+	uri, data := env("DATABASE_URL"), env("DATA_DIR")
+	if err := missing(); err != nil {
+		return err
+	}
+	return publisher.Import(context.Background(), uri, data, dir, slog.New(slog.NewJSONHandler(os.Stdout, nil)))
+}
+
+// admin passes a command on to the publisher that runs in the same pod.
 func admin(args []string) error {
 	method, path := http.MethodPost, ""
 	switch {
@@ -124,7 +140,7 @@ func run(log *slog.Logger) error {
 	env, missing := settings()
 	cfg := publisher.Config{
 		Name:      env("NAME"),
-		PublicURL: env("PUBLIC_URL"), Issuer: env("ISSUER"), Scope: env("SCOPE"), AppsDomain: env("APPS_DOMAIN"), DataDir: env("DATA_DIR"),
+		PublicURL: env("PUBLIC_URL"), Issuer: env("ISSUER"), Scope: env("SCOPE"), AppsDomain: env("APPS_DOMAIN"), DataDir: env("DATA_DIR"), DatabaseURL: env("DATABASE_URL"),
 		NtfyURL: env("NTFY_URL"), NtfyTokenFile: env("NTFY_TOKEN_FILE"),
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
@@ -140,13 +156,11 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer p.Close()
-	if err := p.Resume(ctx); err != nil {
-		return err
-	}
-	go p.Housekeep(ctx)
-	go p.Notify(ctx)
-	go p.Watch(ctx)
-	go p.CollectLogs(ctx)
+	led := make(chan struct{})
+	go func() {
+		defer close(led)
+		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.CollectLogs)
+	}()
 
 	s := publisher.Server(listen, p.Handler())
 	failed := make(chan error, 3)
@@ -159,8 +173,10 @@ func run(log *slog.Logger) error {
 		return err
 	case <-ctx.Done():
 	}
-	// Deployments under way go on in the worker, and Resume picks them up.
-	end, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	// Another copy leads from here on. Give requests the time that a deploy call
+	// may take; long uploads are cut off.
+	<-led
+	end, cancel := context.WithTimeout(context.Background(), time.Minute)
 	defer cancel()
 	if err := s.Shutdown(end); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Warn("requests cut off", "err", err)

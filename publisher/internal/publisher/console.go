@@ -188,7 +188,7 @@ type recentVersion struct {
 }
 
 func (p *Publisher) recent(ctx context.Context, app string) ([]recentVersion, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT version, created, state, error FROM versions WHERE app = ? ORDER BY version DESC LIMIT 20`, app)
+	rows, err := p.db.QueryContext(ctx, `SELECT version, created, state, error FROM versions WHERE app = $1 ORDER BY version DESC LIMIT 20`, app)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +217,7 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 	if value != nil && (*value == "" || len(*value) > maxSecret || strings.ContainsRune(*value, 0)) {
 		return refuse("the value is empty, or longer than %d KB", maxSecret>>10)
 	}
-	unlock, err := p.lock(app)
+	unlock, err := p.lock(ctx, app)
 	if err != nil {
 		return err
 	}

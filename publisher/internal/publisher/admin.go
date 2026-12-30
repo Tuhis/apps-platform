@@ -96,7 +96,7 @@ func (p *Publisher) setStopped(ctx context.Context, app string, stopped bool) er
 		event = "app.stopped"
 	}
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
-		r, err := tx.ExecContext(ctx, `UPDATE apps SET stopped = ? WHERE name = ? AND deleted IS NULL`, stopped, app)
+		r, err := tx.ExecContext(ctx, `UPDATE apps SET stopped = $1 WHERE name = $2 AND deleted IS NULL`, stopped, app)
 		if err != nil {
 			return err
 		}
@@ -112,7 +112,7 @@ func (p *Publisher) AdminDelete(ctx context.Context, app string) error {
 	if !appRE.MatchString(app) {
 		return refuse("bad app name")
 	}
-	unlock, err := p.lock(app)
+	unlock, err := p.lock(ctx, app)
 	if err != nil {
 		return err
 	}
@@ -142,7 +142,11 @@ func (p *Publisher) Watch(ctx context.Context) {
 
 func (p *Publisher) check(ctx context.Context) error {
 	there, err := p.worker.apps(ctx)
-	p.workerUp.Store(err == nil)
+	if err == nil {
+		p.workerUp.Store(1)
+	} else if ctx.Err() == nil {
+		p.workerUp.Store(0)
+	}
 	if err != nil {
 		return err
 	}
@@ -188,30 +192,32 @@ func (p *Publisher) MetricsHandler() http.Handler {
 			http.Error(rw, "failed", http.StatusInternalServerError)
 			return
 		}
-		up := int64(0)
-		if p.workerUp.Load() {
-			up = 1
-		}
-		behind := int64(0)
-		if p.cfg.LogsURL != "" {
-			behind = time.Now().Unix() - p.logsAt.Load()
-		}
-		for _, m := range []struct {
+		type metric struct {
 			name, kind, help string
 			value            int64
-		}{
-			{"worker_up", "gauge", "Whether the worker answered last time.", up},
+		}
+		all := []metric{
 			{"users", "gauge", "People who have signed in.", users},
 			{"apps", "gauge", "Apps that aren't deleted.", apps},
 			{"notifications_unsent", "gauge", "Notifications ntfy hasn't accepted yet.", unsent},
 			{"notifications_oldest_seconds", "gauge", "Age of the oldest unsent notification.", oldest},
-			{"logs_behind_seconds", "gauge", "Time since collecting logs last worked for every app. One that writes too much may still be behind.", behind},
 			{"logs_dropped_total", "counter", "Log lines left out: an app or one of the VM's services wrote too many, or the collector refused them.", p.logsDropped.Load()},
 			{"deployments_live_total", "counter", "Deployments that went live.", live},
 			{"deployments_failed_total", "counter", "Deployments that failed.", failed},
-			{"disk_free_bytes", "gauge", "Free space for sources and the database.", int64(disk.Bavail) * disk.Bsize},
+			{"disk_free_bytes", "gauge", "Free space for uploads and sources.", int64(disk.Bavail) * disk.Bsize},
 			{"disk_size_bytes", "gauge", "Size of that disk.", int64(disk.Blocks) * disk.Bsize},
-		} {
+		}
+		// Only the leader knows these.
+		if p.leading.Load() {
+			all = append(all, metric{"leading", "gauge", "1 on the copy that does what must happen once.", 1})
+			if up := p.workerUp.Load(); up >= 0 {
+				all = append(all, metric{"worker_up", "gauge", "Whether the worker answered last time.", int64(up)})
+			}
+			if p.cfg.LogsURL != "" {
+				all = append(all, metric{"logs_behind_seconds", "gauge", "Time since collecting logs last worked for every app, or since this copy leads. One that writes too much may still be behind.", time.Now().Unix() - p.logsAt.Load()})
+			}
+		}
+		for _, m := range all {
 			fmt.Fprintf(rw, "# HELP apps_publisher_%[1]s %[2]s\n# TYPE apps_publisher_%[1]s %[3]s\napps_publisher_%[1]s %[4]d\n", m.name, m.help, m.kind, m.value)
 		}
 	})
