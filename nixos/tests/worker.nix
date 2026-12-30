@@ -8,40 +8,12 @@ let
     prelude
     vm
     client
+    source
+    runs
+    vectors
+    testKeys
     ;
 
-  # An app needs no registry: FROM scratch, with a static busybox in the upload.
-  busybox = pkgs.pkgsStatic.busybox;
-  source =
-    {
-      dockerfile ? ''
-        FROM scratch
-        COPY bin /bin
-        COPY www /www
-        RUN ["/bin/sh", "-c", "echo built > /www/built"]
-        CMD ["/bin/httpd", "-f", "-p", "8080", "-h", "/www"]
-      '',
-      index ? "v1",
-      start ? "",
-    }:
-    pkgs.runCommand "source.tar.gz" { } ''
-      mkdir -p bin www/cgi-bin
-      cp ${busybox}/bin/busybox bin/
-      for tool in sh httpd cat echo dd sleep nc env ls ln rm id kill head timeout touch; do ln -s busybox bin/$tool; done
-      cp ${pkgs.writeText "Dockerfile" dockerfile} Dockerfile
-      cp ${pkgs.writeText "index.html" index} www/index.html
-      cp ${pkgs.writeScript "start" "#!/bin/sh\n${start}"} bin/start
-      # Runs what it is sent, as an app that was taken over would.
-      cp ${pkgs.writeScript "run" "#!/bin/sh\necho 'Content-Type: text/plain'\necho\nexec 2>&1\n. /dev/stdin\n"} www/cgi-bin/run
-      cp ${pkgs.writeScript "headers" "#!/bin/sh\nprintf 'Content-Type: text/plain\r\nX-Long: %0'\"$QUERY_STRING\"'d\r\n\r\nok' 0\n"} www/cgi-bin/headers
-      tar czf $out --owner=0 --group=0 .
-    '';
-  runs = start: ''
-    FROM scratch
-    COPY bin /bin
-    COPY www /www
-    CMD ["/bin/start"]
-  '';
   steps = script: ''
     FROM scratch
     COPY bin /bin
@@ -49,8 +21,7 @@ let
     CMD ["/bin/httpd", "-f", "-p", "8080"]
   '';
 
-  # Values that are sealed for the app todo, with the key that opens them.
-  vectors = lib.importJSON ../../internal/worker/testdata/sealed-v1.json;
+  # Values that are sealed for the app todo.
   sealedFor =
     app: revision:
     pkgs.writeText "set.json" (
@@ -180,7 +151,10 @@ in
 
   nodes = {
     vm = {
-      imports = [ vm ];
+      imports = [
+        vm
+        testKeys
+      ];
       # For the test to switch to like comin does.
       system.switch.enable = lib.mkForce true;
       specialisation.other.configuration.virtualisation.docker.daemon.settings.runtimes.runsc.path =
@@ -189,14 +163,6 @@ in
       specialisation.scripted.configuration.virtualisation.docker.daemon.settings.runtimes.runsc = {
         path = lib.mkForce "${pkgs.gvisor}/bin/runsc";
         runtimeArgs = [ "--platform=systrap" ];
-      };
-      # Stands for the share with the key, as a test has no virtiofs. The key is
-      # the Go tests', which is public.
-      systemd.services.test-keys = {
-        wantedBy = [ "multi-user.target" ];
-        before = [ "apps-worker.service" ];
-        serviceConfig.Type = "oneshot";
-        script = "install -D -m 0600 ${pkgs.writeText "key" vectors.private_key} /run/apps-secret-keys/current";
       };
     };
     inherit client;
