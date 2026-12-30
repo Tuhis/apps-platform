@@ -172,7 +172,9 @@ func storeOf(t *testing.T, cfg access.Config) string {
 // that has what this one has now.
 func (e *env) backupOpenFGA() (restore func()) {
 	e.t.Helper()
-	var page struct{ Tuples []struct{ Key map[string]any } }
+	var page struct {
+		Tuples []struct{ Key map[string]any }
+	}
 	fga(e.t, e.cfg.Access, storeOf(e.t, e.cfg.Access)+"/read", args{"page_size": 100}, &page)
 	return func() {
 		e.t.Helper()
