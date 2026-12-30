@@ -108,6 +108,15 @@ func command(args []string) (method, path string) {
 		path = "/feedback-delete/" + url.PathEscape(args[2])
 	case len(args) == 4 && args[0] == "admin" && args[1] == "role":
 		path = "/role/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
+	case len(args) == 2 && args[0] == "admin" && (args[1] == "access-compare" || args[1] == "access-ask-all"):
+		method, path = http.MethodGet, "/"+args[1]
+	case len(args) == 3 && args[0] == "admin" && args[1] == "access":
+		method, path = http.MethodGet, "/access/"+url.PathEscape(args[2])
+	case (len(args) == 4 || len(args) == 5) && args[0] == "admin" && (args[1] == "access" || args[1] == "access-compare"):
+		path = "/" + args[1]
+		for _, a := range args[2:] {
+			path += "/" + url.PathEscape(a)
+		}
 	case len(args) >= 3 && args[0] == "admin" && args[1] == "limits":
 		path = limitsPath(args[2:])
 	}
@@ -119,6 +128,7 @@ func admin(args []string) error {
 	method, path := command(args)
 	if path == "" {
 		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <username or ID> creator|viewer|none | access-init | feedback | feedback-delete <note> |\n" +
+			"  access <app> [everyone | invited | add <who> | remove <who>] | access-compare [give <app> [<who>] | drop <app> [<who>]] | access-ask-all |\n" +
 			"  limits <app> [default | memory=<MB> cpu=<thousandths of a core> data=<MB>] |\n" +
 			"  limits --user <username or ID> [default | memory=<MB> disk=<MB>]")
 	}
@@ -241,7 +251,7 @@ func run(log *slog.Logger) error {
 	led := make(chan struct{})
 	go func() {
 		defer close(led)
-		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.CollectLogs, p.Measure)
+		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.CollectLogs, p.Measure, p.KeepAccess)
 	}()
 
 	s := publisher.Server(listen, p.Handler())

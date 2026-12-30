@@ -33,6 +33,7 @@ func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 	}
 	handle("GET /users", p.adminUsers)
 	handle("POST /role/{user}/{role}", p.adminRole)
+	p.sharingRoutes(handle)
 	handle("POST /access-init", func(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
 		unlock, err := p.roleLock(ctx)
 		if err != nil {
@@ -138,6 +139,13 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	fmt.Fprintf(rw, "%s: %s, was %s\n", who, role, before)
 	if name == "" {
 		fmt.Fprintln(rw, "This ID has never visited the console or connected an agent. If you didn't expect that, check that it is right.")
+	}
+	if role == access.None {
+		if apps, err := p.guestOf(ctx, user); err != nil {
+			return fmt.Errorf("the role is changed, but which apps they are a guest of isn't known: %w", err)
+		} else if len(apps) > 0 {
+			fmt.Fprintf(rw, "They are still a guest of: %s\nThey can't open them now, but could again with a role. To remove them: /publisher admin access <app> remove %s\n", strings.Join(apps, " "), user)
+		}
 	}
 	if before != access.Creator || role == access.Creator {
 		return nil

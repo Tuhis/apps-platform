@@ -163,6 +163,40 @@ CREATE SEQUENCE sendings;
 ALTER TABLE versions
 	ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY, -- in the order they were asked for
 	ADD COLUMN sent bigint; -- in the order that the worker got them, NULL if it didn't yet
+`, `
+-- Who can open an app: see sharing.go. Each change has a revision, and what lets
+-- someone in has that of the change that added it. An app that the release
+-- before creates is open to everyone with a role.
+ALTER TABLE apps
+	ADD COLUMN everyone     boolean NOT NULL DEFAULT true,
+	ADD COLUMN access_rev   bigint NOT NULL DEFAULT 1, -- the last change
+	ADD COLUMN owner_rev    bigint NOT NULL DEFAULT 1,
+	ADD COLUMN everyone_rev bigint NOT NULL DEFAULT 1,
+	ADD COLUMN access_set   boolean NOT NULL DEFAULT false; -- someone chose everyone or not
+
+CREATE TABLE guests (
+	app     text COLLATE "C" NOT NULL REFERENCES apps(name),
+	user_id text NOT NULL, -- the operator may add someone who never visited
+	rev     bigint NOT NULL,
+	added   bigint NOT NULL,
+	PRIMARY KEY (app, user_id)
+);
+
+-- Here, so that it also holds while the release before deletes an app or uses
+-- its name again.
+CREATE FUNCTION apps_access() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	NEW.access_rev := greatest(NEW.access_rev, OLD.access_rev + 1);
+	NEW.access_set := false;
+	DELETE FROM guests WHERE app = NEW.name;
+	IF NEW.deleted IS NULL THEN
+		NEW.owner_rev := NEW.access_rev;
+		NEW.everyone_rev := NEW.access_rev;
+	END IF;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER apps_access BEFORE UPDATE ON apps FOR EACH ROW
+	WHEN ((OLD.deleted IS NULL) <> (NEW.deleted IS NULL)) EXECUTE FUNCTION apps_access();
 `}
 
 // openDB returns two pools: one for queries, and one for locks. A lock holds its
