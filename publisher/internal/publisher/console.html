@@ -10,22 +10,27 @@
 {{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
 {{end}}
 
+{{define "viewer"}}<p>You can open the apps that people here share with you: ask them for the address. To publish your own, ask the operator to make you a creator.</p>{{end}}
+
 {{define "apps"}}{{template "top" .}}
+{{if .Viewer}}{{template "viewer"}}
+{{if .Data}}<p>You can't change these any more, but you can download their data and source.</p>{{end}}{{end}}
 {{if .Data}}<ul class="rows">
 {{range .Data}}<li><a href="/apps/{{.Name}}">{{.Name}}</a> <span class="soft">{{.State}}{{if .Live}}, version {{.Live}}{{end}}</span> <a class="end" href="{{.URL}}">Open</a></li>
 {{end}}</ul>
-{{else}}<p>You have no apps yet. <a href="/connect">Connect your agent</a>, then ask it to publish something.</p>{{end}}
+{{else if not .Viewer}}<p>You have no apps yet. <a href="/connect">Connect your agent</a>, then ask it to publish something.</p>{{end}}
 </main></html>{{end}}
 
 {{define "app"}}{{template "top" .}}{{$app := .Data.Name}}
 <p><a href="{{.Data.URL}}">{{.Data.URL}}</a><br><span class="soft">{{.Data.State}}{{if .Data.Live}}, version {{.Data.Live}}{{end}}</span></p>
-<h2>Secrets</h2>
+{{if .Viewer}}<p>You can't change this app any more, but you can download its data and source.</p>
+{{else}}<h2>Secrets</h2>
 {{if .Data.Secrets}}<ul class="rows">
 {{range .Data.Secrets}}<li><a href="/apps/{{$app}}/secrets/{{.}}">{{.}}</a>
 <form method="post" action="/apps/{{$app}}/secrets/{{.}}"><button name="remove" value="1">Remove</button></form></li>
 {{end}}</ul>
 <p class="soft">Changing or removing one restarts the app.</p>
-{{else}}<p class="soft">None. When the app needs one, your agent gives you a link to enter it.</p>{{end}}
+{{else}}<p class="soft">None. When the app needs one, your agent gives you a link to enter it.</p>{{end}}{{end}}
 <h2>Data</h2>
 {{if .Data.Live}}<p><a href="/apps/{{$app}}/data">Download a copy</a> <span class="soft">of what the app keeps, including what its visitors entered. There are no backups.</span></p>
 {{else}}<p class="soft">None yet.</p>{{end}}
@@ -46,7 +51,8 @@
 </main></html>{{end}}
 
 {{define "connect"}}{{template "top" .}}
-<h2>Claude Code</h2>
+{{if .Viewer}}{{template "viewer"}}
+{{else}}<h2>Claude Code</h2>
 <p>Run these once in a terminal:</p>
 <pre>claude plugin marketplace add Tuhis/apps-platform
 claude plugin install ioio-vibe@ioio-vibe</pre>
@@ -62,10 +68,10 @@ claude plugin install ioio-vibe@ioio-vibe</pre>
 <p>When you sign in, you may be asked to give Claude access. Then ask it to make something and publish it.</p>
 <h2>Good to know</h2>
 <ul>
-<li>Everyone who is invited here can open your apps.</li>
+<li>Everyone who has been given access here can open your apps.</li>
 <li><strong>There are no backups.</strong> Don't keep the only copy of something in an app. An app's page here has a link to download its data.</li>
 <li>The operator can read what your apps print to their logs.</li>
-</ul>
+</ul>{{end}}
 </main></html>{{end}}
 
 {{define "failed"}}{{template "top" .}}

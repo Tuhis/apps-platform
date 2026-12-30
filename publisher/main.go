@@ -191,6 +191,13 @@ func run(log *slog.Logger) error {
 	if url := strings.TrimSuffix(os.Getenv("OPENFGA_URL"), "/"); url != "" { // optional for now: docs/01-roles.md
 		cfg.Access = &access.Config{URL: url, KeyFile: env("OPENFGA_KEY_FILE")}
 	}
+	switch v := os.Getenv("ACCESS"); v {
+	case "", "off":
+	case "enforce":
+		cfg.Enforce = true
+	default:
+		return fmt.Errorf("ACCESS is off or enforce, not %q", v)
+	}
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err

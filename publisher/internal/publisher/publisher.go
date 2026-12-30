@@ -75,6 +75,9 @@ type Publisher struct {
 }
 
 func New(cfg Config, log *slog.Logger) (*Publisher, error) {
+	if cfg.Enforce && cfg.Access == nil {
+		return nil, errNoOpenFGA
+	}
 	for _, d := range []string{"uploads", "sources"} {
 		if err := os.MkdirAll(filepath.Join(cfg.DataDir, d), 0o700); err != nil {
 			return nil, err
@@ -101,6 +104,8 @@ type userError struct {
 	text   string
 	output string // from the worker: untrusted
 	limit  string // which limit it is, if it is one: see noted
+	status int    // of HTTP, 400 if 0
+	viewer bool   // refused for being a viewer
 }
 
 func (e *userError) Error() string { return e.text }

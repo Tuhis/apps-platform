@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"embed"
@@ -13,6 +14,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
 )
 
 // The console is for what an agent shouldn't see or can't do: typing secrets,
@@ -29,6 +32,7 @@ const maxSecret = 32 << 10 // as in the worker
 
 type page struct {
 	User   User
+	Viewer bool // may look at their apps, and change nothing
 	Title  string
 	Notice string
 	Error  string
@@ -38,7 +42,9 @@ type page struct {
 
 func (p *Publisher) console() http.Handler {
 	mux := http.NewServeMux()
-	handle := func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
+	// Whatever isn't marked otherwise needs a creator. The question comes before
+	// the app is looked up, so a refusal doesn't say whether there is one.
+	needs := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
 		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
 			u, ok := userFrom(r.Header)
 			if !ok {
@@ -47,6 +53,9 @@ func (p *Publisher) console() http.Handler {
 			}
 			err := p.Seen(r.Context(), u)
 			if err == nil {
+				err = p.may(r.Context(), u, q, r.Pattern)
+			}
+			if err == nil {
 				err = f(rw, r, u)
 			}
 			if err != nil {
@@ -54,7 +63,14 @@ func (p *Publisher) console() http.Handler {
 			}
 		})
 	}
-	handle("GET /{$}", func(rw http.ResponseWriter, r *http.Request, u User) error {
+	handle := func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
+		needs(access.Publish, pattern, f)
+	}
+	needs(access.OpenApps, "GET /{$}", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		viewer, err := p.isViewer(r.Context(), u)
+		if err != nil {
+			return err
+		}
 		apps, err := p.Apps(r.Context(), u)
 		if err != nil {
 			return err
@@ -67,15 +83,19 @@ func (p *Publisher) console() http.Handler {
 		for _, a := range apps {
 			rows = append(rows, row{a, p.appURL(a.Name)})
 		}
-		p.render(rw, http.StatusOK, "apps", page{User: u, Title: "Your apps", Data: rows})
+		p.render(rw, http.StatusOK, "apps", page{User: u, Viewer: viewer, Title: "Your apps", Data: rows})
 		return nil
 	})
-	handle("GET /connect", func(rw http.ResponseWriter, _ *http.Request, u User) error {
-		p.render(rw, http.StatusOK, "connect", page{User: u, Title: "Connect your agent", Data: p.cfg})
+	needs(access.OpenApps, "GET /connect", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		viewer, err := p.isViewer(r.Context(), u)
+		if err != nil {
+			return err
+		}
+		p.render(rw, http.StatusOK, "connect", page{User: u, Viewer: viewer, Title: "Connect your agent", Data: p.cfg})
 		return nil
 	})
-	handle("GET /apps/{app}", p.appPage)
-	handle("GET /apps/{app}/versions/{version}/source", func(rw http.ResponseWriter, r *http.Request, u User) error {
+	needs(access.OpenApps, "GET /apps/{app}", p.appPage)
+	needs(access.OpenApps, "GET /apps/{app}/versions/{version}/source", func(rw http.ResponseWriter, r *http.Request, u User) error {
 		app := r.PathValue("app")
 		if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
 			return err
@@ -93,7 +113,7 @@ func (p *Publisher) console() http.Handler {
 		p.sendSource(rw, r, app, version)
 		return nil
 	})
-	handle("GET /apps/{app}/data", func(rw http.ResponseWriter, r *http.Request, u User) error {
+	needs(access.OpenApps, "GET /apps/{app}/data", func(rw http.ResponseWriter, r *http.Request, u User) error {
 		// It pauses the app for a moment, so nothing but this console and the
 		// address bar can set it off. Friends' apps may count as the same site.
 		switch r.Header.Get("Sec-Fetch-Site") {
@@ -138,6 +158,16 @@ func (p *Publisher) console() http.Handler {
 	return http.NewCrossOriginProtection().Handler(mux)
 }
 
+// isViewer is for what a page says. Someone with less doesn't get that far.
+func (p *Publisher) isViewer(ctx context.Context, u User) (bool, error) {
+	err := p.may(ctx, u, access.Publish, "a page")
+	var told *userError
+	if errors.As(err, &told) && told.viewer {
+		return true, nil
+	}
+	return false, err
+}
+
 func done(rw http.ResponseWriter, r *http.Request, app, notice string) error {
 	http.Redirect(rw, r, "/apps/"+url.PathEscape(app)+"?done="+url.QueryEscape(notice), http.StatusSeeOther)
 	return nil
@@ -157,6 +187,10 @@ func notice(r *http.Request) string {
 
 func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) error {
 	app := r.PathValue("app")
+	viewer, err := p.isViewer(r.Context(), u)
+	if err != nil {
+		return err
+	}
 	if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
 		return err
 	}
@@ -178,7 +212,7 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}
-	p.render(rw, http.StatusOK, "app", page{User: u, Title: app, Notice: notice(r), Data: data})
+	p.render(rw, http.StatusOK, "app", page{User: u, Viewer: viewer, Title: app, Notice: notice(r), Data: data})
 	return nil
 }
 
@@ -253,7 +287,10 @@ func (p *Publisher) failPage(rw http.ResponseWriter, r *http.Request, u User, er
 	status := http.StatusInternalServerError
 	var told *userError
 	if errors.As(err, &told) {
-		status, pg.Error, pg.Output = http.StatusBadRequest, told.text+".", told.output
+		status, pg.Error, pg.Output = cmp.Or(told.status, http.StatusBadRequest), capital(told.text)+".", told.output
+		if told.status == http.StatusForbidden {
+			pg.Title = "No access"
+		}
 	}
 	if told == nil || err != error(told) {
 		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)

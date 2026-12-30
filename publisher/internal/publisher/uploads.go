@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/sha256"
@@ -14,6 +15,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
 )
 
 const (
@@ -127,6 +130,10 @@ func (p *Publisher) receive(rw http.ResponseWriter, r *http.Request) (*archiveIn
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, "", errToken
 	} else if err != nil {
+		return nil, "", err
+	}
+	// Whoever holds the token uploads for the app's owner.
+	if err := p.may(r.Context(), u, access.Publish, "upload"); err != nil {
 		return nil, "", err
 	}
 	// Refusals up to here leave the token good for another try.
@@ -383,6 +390,12 @@ func (p *Publisher) downloadHandler(rw http.ResponseWriter, r *http.Request) {
 	}
 	err := p.db.QueryRowContext(r.Context(), `SELECT app, version, users.id, users.name FROM downloads JOIN apps ON apps.name = app JOIN users ON users.id = owner
 		WHERE downloads.id = $1 AND token = $2 AND expires > $3`, id, h[:], now).Scan(&app, &version, &u.ID, &u.Name)
+	if err == nil {
+		if err := p.may(r.Context(), u, access.OpenApps, "download"); err != nil {
+			p.failText(rw, r, err)
+			return
+		}
+	}
 	if err == nil && version == 0 {
 		// Before the token is used up: this refusal says to try the same again.
 		free, err := p.takeSlot(u.ID)
@@ -426,7 +439,7 @@ func (p *Publisher) sendSource(rw http.ResponseWriter, r *http.Request, app stri
 func (p *Publisher) failText(rw http.ResponseWriter, r *http.Request, err error) {
 	var u *userError
 	if errors.As(err, &u) {
-		http.Error(rw, strings.TrimSpace(u.text+"\n\n"+u.output), http.StatusBadRequest)
+		http.Error(rw, strings.TrimSpace(u.text+"\n\n"+u.output), cmp.Or(u.status, http.StatusBadRequest))
 		return
 	}
 	p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
