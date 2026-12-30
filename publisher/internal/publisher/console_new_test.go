@@ -6,11 +6,15 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
 )
 
 // eachConsole runs a test with today's pages and with the new ones. Every
 // protection has to hold in both.
-func eachConsole(t *testing.T, f func(t *testing.T, e *env)) {
+func eachConsole(t *testing.T, f func(t *testing.T, e *env)) { eachConsoleWith(t, setup, f) }
+
+func eachConsoleWith(t *testing.T, setup func(*testing.T) *env, f func(t *testing.T, e *env)) {
 	for name, setting := range map[string]string{"today": "", "new": "everyone"} {
 		t.Run(name, func(t *testing.T) {
 			e := setup(t)
@@ -154,5 +158,16 @@ func TestNewRefusals(t *testing.T) {
 	_, text = e.browse(anna, "POST", "/apps/todo/secrets/KEY", url.Values{"value": {"1"}}, nil)
 	if !strings.Contains(text, "The app server says") || !strings.Contains(text, "&lt;b&gt;exited") {
 		t.Fatal(text)
+	}
+}
+
+// A viewer who may not do one thing still finds the rest.
+func TestRefusedViewerKeepsTheMenu(t *testing.T) {
+	e, _ := enforced(t)
+	e.p.cfg.NewConsole = "everyone"
+	e.role(bob, access.Viewer)
+	resp, text := e.open(bob, "GET", "/apps/todo/secrets/KEY", nil)
+	if resp.StatusCode != 403 || !strings.Contains(text, `class="menu"`) || strings.Contains(text, `href="/connect"`) || !strings.Contains(text, "Back to your apps") {
+		t.Fatal(resp.StatusCode, text)
 	}
 }

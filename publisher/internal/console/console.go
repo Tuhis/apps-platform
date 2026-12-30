@@ -73,5 +73,16 @@ func Render(p Page) ([]byte, error) {
 	if err := pages.ExecuteTemplate(&b, p.template(), p); err != nil {
 		return nil, err
 	}
-	return b.Bytes(), nil
+	return bytes.Map(noTurning, b.Bytes()), nil
+}
+
+// noTurning leaves out the characters that set the direction of what follows.
+// <bdi> holds names and others' words apart from ours, but one of these that is
+// never closed gets out of it. Scripts that run from right to left don't need
+// them.
+func noTurning(r rune) rune {
+	if r >= '\u202a' && r <= '\u202e' || r >= '\u2066' && r <= '\u2069' {
+		return -1
+	}
+	return r
 }

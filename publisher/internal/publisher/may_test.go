@@ -126,8 +126,11 @@ func TestOnlyCreatorsUseMCP(t *testing.T) {
 	}
 }
 
-func TestConsoleByRole(t *testing.T) {
-	e, _ := enforced(t)
+func justEnforced(t *testing.T) *env { e, _ := enforced(t); return e }
+
+func TestConsoleByRole(t *testing.T) { eachConsoleWith(t, justEnforced, testConsoleByRole) }
+
+func testConsoleByRole(t *testing.T, e *env) {
 	e.role(bob, access.Creator)
 	e.role(dave, access.Creator)
 	apps := map[as]string{anna: "annas", bob: "bobs", dave: "daves"}
@@ -206,7 +209,10 @@ func TestConsoleByRole(t *testing.T) {
 
 // Use, limits and events go with the app: a viewer still sees those of their own.
 func TestUseInTheConsoleByRole(t *testing.T) {
-	e, _ := enforced(t)
+	eachConsoleWith(t, justEnforced, testUseInTheConsoleByRole)
+}
+
+func testUseInTheConsoleByRole(t *testing.T, e *env) {
 	e.role(bob, access.Creator)
 	e.role(dave, access.Creator)
 	apps := map[as]string{anna: "annas", bob: "bobs", dave: "daves"}

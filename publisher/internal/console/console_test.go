@@ -99,6 +99,9 @@ func TestHostileTextIsText(t *testing.T) {
 		page := deepCopy(reflect.ValueOf(s.Page)).Interface().(console.Page)
 		fill(reflect.ValueOf(page).Elem(), sample.Awful)
 		text := render(t, page)
+		if strings.ContainsAny(text, "\u202a\u202b\u202c\u202d\u202e\u2066\u2067\u2068\u2069") {
+			t.Errorf("%s: a name can turn the words after it around", s.Name)
+		}
 		if strings.Contains(text, "<script>alert") || strings.Contains(text, "</title></style>") || strings.Contains(text, `"' onload`) {
 			t.Errorf("%s: not escaped", s.Name)
 		}

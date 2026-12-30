@@ -26,7 +26,7 @@
 .tile .icon { box-shadow: 0 1px 2px #0002, 0 10px 24px -12px #0005; }
 .tile .picture { position: relative; }
 .tile .picture > a { display: block; }
-.tile .text { display: block; margin-top: .75rem; text-decoration: none; color: var(--soft); font-size: .906rem; }
+.tile .text { display: block; min-height: 2.75rem; margin-top: .75rem; text-decoration: none; color: var(--soft); font-size: .906rem; }
 .tile .text b { display: block; font: 600 1.25rem/1.15 var(--head); color: var(--ink); }
 .small .tile .text b { font-size: 1rem; }
 .tile .picture > .open { position: absolute; right: .5rem; bottom: .5rem; width: 2.75rem; height: 2.75rem; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #17171a; box-shadow: 0 2px 8px #0004; }

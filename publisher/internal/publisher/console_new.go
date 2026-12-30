@@ -45,9 +45,10 @@ func (p *Publisher) show(rw http.ResponseWriter, status int, page console.Page) 
 
 func (p *Publisher) refused(rw http.ResponseWriter, r *http.Request, u User, status int, old page) {
 	f, err := p.frame(r.Context(), u, old.Title, "")
-	// Someone who may do nothing here gets no menu. Neither does anyone while
-	// access can't be checked: its entries would only refuse them too.
-	f.Title, f.Bare = old.Title, status == http.StatusForbidden || err != nil
+	// Someone who may do nothing here gets no menu, for which frame has the
+	// error. Neither does anyone while access can't be checked: its entries
+	// would only refuse them too.
+	f.Title, f.Bare = old.Title, err != nil
 	p.show(rw, status, &console.Refused{Frame: f, Heading: strings.ReplaceAll(old.Title, "'", "’"), Reason: old.Error,
 		Output: console.Words{From: "The app server says", Text: old.Output}})
 }
