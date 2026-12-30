@@ -45,6 +45,7 @@
           ./modules/containers.nix
           ./modules/metrics.nix
           ./modules/worker.nix
+          ./modules/audit.nix
         ];
       };
 

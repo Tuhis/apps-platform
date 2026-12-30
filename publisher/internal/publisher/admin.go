@@ -35,6 +35,7 @@ func (p *Publisher) AdminHandler() http.Handler {
 	handle("POST /delete/{app}", p.AdminDelete)
 	p.roleRoutes(mux)
 	p.feedbackRoutes(mux)
+	p.alarmRoutes(mux)
 	return mux
 }
 
@@ -224,6 +225,9 @@ func (p *Publisher) MetricsHandler() http.Handler {
 		}
 		for _, m := range all {
 			fmt.Fprintf(rw, "# HELP apps_publisher_%[1]s %[2]s\n# TYPE apps_publisher_%[1]s %[3]s\napps_publisher_%[1]s %[4]d\n", m.name, m.help, m.kind, m.value)
+		}
+		if err := p.writeAlarmMetrics(r.Context(), rw); err != nil {
+			p.log.Error("metrics", "err", err)
 		}
 		p.access.WriteMetrics(rw, "apps_publisher_access")
 	})

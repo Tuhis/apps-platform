@@ -88,10 +88,16 @@ func admin(args []string) error {
 		method, path = http.MethodGet, "/feedback"
 	case len(args) == 3 && args[0] == "admin" && args[1] == "feedback-delete":
 		path = "/feedback-delete/" + url.PathEscape(args[2])
+	case len(args) == 2 && args[0] == "admin" && args[1] == "alarms":
+		method, path = http.MethodGet, "/alarms"
+	case len(args) == 2 && args[0] == "admin" && args[1] == "alarm-test":
+		path = "/alarm-test"
+	case len(args) == 3 && args[0] == "admin" && args[1] == "alarm-ack":
+		path = "/alarm-ack/" + url.PathEscape(args[2])
 	case len(args) == 4 && args[0] == "admin" && args[1] == "role":
 		path = "/role/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
 	default:
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <username or ID> creator|viewer|none | access-init | feedback | feedback-delete <note>")
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <username or ID> creator|viewer|none | access-init | feedback | feedback-delete <note> | alarms | alarm-ack <alarm> | alarm-test")
 	}
 	req, err := http.NewRequest(method, "http://"+adminListen+path, nil)
 	if err != nil {
@@ -211,7 +217,7 @@ func run(log *slog.Logger) error {
 	led := make(chan struct{})
 	go func() {
 		defer close(led)
-		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.CollectLogs)
+		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.CollectLogs, p.WatchAlarms, p.Drill)
 	}()
 
 	s := publisher.Server(listen, p.Handler())

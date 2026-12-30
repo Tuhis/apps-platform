@@ -51,6 +51,7 @@ type fakeWorker struct {
 	busy     bool // every source gets a 409
 	logs     string
 	output   map[string][]logLine // "" is the journal
+	alarms   http.Handler
 }
 
 type fakeApp struct {
@@ -65,6 +66,12 @@ type fakeApp struct {
 func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	f.Lock()
 	defer f.Unlock()
+	if h := f.alarms; h != nil && (r.URL.Path == "/v1/alarms" || strings.HasPrefix(r.URL.Path, "/v1/drill/")) {
+		f.Unlock() // the stream stays open
+		defer f.Lock()
+		h.ServeHTTP(rw, r)
+		return
+	}
 	if f.down {
 		panic(http.ErrAbortHandler)
 	}

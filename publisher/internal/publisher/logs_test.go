@@ -9,11 +9,13 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
 
 type fakeCollector struct {
+	sync.Mutex
 	down bool
 	// Like a page the collector finds too large. It would refuse it every time.
 	refuse string
@@ -23,6 +25,8 @@ type fakeCollector struct {
 }
 
 func (c *fakeCollector) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	c.Lock()
+	defer c.Unlock()
 	if c.down {
 		rw.WriteHeader(503)
 		return
@@ -66,11 +70,21 @@ func (c *fakeCollector) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 func setupLogs(t *testing.T) (*env, *fakeCollector) {
 	e := setup(t)
 	c := &fakeCollector{got: map[string][]string{}}
-	s := httptest.NewServer(c)
-	t.Cleanup(s.Close)
-	e.cfg.LogsURL, e.p.cfg.LogsURL = s.URL, s.URL
+	e.logsTo(c)
 	e.worker.output = map[string][]logLine{}
 	return e, c
+}
+
+func (e *env) logsTo(c *fakeCollector) {
+	s := httptest.NewServer(c)
+	e.t.Cleanup(s.Close)
+	e.cfg.LogsURL, e.p.cfg.LogsURL = s.URL, s.URL
+}
+
+func (c *fakeCollector) lines(service string) []string {
+	c.Lock()
+	defer c.Unlock()
+	return slices.Clone(c.got[service])
 }
 
 func (e *env) collect(works bool) {

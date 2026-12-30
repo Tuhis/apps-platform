@@ -65,6 +65,9 @@ type Publisher struct {
 	logsAt      atomic.Int64            // when it last got lines from every source, in Unix seconds
 	logsDropped atomic.Int64
 
+	alarmsAlive atomic.Int64 // when the worker's stream last gave a sign of life
+	alarmRetry  time.Duration
+
 	poll time.Duration
 	// How often to look for a notification to send. Failures slow it down.
 	notifyEvery time.Duration
@@ -86,7 +89,7 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 		return nil, err
 	}
 	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, worker: newWorkerClient(&cfg),
-		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
+		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, alarmRetry: 5 * time.Second}
 	p.workerUp.Store(-1)
 	return p, nil
 }

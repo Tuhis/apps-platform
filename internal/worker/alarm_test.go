@@ -1,0 +1,123 @@
+package worker
+
+import (
+	"bufio"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+const store = "/nix/store/abc-x/bin/"
+
+func started(pid, ppid, uid, comm, exe string) *auditEntry {
+	text := fmt.Sprintf(`SYSCALL arch=c000003e syscall=59 success=yes exit=0 items=2 ppid=%s pid=%s auid=4294967295 uid=%s gid=0 tty=(none) comm=%s exe=%s subj=unconfined key="apps-exec"`, ppid, pid, uid, comm, exe)
+	b, _ := json.Marshal(text)
+	return &auditEntry{Transport: "audit", Type: auditSyscall, Message: b}
+}
+
+func said(transport, kind, text string) *auditEntry {
+	b, _ := json.Marshal(text)
+	return &auditEntry{Transport: transport, Type: kind, Message: b}
+}
+
+func TestAlarmRules(t *testing.T) {
+	parents := map[string]string{"1": store + "systemd", "2": store + ".runsc-wrapped", "3": store + "containerd-shim-runc-v2", "4": store + "bash"}
+	for name, c := range map[string]struct {
+		e    *auditEntry
+		want string // the kind and the program
+	}{
+		"a service":                        {started("9", "1", "0", `"sshd"`, `"`+store+`sshd"`), ""},
+		"a wrapper":                        {started("9", "4", "0", `"sudo"`, `"/run/wrappers/wrappers.x/sudo"`), ""},
+		"not from the store":               {started("9", "4", "0", `"evil"`, `"/run/evil"`), "program /run/evil"},
+		"from memory":                      {started("9", "4", "0", `"3"`, "2F6D656D66643A78202864656C6574656429"), "program /memfd:x (deleted)"},
+		"a name that pretends":             {started("9", "4", "0", "7D", "2F746D702F6122206B65793D226E6F6E65"), `program /tmp/a" key="none`},
+		"like the store, but isn't":        {started("9", "4", "0", `"x"`, `"/nix/stores/x"`), "program /nix/stores/x"},
+		"a build by Nix":                   {started("9", "4", "30001", `"worker.test"`, `"/build/worker.test"`), ""},
+		"the same below gVisor":            {started("9", "2", "30001", `"x"`, `"/build/worker.test"`), "program /build/worker.test"},
+		"an ordinary user":                 {started("9", "4", "1000", `"x"`, `"/home/x"`), "program /home/x"},
+		"gVisor's script":                  {started("9", "3", "0", `"runsc"`, `"`+store+`bash"`), ""},
+		"gVisor":                           {started("9", "4", "0", `"runsc"`, `"`+store+`.runsc-wrapped"`), ""},
+		"gVisor by itself":                 {started("9", "2", "0", `"exe"`, `"`+store+`.runsc-wrapped"`), ""},
+		"the shim by itself":               {started("9", "3", "0", `"containerd-shim"`, `"`+store+`containerd-shim-runc-v2"`), ""},
+		"a shell below gVisor":             {started("9", "2", "0", `"runsc"`, `"`+store+`bash"`), "program " + store + "bash"},
+		"a shell below the shim":           {started("9", "3", "0", `"bash"`, `"`+store+`bash"`), "program " + store + "bash"},
+		"a gVisor from elsewhere":          {started("9", "4", "0", `"runsc"`, `"/tmp/runsc"`), "program /tmp/runsc"},
+		"below a gVisor that is gone":      {started("9", "77", "0", `"id"`, `"`+store+`id"`), "program " + store + "id"},
+		"below something else that's gone": {started("9", "78", "0", `"id"`, `"`+store+`id"`), ""},
+		"another call":                     {said("audit", auditSyscall, `SYSCALL syscall=44 ppid=1 pid=9 uid=0 comm="x" exe="/run/x" key=(null)`), ""},
+		"killed":                           {said("audit", auditSeccomp, `SECCOMP auid=1 uid=0 pid=9 comm="exe" exe="`+store+`.runsc-wrapped" sig=31 arch=c000003e syscall=163 code=0x80000000`), "killed " + store + ".runsc-wrapped"},
+		"only logged":                      {said("audit", auditSeccomp, `SECCOMP uid=0 pid=9 comm="x" exe="/x" sig=0 syscall=163`), ""},
+		"records lost":                     {said("kernel", "", "audit: backlog limit exceeded"), "lost "},
+		"the kernel says something else":   {said("kernel", "", "Memory cgroup out of memory"), ""},
+	} {
+		j := newJudge()
+		j.parent = func(pid string) string { return parents[pid] }
+		j.look(started("77", "3", "0", `"runsc"`, `"`+store+`.runsc-wrapped"`))
+		got := ""
+		if l := j.look(c.e); l != nil {
+			got = l.Kind + " " + l.Program
+		}
+		if got != c.want {
+			t.Errorf("%s: %q", name, got)
+		}
+	}
+}
+
+func TestAlarmStream(t *testing.T) {
+	w, _, _ := testWorker(t, nil)
+	bin := os.Getenv("PATH")
+	entry := func(cursor string, e *auditEntry) string {
+		e.Cursor, e.Time = cursor, "1700000000000001"
+		b, _ := json.Marshal(e)
+		return "echo '" + string(b) + "'\n"
+	}
+	script := "#!/bin/sh\necho \"$@\" >> " + bin + "/args\n" +
+		entry("s=1;i=1", started("9", "1", "0", `"id"`, `"`+store+`id"`)) +
+		entry("s=1;i=2", started("9", "1", "0", `"evil"`, `"/run/`+strings.Repeat("e", 3000)+`"`)) +
+		"exec sleep 100\n" // as journalctl waits
+	if err := os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	s := httptest.NewServer(w.Handler())
+	defer s.Close()
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	get := func(after string) *http.Response {
+		req, _ := http.NewRequestWithContext(ctx, "GET", s.URL+"/v1/alarms?after="+url.QueryEscape(after), nil)
+		res, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	res := get("s=1;i=0")
+	defer res.Body.Close()
+	lines := bufio.NewScanner(res.Body)
+	next := func() (l alarmLine) {
+		if !lines.Scan() || len(lines.Bytes()) > 4<<10 || json.Unmarshal(lines.Bytes(), &l) != nil {
+			t.Fatalf("%q %v", lines.Text(), lines.Err())
+		}
+		return l
+	}
+	if l := next(); l != (alarmLine{}) {
+		t.Errorf("not a sign of life: %+v", l)
+	}
+	if l := next(); l.Kind != alarmProgram || l.Cursor != "s=1;i=2" || l.Time != 1700000000000001000 || len(l.Program) != maxAlarmField {
+		t.Errorf("%+v", l)
+	}
+	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--after-cursor=s=1;i=0 --follow") {
+		t.Errorf("%s", args)
+	}
+	for _, bad := range []string{"--file=/etc/shadow", "s=1 --file", strings.Repeat("1", 400)} {
+		if res := get(bad); res.StatusCode != 400 {
+			t.Errorf("%s: %s", bad, res.Status)
+		}
+	}
+}

@@ -100,6 +100,7 @@ func (p *Publisher) Lead(ctx context.Context, jobs ...func(context.Context)) {
 func (p *Publisher) lead(ctx context.Context, conn *sql.Conn, jobs []func(context.Context)) {
 	p.log.Info("leading")
 	p.logsAt.Store(time.Now().Unix()) // what came before is another's to tell
+	p.alarmsAlive.Store(time.Now().Unix())
 	p.workerUp.Store(-1)
 	p.leading.Store(true)
 	ctx, stop := context.WithCancel(ctx)

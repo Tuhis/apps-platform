@@ -108,7 +108,11 @@ func (c *workerClient) call(ctx context.Context, timeout time.Duration, method, 
 // data returns the app's data as a tar. It breaks off with an error if the
 // worker's end does. What is in it is up to the app.
 func (c *workerClient) data(ctx context.Context, app string) (io.ReadCloser, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/apps"+appPath(app)+"/data", nil)
+	return c.stream(ctx, "/v1/apps"+appPath(app)+"/data")
+}
+
+func (c *workerClient) stream(ctx context.Context, path string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+path, nil)
 	if err != nil {
 		return nil, err
 	}
