@@ -54,8 +54,15 @@ done`
 	want = `broken: live again, as version 3
 paused: skipped, as you stopped it. After a release, run this again
 todo: still there
+todo: its author must set these secrets again: KEY
 done`
 	if got := e.admin("POST", "/rebuild-all"); got != want {
+		t.Fatal(got)
+	}
+	if err := e.p.SetSecret(t.Context(), User{ID: anna.id, Name: anna.name}, "todo", "KEY", &value); err != nil {
+		t.Fatal(err)
+	}
+	if got := e.admin("POST", "/rebuild-all"); strings.Contains(got, "KEY") {
 		t.Fatal(got)
 	}
 	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "live version: 3") {

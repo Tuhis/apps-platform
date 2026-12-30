@@ -35,11 +35,7 @@ func (p *Publisher) adminRebuildAll(rw http.ResponseWriter, r *http.Request) {
 		http.NewResponseController(rw).Flush()
 	}
 	for _, a := range apps {
-		switch {
-		case there[a.Name].Current != 0:
-			say("%s: still there", a.Name)
-			continue
-		case a.Stopped:
+		if a.Stopped && there[a.Name].Current == 0 {
 			say("%s: skipped, as you stopped it. After a release, run this again", a.Name)
 			continue
 		}
@@ -48,15 +44,17 @@ func (p *Publisher) adminRebuildAll(rw http.ResponseWriter, r *http.Request) {
 			say("%s: %v", a.Name, err)
 			continue
 		}
-		v, err := p.rebuild(ctx, a.Name, there[a.Name].Last)
-		switch {
-		case err != nil:
+		if there[a.Name].Current != 0 {
+			say("%s: still there", a.Name)
+		} else if v, err := p.rebuild(ctx, a.Name, there[a.Name].Last); err != nil {
 			say("%s: %v", a.Name, err)
-		case v.State == "live":
+		} else if v.State == "live" {
 			say("%s: live again, as version %d", a.Name, v.Version)
-		default:
+		} else {
 			say("%s: version %d failed: %s", a.Name, v.Version, v.Error)
 		}
+		// Also of an app that is still there: the run that brought it back may
+		// have had nobody listening.
 		if len(lost) > 0 {
 			say("%s: its author must set these secrets again: %s", a.Name, strings.Join(lost, ", "))
 		}
