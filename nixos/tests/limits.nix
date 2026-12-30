@@ -132,17 +132,27 @@ in
 
       def compare(what, load, unlimit, limit, path="/cpu"):
           """The quiet app alone, beside the load, and beside it without the limit."""
-          alone = probe("quiet", path)
-          load()
-          time.sleep(2)
-          beside = probe("quiet", path)
+          # The runner's own speed changes, so each pair is measured close together,
+          # and the middle one of three counts.
+          pairs = []
+          for _ in range(3):
+              alone = probe("quiet", path)
+              load()
+              time.sleep(2)
+              beside = probe("quiet", path)
+              assert beside["failed"] == 0, beside
+              pairs.append((alone, beside))
+              time.sleep(4)  # until the load ends
+          pairs.sort(key=lambda pair: pair[1]["p95"] / pair[0]["p95"])
+          print(f"RESULT {what}, times slower: {[round(b['p95'] / a['p95'], 2) for a, b in pairs]}")
+          alone, beside = pairs[1]
           unlimit()
           load()
           time.sleep(2)
           control = probe("quiet", path)
           limit()
           print(f"RESULT {what}: alone {alone}, beside it {beside}, without the limit {control}")
-          assert beside["failed"] == 0 and beside["p95"] <= 3 * alone["p95"], (alone, beside)
+          assert beside["p95"] <= 3 * alone["p95"], pairs
           assert control["failed"] > 0 or control["p95"] >= 1.5 * beside["p95"], (beside, control)
 
       def running():
