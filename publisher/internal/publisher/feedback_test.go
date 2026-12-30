@@ -113,7 +113,9 @@ func TestFeedbackIsNowhereElse(t *testing.T) {
 	e.p.log = slog.New(slog.NewTextHandler(&log, nil))
 	e.must(anna, "send_feedback", note("Zanzibar."))
 	e.p.db.Exec(`ALTER TABLE feedback RENAME TO gone`)
-	e.refused(anna, "send_feedback", note("Zanzibar."), "Something went wrong")
+	if text, ok := e.call(anna, "send_feedback", note("Zanzibar.")); ok || !strings.Contains(text, "Tell the person") || strings.Contains(text, "send_feedback") {
+		t.Error(text)
+	}
 	e.p.db.Exec(`ALTER TABLE gone RENAME TO feedback`)
 	if got := e.audited("feedback.sent"); fmt.Sprint(got) != "[id-anna: note 1]" {
 		t.Error(got)
@@ -167,4 +169,17 @@ func TestFeedbackGoes(t *testing.T) {
 			t.Error(got)
 		}
 	}
+}
+
+// Agents work around what is wrong with the platform, and nobody hears of it.
+func TestAgentsAreToldToSendFeedback(t *testing.T) {
+	if !strings.Contains(instructions, "call send_feedback") {
+		t.Error("the instructions don't mention send_feedback")
+	}
+	e := setup(t)
+	e.must(anna, "list_apps", nil)
+	if _, err := e.p.db.Exec(`ALTER TABLE apps RENAME TO gone`); err != nil {
+		t.Fatal(err)
+	}
+	e.refused(anna, "list_apps", nil, "call send_feedback")
 }
