@@ -84,6 +84,7 @@ func run(log *slog.Logger) error {
 		NtfyURL: env("NTFY_URL"), NtfyTokenFile: env("NTFY_TOKEN_FILE"),
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
+	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if missing != nil {
 		return fmt.Errorf("not set: %s", strings.Join(missing, ", "))
@@ -101,6 +102,7 @@ func run(log *slog.Logger) error {
 	go p.Housekeep(ctx)
 	go p.Notify(ctx)
 	go p.Watch(ctx)
+	go p.CollectLogs(ctx)
 
 	s := publisher.Server(listen, p.Handler())
 	failed := make(chan error, 3)

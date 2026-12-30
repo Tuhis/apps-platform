@@ -27,7 +27,7 @@ type workerClient struct {
 	http *http.Client
 }
 
-// maxAnswer is well above what an honest worker sends: it cuts logs to 64 KB.
+// maxAnswer is well above what an honest worker sends: at most 1 MiB of logs.
 const maxAnswer = 2 << 20
 
 type workerError struct {
@@ -70,9 +70,13 @@ func newWorkerClient(cfg *Config) *workerClient {
 }
 
 func (c *workerClient) do(ctx context.Context, timeout time.Duration, method, path string, body io.Reader, answer any) error {
+	return c.call(ctx, timeout, method, "/v1/apps"+path, body, answer)
+}
+
+func (c *workerClient) call(ctx context.Context, timeout time.Duration, method, path string, body io.Reader, answer any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, method, c.base+"/v1/apps"+path, body)
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
 	if err != nil {
 		return err
 	}
