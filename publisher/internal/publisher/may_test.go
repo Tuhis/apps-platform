@@ -377,13 +377,16 @@ func TestFailuresOfOpenFGARefuse(t *testing.T) {
 		if took := time.Since(start); took > 9*time.Second {
 			t.Fatalf("%s took %v for three", how, took)
 		}
-		for _, page := range []string{"/", "/apps/todo", "/apps/todo/secrets/KEY"} {
-			start := time.Now()
-			if status, text := e.browse(anna, "GET", page, nil, nil); status != 503 || !strings.Contains(strings.ReplaceAll(text, "&#39;", "'"), "Access can't be checked right now") {
-				t.Fatalf("%s: %s: %d %s", how, page, status, text)
-			}
-			if took := time.Since(start); took > 3*time.Second {
-				t.Fatalf("%s took %v", how, took)
+		for _, setting := range []string{"", "everyone"} {
+			e.p.cfg.NewConsole = setting
+			for _, page := range []string{"/", "/apps/todo", "/apps/todo/secrets/KEY"} {
+				start := time.Now()
+				if status, text := e.browse(anna, "GET", page, nil, nil); status != 503 || !strings.Contains(strings.ReplaceAll(text, "&#39;", "'"), "Access can't be checked right now") {
+					t.Fatalf("%s: %s: %d %s", how, page, status, text)
+				}
+				if took := time.Since(start); took > 3*time.Second {
+					t.Fatalf("%s took %v, new console: %q", how, took, setting)
+				}
 			}
 		}
 		if status, _ := e.request("PUT", path, token, nil); status != 503 {

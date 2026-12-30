@@ -302,7 +302,7 @@ func (p *Publisher) failPage(rw http.ResponseWriter, r *http.Request, u User, er
 		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 	}
 	if p.hasNewConsole(u) {
-		p.refused(rw, r, u, status, pg)
+		p.refused(rw, r, u, status, pg, err)
 		return
 	}
 	p.render(rw, status, "failed", pg)
