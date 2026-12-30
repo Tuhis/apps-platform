@@ -177,9 +177,9 @@ func (p *Publisher) addTools(s *mcp.Server) {
 	adds := &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no}
 
 	add(p, s, &mcp.Tool{Name: "list_apps", Annotations: reads,
-		Description: "Lists the person's apps: address, state, versions and the names of their secrets. Start here when they mention an app that you didn't publish in this conversation."},
+		Description: "Lists the person's apps: address, state, versions, the names of their secrets, and what they use of their limits. Start here when they mention an app that you didn't publish in this conversation."},
 		func(ctx context.Context, u User, _ noArgs) (string, error) {
-			all, err := p.Apps(ctx, u)
+			all, together, err := p.Apps(ctx, u)
 			if err != nil {
 				return "", err
 			}
@@ -201,8 +201,9 @@ func (p *Publisher) addTools(s *mcp.Server) {
 				if len(a.Secrets) > 0 {
 					fmt.Fprintf(&b, "  secrets set: %s\n", strings.Join(a.Secrets, " "))
 				}
+				b.WriteString(a.Use.lines())
 			}
-			return b.String(), nil
+			return b.String() + together.String(), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "create_app", Annotations: adds,
@@ -267,20 +268,21 @@ If the command can't connect, use put_files instead. If it prints another error,
 			if err != nil {
 				return "", err
 			}
-			return p.describe(in.App, v) + untrusted("The build's output", tail(v.Log, maxShown)), nil
+			return p.hitsOf(ctx, in.App, v) + p.describe(in.App, v) + untrusted("The build's output", tail(v.Log, maxShown)), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "get_logs", Annotations: reads,
-		Description: "What the running app printed since it was last deployed or restarted: errors, stack traces, and whatever else it logs. Call it after each deployment, and first of all when the person says that the app doesn't work. For a version that failed to start, use get_deployment."},
+		Description: "What the running app printed since it was last deployed or restarted: errors, stack traces, and whatever else it logs. Begins with the limits that the app hit, if any: out of memory or processes, it was ended and started again; with /data full, writing fails until something is deleted. Call it after each deployment, and first of all when the person says that the app doesn't work. For a version that failed to start, use get_deployment."},
 		func(ctx context.Context, u User, in logArgs) (string, error) {
 			out, err := p.Logs(ctx, u, in.App, in.Lines)
 			if err != nil {
 				return "", err
 			}
+			hits := p.hits(ctx, in.App)
 			if strings.TrimSpace(out) == "" {
-				return in.App + " has printed nothing since it was last deployed or restarted. If something is wrong with it, make it print its errors.", nil
+				return hits + in.App + " has printed nothing since it was last deployed or restarted. If something is wrong with it, make it print its errors.", nil
 			}
-			return "Log of " + in.App + "." + untrusted("What it printed", tail(out, maxShown)), nil
+			return hits + "Log of " + in.App + "." + untrusted("What it printed", tail(out, maxShown)), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "rollback", Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no},

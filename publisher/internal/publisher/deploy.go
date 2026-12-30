@@ -234,7 +234,11 @@ func (p *Publisher) send(ctx context.Context, app string, version int) error {
 		return err
 	}
 	defer f.Close()
-	return p.worker.deploy(ctx, app, version, f)
+	o, err := p.orders(ctx, app)
+	if err != nil {
+		return err
+	}
+	return p.worker.deploy(ctx, app, version, o[app], f)
 }
 
 // record writes what the worker said about a version. Who owns it, and which

@@ -36,7 +36,7 @@
 {{else}}<p class="soft">None yet.</p>{{end}}
 <h2>Versions</h2>
 {{if .Data.Recent}}<ul class="rows">
-{{range .Data.Recent}}<li>{{.Version.Version}} <span class="soft">{{.State}}, {{ago .Created}}</span>{{if .Source}} <a class="end" href="/apps/{{$app}}/versions/{{.Version.Version}}/source">Source</a>{{end}}</li>
+{{range .Data.Recent}}<li>{{.Version.Version}} <span class="soft">{{.State}}, {{ago .Created}}</span>{{if .Source}} <a class="end" href="/apps/{{$app}}/versions/{{.Version.Version}}/source">Source</a>{{end}}{{if eq .State "failed"}}{{with .Error}}<p class="why">{{.}}</p>{{end}}{{end}}</li>
 {{end}}</ul>
 {{else}}<p class="soft">None yet.</p>{{end}}
 </main></html>{{end}}
