@@ -24,7 +24,7 @@ change on the private side".
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Its questions are answered, not started |
-| R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | 🔧 designed 2026-12-30 in [docs/08](docs/08-lightweight-vms.md), compared on paper and in a first look. gVisor in one VM stays, and the prototypes aren't started |
+| R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | ✅ done 2026-12-30: keep what we have, gVisor in one VM. Compared on paper and in a first look, without the prototypes: [docs/08](docs/08-lightweight-vms.md) |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
@@ -211,14 +211,14 @@ in them, and with four ways to run apps outside it. The first measurements are i
 it: a small VM alone is faster than gVisor at serving pages, and the combination
 is slower. gVisor in one VM stays.
 
-**Order**: Needs none of the others. R7 doesn't have to wait: the doc says which
-limits would change.
+**Order**: Needs none of the others, and none waits for it.
 
-**Acceptance**: [LV1 to LV3](docs/08-lightweight-vms.md#chunks).
+**Acceptance**: [LV0 and LV3](docs/08-lightweight-vms.md#chunks). LV1 and LV2, the
+prototypes, were dropped.
 
-**Status**: 🔧 designed 2026-12-30, and its questions are answered. The owner
-doesn't want the prototypes (LV1, LV2) for now. Left, if it is taken up again:
-those two and the decision (LV3).
+**Status**: ✅ done 2026-12-30. The owner decided to keep what we have. That rests on
+reading and a first look: the prototypes weren't built, so the thresholds were never
+tested. The doc keeps the plan for them, should the question come up again.
 
 ## R9 — Groups and co-authors
 
