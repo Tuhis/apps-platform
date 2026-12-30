@@ -26,7 +26,7 @@ what follows rests on reading and the [first look](#experiments) alone. What is 
 | **gVisor in one VM** (today) | gVisor, then the VM | Starts fastest. Slowest at serving pages, apart from the combination | None new |
 | **A small VM for each app, inside today's VM** | A small VM in place of gVisor, then the VM | Starts in 1.3-3.2 s, and serves 3 to 4.5 times as many pages as gVisor | Much: what Docker does for us now |
 | **The same, with gVisor inside** | One wall more than any other | Starts in 5.5-9 s, and serves about 0.6 times as many pages as today | The most |
-| **Outside today's VM** | One VM boundary around each app, and nothing shared between apps. [Several copies of today's VM](#outside-todays-vm) differ: as today, for each group of apps | Not measured. Without nesting, small VMs should do better than here | Much, most of it on the private side |
+| **Outside today's VM** | One VM boundary around each app, and one wall less before the machine. [Several copies of today's VM](#outside-todays-vm) differ: as today, for each group of apps | Not measured. Without nesting, small VMs should do better than here | Much, most of it on the private side |
 
 So serving pages speaks for a small VM alone, starting for gVisor, and isolation for
 the combination. None of them is best at everything.
@@ -143,15 +143,15 @@ The outside here is a small VM for each app on the private side (O1 and O2
 | 2. The firewall in the VM | Kept: `firewall.nix` refuses every interface that isn't the uplink, so also a small VM's. **Weaker** until each interface also has its address pinned, because a guest can forge packets | Kept. The addresses should be pinned here too | **Gone.** There is no VM around the apps to hold it. Its rules, and "no app reaches another", must be written again on the private side |
 | 3. The VM | Kept, but **weaker**: nesting gives whoever takes it over more to attack | The same: **weaker** | **Gone** as a second wall. An app's small VM is the only one between it and the machine |
 | 4. The network policy outside | The policy is unchanged. An escape through the hypervisor goes around it, as it would today, so it is **as weak as layer 3** | The same | Kept, but it must cover each app's VM from its first packet |
-| Builds in a container of their own | Unchanged at first. BuildKit could move to a small VM later | Unchanged | They need a place too: a VM for builds |
+| Builds in a container of their own | Unchanged at first. BuildKit could move to a small VM later | Unchanged | Unchanged: they stay in today's VM, which is kept for them |
 
 **O3**, a machine only for apps, still has the worker and `firewall.nix`, so layer 2 is
-kept, with the addresses pinned. Layer 3 is gone as a second wall, as in O1 and O2, and
+kept, with the addresses pinned. gVisor is gone or kept, as inside. Layer 3 is gone as a second wall, as in O1 and O2, and
 layer 4 has to be enforced outside the machine. All apps are down while it restarts.
 
 **O4**, several copies of today's VM, keeps all four layers as they are. Hardware stands
-between the groups of apps, not between the apps of one group, and one group at a time is
-down.
+between the groups of apps, not between the apps of one group, and each group can restart
+by itself.
 
 Every small VM weakens something, wherever it runs. Inside, combined, is the only way
 that adds walls in front of the app and removes none.
@@ -181,14 +181,15 @@ Four ways, all without nesting:
   on the trusted side and gives the worker its orders. A small service beside it could
   take the same orders and create VMs of one fixed shape. It would be the only one with
   that right, and only for that one place.
-- **In O1 and O2, building stays in today's VM.** The publisher fetches the image from the worker, as
-  it does with logs and data, and puts it in a registry outside. The VM still connects
-  to nothing private. What unpacks the image outside must treat it as hostile. In O3 builds
-  need a small VM of their own, and in O4 each copy builds for its own apps.
+- **In O1 and O2, building stays in today's VM.** The publisher fetches the image from
+  the worker, as it does with logs and data, and puts it in a registry outside. The VM
+  still connects to nothing private. What unpacks the image outside must treat it as
+  hostile. In O3 builds need a small VM of their own, and in O4 each copy builds for its
+  own apps.
 - **In O1 and O2, the rules of `firewall.nix` have to hold for each app's VM from
-  outside**, from its first packet: public web ports and two DNS servers, no other app, nothing private.
-  The isolation test can't reach that, so the private side needs one of its own that
-  tries the same things.
+  outside**, from its first packet: public web ports and two DNS servers, no other app,
+  nothing private. The isolation test can't reach that, so the private side needs one of
+  its own that tries the same things.
 
 **What others measured.** A [comparison from 2026](https://computingforgeeks.com/gvisor-vs-kata-containers-vs-runc/),
 on a nested VM, had Kata with QEMU at 4.6 s to start, 180 MB for an idle container and
@@ -356,6 +357,9 @@ hint and not a result.
   the same pull request.
 - **Keep**, otherwise. Also if the results are unclear.
 
+No threshold covers how much larger [R7's promises](#what-it-means-for-r7) would have to
+be, so the owner weighs that too.
+
 ## What it means for R7
 
 [R7](07-resource-limits.md) can go ahead. It keeps all limits in one table without
@@ -365,8 +369,8 @@ If small VMs came, these would change:
 
 | Limit | With R7 | In a small VM |
 |---|---|---|
-| Memory | A cgroup. What an app frees goes back to the others | Fixed when it starts. The guest fills it with its file cache and [gives it back only if it cooperates](https://github.com/firecracker-microvm/firecracker/blob/main/docs/ballooning.md), so what R7 promises each app would have to be larger, and at worst its whole limit. The cgroup stays, around the VMM, and must be larger than the guest |
-| Running out | The kernel kills the container and Docker says so | It happens inside the guest, and the worker doesn't hear of it |
+| Memory | A cgroup. What an app frees goes back to the others | Fixed when it starts. The guest fills it with its file cache and [gives it back only if it cooperates](https://github.com/firecracker-microvm/firecracker/blob/main/docs/ballooning.md), so what R7 promises each app would have to be larger, and at worst its whole limit and the VMM's own memory. The cgroup stays, around the VMM, and must be larger than the guest |
+| Running out | The kernel or the worker ends the app, and its slice's counters say why | It happens inside the guest, and the worker doesn't hear of it |
 | CPU | A cgroup's share | The same, around the VMM, and a whole number of virtual CPUs |
 | Processes | A cgroup | Inside the guest, where they hurt only that app |
 | Disk space | A project quota | The size of the disk |
@@ -374,7 +378,9 @@ If small VMs came, these would change:
 
 R7's numbers for memory would have to be measured again, its promises first. The larger
 they are, the fewer apps fit, and the less is left of letting the limits add up to more
-than the VM has (R7's OD1). LV1's memory after reading files would show how much larger.
+than the VM has (R7's OD1). At worst, five apps of 512 MB would no longer fit in the 2 GB
+that R7 gives each person (its D16), so the owner would have to change one of the two
+(its OD7). LV1's memory after reading files would show how much larger.
 
 **Stopping unused apps and starting them on a visit**, which R7 leaves to this
 comparison: gVisor suits it best, because it started fastest, in 0.7 to 1.5 s without
@@ -390,7 +396,7 @@ small VMs, and is no reason for them.
 | One full NixOS VM for each app | A whole system to update and pay memory for, per app. O1 is the same without the system |
 | gVisor pods outside, without a VM | The only wall between an app and the machine would be gVisor |
 | `/data` over virtiofs | One more program outside the guest that reads what the app sends it. Kata's escape above was there |
-| Starting apps from a memory snapshot | Fast, but every copy wakes up with the same random state, and what it would gain is small: a small VM alone starts within a few seconds |
+| Starting apps from a memory snapshot | Fast, but every copy wakes up with the same random state. A small VM alone starts within a few seconds anyway. The combination would gain more, but the random state remains |
 
 ## Containment
 
