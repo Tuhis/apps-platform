@@ -22,6 +22,7 @@ import (
 )
 
 type Config struct {
+	Name       string // what agents and their users see this as, for example in Claude Code's /mcp
 	PublicURL  string // where the console, /mcp and /uploads/ are
 	Issuer     string // the OAuth server that agents sign in to
 	Scope      string // what they ask it for

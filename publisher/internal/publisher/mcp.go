@@ -52,7 +52,7 @@ func untrusted(what, s string) string {
 
 func (p *Publisher) mcpHandler() http.Handler {
 	log := slog.New(problems{p.log.Handler()})
-	s := mcp.NewServer(&mcp.Implementation{Name: "apps", Title: "Publish apps", Version: "1"},
+	s := mcp.NewServer(&mcp.Implementation{Name: p.cfg.Name, Version: "1"},
 		&mcp.ServerOptions{Logger: log, Instructions: strings.ReplaceAll(instructions, "{{DOMAIN}}", p.cfg.AppsDomain)})
 	p.addTools(s)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
@@ -78,7 +78,7 @@ const metadataPath = "/.well-known/oauth-protected-resource"
 func (p *Publisher) metadataHandler(rw http.ResponseWriter, _ *http.Request) {
 	writeJSON(rw, map[string]any{
 		"resource":                 p.cfg.PublicURL + "/mcp",
-		"resource_name":            "Publish apps",
+		"resource_name":            p.cfg.Name,
 		"authorization_servers":    []string{p.cfg.Issuer},
 		"scopes_supported":         []string{p.cfg.Scope},
 		"bearer_methods_supported": []string{"header"},

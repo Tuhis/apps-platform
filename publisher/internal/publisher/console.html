@@ -45,11 +45,12 @@
 {{define "connect"}}{{template "top" .}}
 <h2>Claude Code</h2>
 <p>Run this once in a terminal:</p>
-<pre>claude mcp add --scope user --transport http --client-id {{.Data.CodeClientID}} --callback-port {{.Data.CodeCallbackPort}} apps {{.Data.PublicURL}}/mcp</pre>
-<p>Then start <code>claude</code>, type <code>/mcp</code>, choose <code>apps</code> and sign in.</p>
+<pre>claude mcp add --scope user --transport http --client-id {{.Data.CodeClientID}} --callback-port {{.Data.CodeCallbackPort}} {{.Data.Name}} {{.Data.PublicURL}}/mcp</pre>
+<p>Then start <code>claude</code>, type <code>/mcp</code>, choose <code>{{.Data.Name}}</code> and sign in.</p>
 <h2>claude.ai and Claude Desktop</h2>
 <p>In Settings, open Connectors and add a custom connector:</p>
 <ul>
+<li>Name: <code>{{.Data.Name}}</code></li>
 <li>URL: <code>{{.Data.PublicURL}}/mcp</code></li>
 <li>OAuth client ID, under the advanced settings: <code>{{.Data.WebClientID}}</code></li>
 <li>Leave the client secret empty.</li>
