@@ -42,19 +42,19 @@ func (p *Publisher) AdminHandler() http.Handler {
 
 func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 	there, workerErr := p.worker.apps(r.Context())
-	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, live, last, stopped FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
+	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, live, last, stopped, everyone, (SELECT count(*) FROM guests WHERE app = apps.name) FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
 	if err != nil {
 		http.Error(rw, err.Error(), http.StatusInternalServerError)
 		return
 	}
 	defer rows.Close()
 	w := tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "APP\tOWNER\tLIVE\tNEWEST\tSTATE")
+	fmt.Fprintln(w, "APP\tOWNER\tLIVE\tNEWEST\tOPEN TO\tSTATE")
 	for rows.Next() {
 		var app, owner string
-		var live, last int
-		var stopped bool
-		if err := rows.Scan(&app, &owner, &live, &last, &stopped); err != nil {
+		var live, last, guests int
+		var stopped, everyone bool
+		if err := rows.Scan(&app, &owner, &live, &last, &stopped, &everyone, &guests); err != nil {
 			http.Error(rw, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -62,11 +62,15 @@ func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 		if stopped {
 			state += " (stopped by the operator)"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\n", app, owner, live, last, state)
+		open := "all viewers"
+		if !everyone {
+			open = fmt.Sprintf("author, %d guests", guests)
+		}
+		fmt.Fprintf(w, "%s\t%s\t%d\t%d\t%s\t%s\n", app, owner, live, last, open, state)
 		delete(there, app)
 	}
 	for app, a := range there {
-		fmt.Fprintf(w, "%.60q\t-\t%d\t-\t%s, but not in the record\n", app, a.Current, a.State)
+		fmt.Fprintf(w, "%.60q\t-\t%d\t-\tnobody\t%s, but not in the record\n", app, a.Current, a.State)
 	}
 	w.Flush()
 	if err := errors.Join(workerErr, rows.Err()); err != nil {
@@ -219,6 +223,10 @@ func (p *Publisher) MetricsHandler() http.Handler {
 			all = append(all, metric{"leading", "gauge", "1 on the copy that does what must happen once.", 1})
 			if up := p.workerUp.Load(); up >= 0 {
 				all = append(all, metric{"worker_up", "gauge", "Whether the worker answered last time.", int64(up)})
+			}
+			all = append(all, metric{"access_copies_waiting", "gauge", "Apps for which a change of who can open them isn't in force yet.", p.accessWaiting.Load()})
+			if n := p.accessDiffers.Load(); n >= 0 {
+				all = append(all, metric{"access_differences", "gauge", "What the record and OpenFGA disagree on, and the operator has to decide: publisher admin access-compare.", n})
 			}
 			if p.cfg.LogsURL != "" {
 				all = append(all, metric{"logs_behind_seconds", "gauge", "Time since collecting logs last worked for every app, or since this copy leads. One that writes too much may still be behind.", time.Now().Unix() - p.logsAt.Load()})

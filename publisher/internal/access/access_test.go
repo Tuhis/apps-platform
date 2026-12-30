@@ -71,6 +71,56 @@ func TestManyRoles(t *testing.T) {
 	}
 }
 
+// Only two clear yeses open an app.
+func TestMayOpen(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := s.Client(t)
+	add := func(app string, grants ...access.Grant) {
+		t.Helper()
+		none, err := c.App(t.Context(), app)
+		if err != nil || none.Revision != -1 {
+			t.Fatal(none, err)
+		}
+		if err := c.ChangeApp(t.Context(), app, none, 0, nil, nil); err != nil {
+			t.Fatal(err)
+		}
+		if err := c.ChangeApp(t.Context(), app, &access.AppAccess{}, 1, grants, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for user, role := range map[string]access.Role{"anna": access.Creator, "bob": access.Viewer, "carl": access.Viewer, "erin": access.Creator} {
+		if err := c.SetRole(t.Context(), user, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	add("mine", access.Owner("anna"), access.Guest("bob"), access.Guest("dave"))
+	add("open", access.Owner("dave"), access.Everyone)
+	type answer struct{ apps, this bool }
+	for app, all := range map[string]map[string]answer{
+		"mine": {"anna": {true, true}, "bob": {true, true}, "carl": {true, false}, "erin": {true, false}, "dave": {}},
+		"open": {"anna": {true, true}, "bob": {true, true}, "carl": {true, true}, "erin": {true, true}, "dave": {}},
+		"none": {"anna": {true, false}, "bob": {true, false}, "dave": {}},
+		"":     {"anna": {true, false}, "dave": {}},
+	} {
+		for user, want := range all {
+			if apps, this, err := c.MayOpen(t.Context(), user, app); err != nil || (answer{apps, this}) != want {
+				t.Errorf("%s, %q: %v %v %v", user, app, apps, this, err)
+			}
+		}
+	}
+	for _, how := range accesstest.Failures {
+		s.Fail(how)
+		start := time.Now()
+		if apps, this, err := c.MayOpen(t.Context(), "anna", "mine"); apps || this || err == nil || time.Since(start) > 3*time.Second {
+			t.Error(how, apps, this, err, time.Since(start))
+		}
+		if a, err := c.App(t.Context(), "mine"); err == nil { // or all of it would look removed
+			t.Error(how, a)
+		}
+	}
+}
+
 // A changed role counts from the next question, whichever server gets it.
 func TestNoOldAnswers(t *testing.T) {
 	t.Parallel()

@@ -209,7 +209,7 @@ func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, e
 
 // Each value is a stream of its own in Loki, so the VM doesn't get to make them
 // up.
-var vmServices = []string{"apps-worker", "apps-caddy", "apps-tls", "comin", "docker", "sshd"}
+var vmServices = []string{"apps-worker", "apps-caddy", "apps-tls", "comin", "comin-prune", "docker", "sshd"}
 
 func vmService(unit string) string {
 	name, _, _ := strings.Cut(unit, "@") // sshd has a unit per connection

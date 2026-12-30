@@ -23,6 +23,17 @@ func TestAdminCommands(t *testing.T) {
 		"admin limits a&user=b x#y":                      "POST /limits?app=a%26user%3Db&set=x%23y",   // refused by the publisher
 		"admin limits todo --user anna":                  "POST /limits?app=todo&set=--user&set=anna", // so is this
 
+		"admin access todo":                   "GET /access/todo",
+		"admin access todo everyone":          "POST /access/todo/everyone",
+		"admin access todo add a/b":           "POST /access/todo/add/a%2Fb",
+		"admin access-compare":                "GET /access-compare",
+		"admin access-compare give todo":      "POST /access-compare/give/todo",
+		"admin access-compare drop todo anna": "POST /access-compare/drop/todo/anna",
+		"admin access-ask-all":                "GET /access-ask-all",
+
+		"admin access":              "",
+		"admin access-compare give": "",
+		"admin access todo add a b": "",
 		"admin limits":              "",
 		"admin limits --user":       "",
 		"limits todo":               "",

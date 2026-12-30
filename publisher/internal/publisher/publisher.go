@@ -54,6 +54,7 @@ type Publisher struct {
 	log    *slog.Logger
 	db     *sql.DB
 	locks  *sql.DB // connections that each hold a lock
+	inner  *sql.DB // the same, for locks that are taken under another
 	worker *workerClient
 	access *access.Client // or nil
 
@@ -78,6 +79,12 @@ type Publisher struct {
 	notifyEvery time.Duration
 	wait        time.Duration // how long the deploy tool waits
 	leadEvery   time.Duration // both to try to lead, and to check that this still does
+	accessEvery time.Duration // to look for changes of who can open an app that wait
+	accessWait  time.Duration // for another copy of the same app's access
+
+	// What the leader last found.
+	accessWaiting atomic.Int64
+	accessDiffers atomic.Int64 // -1 unknown
 }
 
 func New(cfg Config, log *slog.Logger) (*Publisher, error) {
@@ -89,18 +96,19 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 			return nil, err
 		}
 	}
-	db, locks, err := openDB(cfg.DatabaseURL)
+	db, locks, inner, err := openDB(cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
-	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, worker: newWorkerClient(&cfg),
-		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
+	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, inner: inner, worker: newWorkerClient(&cfg),
+		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 3 * time.Second}
 	p.alarmRetry = 5 * time.Second
 	p.workerUp.Store(-1)
+	p.accessDiffers.Store(-1)
 	return p, nil
 }
 
-func (p *Publisher) Close() error { return errors.Join(p.locks.Close(), p.db.Close()) }
+func (p *Publisher) Close() error { return errors.Join(p.inner.Close(), p.locks.Close(), p.db.Close()) }
 
 // userError is shown to the caller as it is. Anything else is logged, and the
 // caller learns only that it happened.
@@ -242,6 +250,20 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 		}
 		return taken
 	}
+	// OpenFGA may know the name from before a restored backup, so its access is
+	// new only with a higher revision than it has. Under the lock, as a comparison
+	// may raise that until the app is in the record.
+	unlockAccess, err := p.accessLock(ctx, name)
+	if errors.Is(err, errLocked) {
+		return refuse("another change to %s is under way. Try again in a minute", name)
+	} else if err != nil {
+		return err
+	}
+	defer unlockAccess()
+	have, err := p.access.App(ctx, name)
+	if err != nil {
+		return errors.Join(errCantAsk, err)
+	}
 	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
 		var owner string
 		var deleted bool
@@ -268,17 +290,27 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 		if err := maxCreated.allow(ctx, tx, u); err != nil {
 			return err
 		}
-		if known {
-			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = $1 WHERE name = $2`, time.Now().Unix(), name)
+		rev, err := p.nextRevision(ctx, tx, name, have)
+		if err != nil {
+			return err
+		}
+		if known { // the trigger renews the other revisions
+			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = $1, everyone = true, access_rev = $2 WHERE name = $3`, time.Now().Unix(), rev, name)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO apps (name, owner, created) VALUES ($1, $2, $3)`, name, u.ID, time.Now().Unix())
+			_, err = tx.ExecContext(ctx, `INSERT INTO apps (name, owner, created, everyone, access_rev, owner_rev, everyone_rev) VALUES ($1, $2, $3, true, $4, $4, $4)`, name, u.ID, time.Now().Unix(), rev)
 		}
 		if err != nil {
 			return err
 		}
 		return p.audit(ctx, tx, u, name, "app.created", "", "")
 	})
-	return p.noted(ctx, u, "", err)
+	if err != nil {
+		return p.noted(ctx, u, "", err)
+	}
+	if _, _, err := p.copyLocked(ctx, name); err != nil {
+		p.log.Warn("a new app's access waits", "err", err) // the leader goes on, and deploy waits for it
+	}
+	return nil
 }
 
 // crashed is the state of an app that the worker gave up on, in other words
@@ -498,6 +530,9 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string) err
 		return p.audit(ctx, tx, u, app, "app.deleted", "", message)
 	}); err != nil {
 		return err
+	}
+	if _, _, err := p.copyAccess(ctx, app); err != nil {
+		p.log.Warn("a deleted app's access waits to be removed", "err", err)
 	}
 	if err := p.prune(ctx, app); !errors.Is(err, sql.ErrNoRows) { // only the worker knew it
 		return err
