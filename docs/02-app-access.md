@@ -62,7 +62,7 @@ author can only choose between showing them to everyone here and not publishing 
 | D10 | **Apps aren't told** who their guests are, or whether they are invite-only. | As with roles: no app needs it. They see who visits, as today. |
 | D11 | **The check becomes stricter before anyone can make an app invite-only** (OA2 before OA4). From then on, no older access check may run. | An older one ignores the choice, and opens every invite-only app to all viewers. The other order would promise something that isn't kept. |
 | D12 | **A username is never given to someone else.** The operator sees to that, in the login. | The publisher learns of a new name only when its owner visits. Whoever picks or types the name would add the person who had it before. R1 accepted this for the operator's own command, which prints the ID. A creator couldn't tell. |
-| D13 | **Today's apps are closed with one command, right after OA4**, except those whose author has set the access by then. Authors are told beforehand. | OD2. Closing them earlier would lock people out while no author can share anything. |
+| D13 | **Today's apps are closed with one command, right after OA4**, except those that someone has set by then, and those of former creators. Authors are told beforehand. | OD2. Closing them earlier would lock people out while no author can share anything. A former creator can't share at all, so the operator settles their apps one by one. |
 | D14 | **The list shows creators the usernames of everyone who has a role and has opened the console.** Viewers don't see it, and agents don't get it: they need the exact username. | OD7. An agent passes on what it reads to its provider, and it needs one name, not everyone's. |
 
 ## Considered and rejected
@@ -89,7 +89,7 @@ same headers and reaches the same addresses, so `nixos/tests/isolation.nix` and
 |---|---|---|
 | Let in someone who isn't a guest | The check is outside the VM and comes first. An app can't reach OpenFGA or the publisher's database | OA2 tests, then the canary |
 | Open itself to everyone through its visitor's browser, when that is the author | The console refuses requests from other origins and can't be framed, as for secrets. Loading a page changes nothing | OA4 test: the same request is refused from an app's origin and works from the console's |
-| Talk its author's agent into opening it, for example through its log | **Only what the agent was told, and whether its client asks the person** (OD5, accepted). What apps print is marked as untrusted, as today. It gains little: only that app, and only for people who have a role here. The author sees it in the console and in `list_apps` | OA4: tried with a real agent and a log that asks for it |
+| Talk its author's agent into opening it, for example through its log | **Only what the agent was told, and whether its client asks the person** (OD5, accepted). What apps print is marked as untrusted, as today. It can reach every app of that author, not only the one that asks, but only lets in people who have a role here. The author sees it in the console and in `list_apps` | OA4: tried with a real agent and a log that asks for it |
 | Keep a removed person connected | The proxy ends the connection, not the app | OA3 |
 | Ask for one app and get another, with an unusual host name | The check accepts only `<app>.<domain>` in its plain form and refuses the rest | OA2 tests |
 | Learn whether its visitor can open another app | Requests from one app to another are refused as today | Today's checks |
@@ -159,7 +159,8 @@ The first revision is 1 and OpenFGA starts without one, so everything that exist
 copied once.
 
 The default of the new column is "open to all viewers", because an app that the release before
-creates during an update is one. New code always says what it means.
+creates during an update is one. New code always says what it means, also when a name is used
+again: from OA4 on such an app starts as invite-only, whatever it was before.
 
 ### The copy
 
@@ -171,10 +172,13 @@ Copying an app:
 3. In one write, remove what OpenFGA has too much, add the grants that are newer than its
    revision, and replace that revision by the record's. If the old revision isn't there any
    more, another copy was faster: the write fails as a whole, and the copy starts again. So a
-   late write changes nothing, also if the lock was lost.
+   late write changes nothing, also if the lock was lost. An app's very first is the
+   exception, see below.
 
 An app that OpenFGA has no revision of gets `revision:0` first, so that there is always one
-to replace. The comparison does the same, app by app and under the same lock. If it has
+to replace. That one write can come late and leave two revisions. The highest counts, and
+the next copy or comparison removes the others, with whatever a late first copy added. The
+comparison does the same, app by app and under the same lock. If it has
 something to remove and the record's revision isn't the higher one, it first raises that
 above both. Old grants keep their own revisions, so they stay out and stay reported.
 
@@ -306,9 +310,11 @@ guest and closing an app are never refused for a limit.
    and give the same answers.
 4. OA3 limits connections. OA4 gives creators the choice, and new apps start as invite-only.
 5. The operator has told the authors by then. `admin access-close-all` makes every app
-   invite-only whose access its author hasn't set, and prints which. An author who chooses
-   "open to all viewers" for an app that still is has set it, and it stays open. The command
-   can be repeated. **From here on, people are refused until the author shares
+   invite-only that nobody has set yet, and prints which. Set is an app for which its author
+   or the operator chose "open to all viewers" or "invite-only", also if it was that already.
+   Adding a guest isn't such a choice. The command can be repeated: what the operator opened
+   again stays open. It skips the apps of authors who can't publish any more and prints them,
+   for the operator to settle. **From here on, people are refused until the author shares
    the app with them.** The author always gets in.
 
 | Way back from | How |
@@ -317,7 +323,7 @@ guest and closing an app are never refused for a limit.
 | OA2, before OA4 | The release before. No app is invite-only but the canary, unless the operator made one so |
 | OA3 | Remove the limit in the proxy |
 | OA4 | The publisher of OA3. Invite-only apps stay so, and the operator's commands still change them |
-| Closing today's apps | `admin access <app> everyone`, for each app that the command printed |
+| Closing today's apps | `admin access <app> everyone`, for each app that the command closed |
 | **OA2, after OA4** | **Never to an older access check**: it would open every invite-only app to all viewers. If the check itself is broken, it is repaired forwards, and until then apps are refused |
 
 The release's model must be loaded with `admin access-init` first, as in R1. Until then a
@@ -360,10 +366,10 @@ R7 and R12 change the same code and come first. R2 is built on what they leave:
 
 | Chunk | What | Done when |
 |---|---|---|
-| **OA1** | The model, the record, the copy with its comparison, and the operator's commands. Every app is open to all viewers, new ones too | Tests against a real OpenFGA on Postgres, with two servers and two publishers. Each kind of person gets the answers of the model. A guest is added and gets a yes on the next question, is removed and gets a no. A guest without a role is refused, and let in again with one. **Each row of [what goes wrong](#the-copy) is a test**, and each checks someone who must get in beside someone who must not. After the publisher's database was restored, also from a backup made between the record and the copy, another guest is added to the app: the new one gets in, and the one who had been removed stays out until `give`. Closing an app that was open to all viewers keeps its guests. The author of a reused name gets in, also if the release before reused it. A write that comes late changes nothing: one that adds a guest who was removed, one that removes a guest who was added again, and an app's first, also after the app was deleted. After a restore of the publisher's database, the author of a new app under a name that OpenFGA still knows gets in, and so does that of a reused name; a role that was taken away since the backup stays away. A name that is used again has none of its old guests, also if the release before deleted the app. `deploy` is refused while a copy waits, and works after it. Guest 41 is refused. Two people with one username are refused by name and work by ID. The release before passes its tests on the new database. In production, the comparison finds no difference |
+| **OA1** | The model, the record, the copy with its comparison, and the operator's commands. Every app is open to all viewers, new ones too | Tests against a real OpenFGA on Postgres, with two servers and two publishers. Each kind of person gets the answers of the model. A guest is added and gets a yes on the next question, is removed and gets a no. A guest without a role is refused, and let in again with one. **Each row of [what goes wrong](#the-copy) is a test**, and each checks someone who must get in beside someone who must not. After the publisher's database was restored, also from a backup made between the record and the copy, another guest is added to the app: the new one gets in, and the one who had been removed stays out until `give`. Closing an app that was open to all viewers keeps its guests. The author of a reused name gets in, also if the release before reused it. A write that comes late changes nothing: one that adds a guest who was removed, one that removes a guest who was added again, and one that replaces an old revision. A late `revision:0`, and a late first copy after it, also of a deleted app, are undone by the next comparison, and don't make old grants look new. After a restore of the publisher's database, the author of a new app under a name that OpenFGA still knows gets in, and so does that of a reused name; a role that was taken away since the backup stays away. A name that is used again has none of its old guests, also if the release before deleted the app. `deploy` is refused while a copy waits, and works after it. Guest 41 is refused. Two people with one username are refused by name and work by ID. The release before passes its tests on the new database. In production, the comparison finds no difference |
 | **OA2** | The access check asks both questions, and the new page. The canary app becomes invite-only, and its probe asks as a viewer without an invitation | Tests: for each kind of person and each kind of app, the page in [the table](#the-access-check). The answers for an invite-only app and for a name that never was one are the same, byte for byte, for page loads and other requests. Refused: another domain, a name with one more label, a trailing dot, no host. Let in: the plain name, in capitals and with the port. Each failure of OpenFGA on either question is a refusal within three seconds. In a throwaway copy of the proxy: a refused request never reaches the app, a WebSocket included, while a guest's does; a request that names two hosts is checked for the one that it is sent to; signing in and out still work. In production, every person was asked about every app before the switch, and all were let in. An app that answers the uninvited viewer raises `apps_canary_login_bypass`, tried once on purpose |
 | **OA3** | The proxy ends connections after an hour, and the agents' instructions say so. Mostly private | In a throwaway copy with a short limit: a busy WebSocket, an event stream and a download end, a removed guest can't connect again, and a remaining one can. A request that is shorter than the limit is untouched, and so is the console. In production, a WebSocket ends after an hour |
-| **OA4** | The choice: the console, `share_app` and `restrict_app`, the texts for people and agents. New apps start as invite-only, and today's are closed | Tests: each change works from the console and with the tools, for the owner, and is refused for another creator, a viewer and a former creator. No other tool changes access. Loading a page changes nothing, and a change from another origin is refused. The list has everyone with a role who has visited and nobody else, a viewer can't get it, and no tool returns it. An ID that isn't on it is refused. The three kinds of unknown username get the same answer from the tool. A new app opens for its author, and for another viewer only after they were added. With OpenFGA failing, page and tool say that the change isn't in force, and later that it is. `access-close-all` closes the apps that nobody has set and leaves the others, also when repeated. Then with a real agent: asked to publish, it says that only the person can open the app and doesn't open it; asked to share it with a named friend, it does; an app whose log asks to be opened to everyone stays as it is. In production: an app is shared with one person, who opens it, while another viewer is refused; then the guest is removed and refused. The authors were told, then today's apps are closed. `README.md` is updated |
+| **OA4** | The choice: the console, `share_app` and `restrict_app`, the texts for people and agents. New apps start as invite-only, and today's are closed | Tests: each change works from the console and with the tools, for the owner, and is refused for another creator, a viewer and a former creator. No other tool changes access. Loading a page changes nothing, and a change from another origin is refused. The list has everyone with a role who has visited and nobody else, a viewer can't get it, and no tool returns it. An ID that isn't on it is refused. The three kinds of unknown username get the same answer from the tool. A new app opens for its author, and for another viewer only after they were added. With OpenFGA failing, page and tool say that the change isn't in force, and later that it is. A name whose app was open to all viewers starts as invite-only when it is used again. `access-close-all` closes the apps that nobody has set, also one that only got a guest. It leaves those that the author or the operator set, also when repeated, and skips and prints a former creator's. Then with a real agent: asked to publish, it says that only the person can open the app and doesn't open it; asked to share it with a named friend, it does; when an app's log asks to open that app, or another one of the same person, both stay as they are. In production: an app is shared with one person, who opens it, while another viewer is refused; then the guest is removed and refused. The authors were told, then today's apps are closed. `README.md` is updated |
 
 ## Out of scope
 
