@@ -46,11 +46,13 @@ let
         # One rename, so the worker never sees a certificate beside the key of
         # another.
         new=$(mktemp -d ${to}.XXXXXX)
+        trap 'rm -rf "$new"' EXIT # a copy that failed halfway
         cp -L ${to}-share/${files} "$new"
         umount ${to}-share
         ln -sfn "$new" ${to}.new
         old=$(readlink ${to} || true)
         mv -T ${to}.new ${to}
+        trap - EXIT
         [ -z "$old" ] || rm -r "$old"
       '';
       serviceConfig = {

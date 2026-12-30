@@ -264,6 +264,11 @@ func TestSecretsBeforeTheFirstDeploy(t *testing.T) {
 	if e, _, err := w.accept(t.Context(), "fresh", 1, Asked{Owner: 7}); err != nil || w.get(e).Owner != 7 {
 		t.Errorf("%+v, %v", w.apps["fresh"].app, err)
 	}
+	e := w.apps["fresh"] // told before the first deploy, which doesn't say
+	e.app.Last, e.deploy = 0, nil
+	if _, _, err := w.accept(t.Context(), "fresh", 2, Asked{}); err != nil || w.get(e).Owner != 7 {
+		t.Errorf("%+v, %v", e.app, err)
+	}
 	if e, _, err := w.accept(t.Context(), "poll", 3, Asked{Owner: 7}); err != nil || w.get(e).Owner != 0 {
 		t.Errorf("%+v, %v: one that runs moves with its new version", w.apps["poll"].app, err)
 	}
@@ -296,6 +301,22 @@ func TestWithoutTheKey(t *testing.T) {
 	if s.started() != n || s.docker.running != "one" {
 		t.Errorf("%q runs", s.docker.running)
 	}
+
+	// Nor is it stopped to move to its owner's group: it couldn't be started there.
+	stops := s.docker.called("/stop")
+	if err := s.w.SetLimits(t.Context(), "poll", Asked{Owner: 7}); err == nil || !strings.Contains(err.Error(), "no key") {
+		t.Error(err)
+	}
+	if s.docker.called("/stop") != stops {
+		t.Error("it was stopped without its key")
+	}
+	os.Rename(s.w.cfg.SecretKeys+"-away", s.w.cfg.SecretKeys)
+	s.w.settleAll(t.Context())
+	if s.docker.called("/stop") != stops+1 || s.started() != n+1 {
+		t.Error("it wasn't moved when the key was back")
+	}
+	s.has("KEY=v4lue")
+	os.Rename(s.w.cfg.SecretKeys, s.w.cfg.SecretKeys+"-away")
 
 	// What doesn't run isn't started, and says why.
 	s.docker.running = ""
@@ -568,6 +589,21 @@ func TestAdoptedSecretsNobodyGotAreKept(t *testing.T) {
 	}
 	s.call("PUT", "/poll/secrets", s.set("poll", 7, "NEW", "v4lue"), 200)
 	s.has("NEW=v4lue")
+}
+
+// New secrets don't start an app that is down on purpose.
+func TestSecretsOfAnAppThatIsDown(t *testing.T) {
+	s := newSecretsTest(t)
+	e, _ := s.w.entry("poll")
+	if err := s.w.update(e, func(a *App) { a.Stopped, a.Crashed = true, true }); err != nil {
+		t.Fatal(err)
+	}
+	if a := s.call("PUT", "/poll/secrets", s.set("poll", 1, "KEY", "v4lue"), 200); !a.Started || s.started() != 0 {
+		t.Errorf("%+v, started %d times", a, s.started())
+	}
+	if a := s.status("poll"); a.State != "stopped" {
+		t.Errorf("%+v", a)
+	}
 }
 
 func TestLargestSet(t *testing.T) {

@@ -140,7 +140,9 @@ can't be opened, and `secrets_plaintext` as long as the VM has a file with their
 `PUT /v1/apps/{app}/secrets` takes a set. The worker opens every value before it keeps
 any. An app that it doesn't know is made, without a version. It answers 200 with
 `{"revision": 7, "started": true}` once it has the set. If the app then doesn't start,
-`started` is false and `error` says why: the set is kept all the same. The same set again
+`started` is false and `error` says why: the set is kept all the same.
+`started` is also true for an app that is stopped, that kept crashing or that has no version:
+new secrets don't start it, and the publisher sees that in the app's `state`. The same set again
 is fine, and changes nothing. **An app is restarted only if its values are other than what
 it runs with.** Refusals:
 

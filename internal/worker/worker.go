@@ -242,11 +242,15 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 		// Once its owner is known, a container from before that moves, which
 		// takes a restart. Not earlier, or it would take two.
 		if a.Owner != 0 && c.HostConfig.CgroupParent != a.slice() {
+			secrets, err := w.secretValues(name)
+			if err != nil {
+				return err // it runs on where it is
+			}
 			w.log.Info("moving an app to its owner's group", "app", name, "owner", a.Owner)
 			if err := w.docker.stop(ctx, containerName(name)); err != nil {
 				return err
 			}
-			break
+			return w.startWith(ctx, a, a.Current, secrets)
 		}
 		return w.enforce(ctx, &a, c)
 	case err != nil && !isStatus(err, 404):
@@ -400,7 +404,7 @@ func (w *Worker) accept(ctx context.Context, name string, version int, asked Ask
 		return nil, nil, err
 	}
 	next := copyApp(e.app)
-	if next.Last == 0 { // its secrets came first, without saying whose it is
+	if next.Last == 0 && asked.Owner != 0 { // its secrets came first, without saying whose it is
 		next.Owner = asked.Owner
 	}
 	next.Last = version

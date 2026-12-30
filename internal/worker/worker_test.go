@@ -527,6 +527,17 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
+func (d *fakeDocker) called(what string) (times int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, c := range d.calls {
+		if strings.HasSuffix(c, what) {
+			times++
+		}
+	}
+	return times
+}
+
 func (d *fakeDocker) set(refuse string) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
