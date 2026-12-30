@@ -308,7 +308,7 @@ in
           client.wait_until_succeeds("grep -q cursor /tmp/alarms", timeout=30)
           api("POST", "/drill/0123456789abcdef")
           alarm("program", "/drill-0123456789abcdef$")
-          api("POST", "/drill/..", expect=400)
+          api("POST", "/drill/Bad_Name", expect=400)
           api("GET", "/alarms?after=--file", expect=400)
 
       with subtest("an app is built, started and served"):

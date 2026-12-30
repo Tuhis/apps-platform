@@ -80,7 +80,7 @@ func TestAlarmStream(t *testing.T) {
 	}
 	script := "#!/bin/sh\necho \"$@\" >> " + bin + "/args\n" +
 		entry("s=1;i=1", started("9", "1", "0", `"id"`, `"`+store+`id"`)) +
-		entry("s=1;i=2", started("9", "1", "0", `"evil"`, `"/run/`+strings.Repeat("e", 3000)+`"`)) +
+		entry("s=1;i=2", started("9", "1", "0", `"evil"`, strings.Repeat("0122", 1500))) +
 		"exec sleep 100\n" // as journalctl waits
 	if err := os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script), 0o755); err != nil {
 		t.Fatal(err)
@@ -109,7 +109,7 @@ func TestAlarmStream(t *testing.T) {
 	if l := next(); l != (alarmLine{}) {
 		t.Errorf("not a sign of life: %+v", l)
 	}
-	if l := next(); l.Kind != alarmProgram || l.Cursor != "s=1;i=2" || l.Time != 1700000000000001000 || len(l.Program) != maxAlarmField {
+	if l := next(); l.Kind != alarmProgram || l.Cursor != "s=1;i=2" || l.Time != 1700000000000001000 || len(l.Program) != maxAlarmProgram {
 		t.Errorf("%+v", l)
 	}
 	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--after-cursor=s=1;i=0 --follow") {

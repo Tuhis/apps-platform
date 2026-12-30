@@ -60,7 +60,9 @@ const (
 	// come too, beside those about a changed firewall for example.
 	auditKey = "apps-exec"
 
-	maxAlarmField = 512
+	// So that a line stays under the 4 KB that the publisher takes.
+	maxAlarmProgram = 512
+	maxAlarmDetail  = 1000
 )
 
 // judge applies the rules. It remembers which processes are gVisor's, because a
@@ -162,11 +164,16 @@ func auditFields(text string) map[string]string {
 	return f
 }
 
-func short(s string) string {
-	if len(s) > maxAlarmField {
-		s = s[:maxAlarmField]
+func short(s string, max int) string {
+	if len(s) > max {
+		s = s[:max]
 	}
-	return strings.ToValidUTF8(s, "\uFFFD")
+	return strings.Map(func(r rune) rune {
+		if r < ' ' || r == 0x7f { // six bytes each in JSON
+			return '?'
+		}
+		return r
+	}, strings.ToValidUTF8(s, "?"))
 }
 
 var cursorRE = regexp.MustCompile(`^[a-z0-9=;]{1,300}$`)
@@ -267,7 +274,7 @@ func (w *Worker) alarms(rw http.ResponseWriter, r *http.Request) {
 			var micros int64
 			fmt.Sscan(e.Time, &micros)
 			l.Time, l.Cursor = micros*1000, e.Cursor
-			l.Program, l.Detail = short(l.Program), short(l.Detail)
+			l.Program, l.Detail = short(l.Program, maxAlarmProgram), short(l.Detail, maxAlarmDetail)
 			err = send(*l)
 		}
 		mu.Unlock()
