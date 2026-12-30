@@ -444,6 +444,7 @@ func TestExportSize(t *testing.T) {
 type fakeDocker struct {
 	mu      sync.Mutex
 	refuse  string
+	dying   int    // how many times Docker won't remove a container
 	running string // the image
 	calls   []string
 	output  []string // with times
@@ -461,6 +462,9 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	switch {
 	case d.refuse != "" && strings.Contains(call, d.refuse):
 		http.Error(rw, `{"message":"no"}`, 500)
+	case strings.HasPrefix(call, "DELETE /containers/") && d.dying > 0:
+		d.dying--
+		http.Error(rw, `{"message":"PID 5608 is zombie and can not be killed"}`, 500)
 	case strings.HasPrefix(call, "DELETE /containers/"):
 		d.running = ""
 	case call == "POST /containers/create":
@@ -969,4 +973,17 @@ func TestInterruptedDeployIsForgotten(t *testing.T) {
 func isUserError(err error) bool {
 	var u *userError
 	return errors.As(err, &u)
+}
+
+// Docker refuses to remove a container that ends just as it is killed.
+func TestRemoveContainerThatIsEnding(t *testing.T) {
+	w, fake, _ := testWorker(t, nil)
+	fake.running, fake.dying = "one", 1
+	if err := w.docker.remove(t.Context(), "app-poll"); err != nil || fake.running != "" {
+		t.Errorf("%q still runs: %v", fake.running, err)
+	}
+	fake.dying = 100
+	if err := w.docker.remove(t.Context(), "app-poll"); !isStatus(err, 500) {
+		t.Errorf("a container that stays gives %v", err)
+	}
 }
