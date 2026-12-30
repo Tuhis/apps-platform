@@ -504,7 +504,8 @@ in
           sandbox = vm.succeed("pgrep -f ^runsc-sandbox").split()[0]
           cgroup = "/sys/fs/cgroup" + vm.succeed(f"cut -d: -f3 /proc/{sandbox}/cgroup").strip()
           # A program from outside the store, where the app is.
-          vm.succeed(f"cp $(readlink -f $(command -v bash)) /run/evil; sh -c 'echo $$ > {cgroup}/cgroup.procs; exec /run/evil -c :'")
+          # The shell waits, so that it was looked at itself before it goes there.
+          vm.succeed(f"cp $(readlink -f $(command -v bash)) /run/evil; sh -c 'sleep 2; echo $$ > {cgroup}/cgroup.procs; exec /run/evil -c :'")
           alarm("program", "^/run/evil$")
           # One from the store, but started by gVisor.
           vm.succeed("WAIT=1 ${hijacked}/bin/runsc $(command -v id)")
@@ -513,7 +514,7 @@ in
           vm.succeed("${hijacked}/bin/runsc $(command -v id) >/dev/null 2>&1")
           alarm("program", "^/nix/store/.*/coreutils$")
           # One from the store too, among an app's processes, with an innocent parent.
-          vm.succeed(f"sh -c 'echo $$ > {cgroup}/cgroup.procs; exec sleep 5'")
+          vm.succeed(f"sh -c 'sleep 2; echo $$ > {cgroup}/cgroup.procs; exec sleep 5'")
           alarm("program", "^/nix/store/.*/coreutils$")
           # The worker dies right after an alarm.
           vm.succeed("/run/evil -c :; sleep 1; systemctl kill -s KILL apps-worker")
