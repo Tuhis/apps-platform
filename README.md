@@ -127,6 +127,9 @@ send the operator 5 notes, and in an hour upload 100 times
 (`internal/publisher/limits.go`). The counts come from the audit log, so they
 hold for all copies together. Deleting an app is never refused for a limit.
 
+The worker builds one after another, and authors take turns: it gets at most one
+deployment of each at a time (`turn` in `internal/publisher/deploy.go`).
+
 About once a minute the leader asks the worker what each app uses and which
 limits it hit (`internal/publisher/usage.go`). That report is a claim like the
 worker's other answers: what can't be true is left out, and whose an app is comes
