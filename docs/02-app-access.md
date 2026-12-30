@@ -27,7 +27,7 @@ author can only choose between showing them to everyone here and not publishing 
 | Whoever is removed is refused from the next request, and an open connection of theirs ends within the time in OD6 | OA1 and OA2 tests; OA3 |
 | A refusal is the same for an app that one may not open and for one that doesn't exist | OA2 test: the answers are compared byte by byte |
 | No agent opens an app to anyone by itself | OA4 test: every tool is called, and no access changes |
-| A failed write, a reused name or a restored database never lets in someone who shouldn't be, beyond the minute that the comparison takes | OA1 tests |
+| A failed write, a reused name or a restored database lets nobody in who shouldn't be, except in the cases that [the copy](#the-copy) names | OA1 tests |
 | Nobody loses an app that they can open today | OA2: every person with a role is asked about every app before the switch |
 
 ## Questions for the owner
@@ -48,8 +48,8 @@ author can only choose between showing them to everyone here and not publishing 
 |---|---|---|
 | D1 | **The access check asks two questions at once: may they open apps at all, and may they open this one.** Both must be a clear yes. | The first is R1's and stays. So taking away someone's role closes every app, also those they are a guest of. One question would need an intersection in the model and one more relation on every app. *This differs from [docs/01](01-roles.md#what-it-leaves-ready), which expected the second to replace the first.* Both are asked in one function of the `access` package, so that no program can forget one. |
 | D2 | **The publisher's database has the record of who may open an app. OpenFGA has a copy, and decides from it.** | *A change from [docs/01](01-roles.md#who-owns-an-app), which made OpenFGA the authority on this.* Its own rule speaks for the database: guests are counted for a limit, recorded with the audit log, and must go when the app does. With two authorities, restoring either one from a backup would leave the pair in a state that nobody chose. Roles stay in OpenFGA. |
-| D3 | **A change is written to the record, then copied before the answer.** The copy always starts from the app's whole state, never from a single change. If it fails, the person is told that the change is saved but not in force, and the leading publisher tries again every few seconds. | A whole state can be repeated and can't be applied in the wrong order. While OpenFGA is away nobody opens anything. If only the copying fails, a removed guest gets in until it works again, and the person who removed them has been told. |
-| D4 | **Without being told, the publisher only takes access away from the copy. It adds only what was granted after the last copy.** That holds for every copy, also one that another change to the app sets off. Once a minute it compares the two. What the copy has too much is removed. What it lacks, though it was granted before the last copy, is left out and reported to the operator. | One of the two was restored, and which one is right can't be known. The older one may bring back a guest who was removed. |
+| D3 | **A change is written to the record, then copied before the answer.** The copy always starts from the app's whole state, never from a single change. If it fails, or another copy of the same app takes more than a moment, the person is told that the change is saved but not in force yet, and the leading publisher tries again every few seconds. | A whole state can be repeated and can't be applied in the wrong order. While OpenFGA is away nobody opens anything. If only the copying fails, a removed guest gets in until it works again, and the person who removed them has been told. |
+| D4 | **OpenFGA itself keeps the revision of what it has of an app, and a copy adds only grants that are newer.** What OpenFGA has too much is taken away, always. What it lacks although it has a newer or equal revision is left out and reported to the operator. Once a minute the two are compared. | The record can come back from a backup and bring a removed guest with it. If the record also said how far the copy is, it would go back in time as well, and take the guest for a new one. [R12](12-durable-secrets.md#decisions) leaves this to the receiver for the same reason (D5 there). |
 | D5 | **An app that has nothing in OpenFGA opens for nobody.** | It covers a copy that is late, a deleted app and an app that only the VM knows, without a rule for each. |
 | D6 | **One refusal for "not yours to open" and "no such app"**, with the same status, headers and text. | Otherwise the address bar tells who has which app. The name of an app can already say too much. |
 | D7 | **Only someone with a role can be added**, and what is stored is the stable ID of their login. | A guest without a role would be refused anyway, and creators must not learn to expect otherwise. Someone new is R3. |
@@ -57,6 +57,7 @@ author can only choose between showing them to everyone here and not publishing 
 | D9 | **The guest list stays when an app is opened to all viewers**, and counts again when it is closed. | Trying it out must not cost the list. |
 | D10 | **Apps aren't told** who their guests are, or whether they are invite-only. | As with roles: no app needs it. They see who visits, as today. |
 | D11 | **The check becomes stricter before anyone can make an app invite-only** (OA2 before OA4). From then on, no older access check may run. | An older one ignores the choice. The other order would promise something that isn't kept. |
+| D12 | **A username isn't given to someone else while the person who had it has a role.** The operator sees to that, in the login. | The publisher learns of a new name only when its owner visits. A creator who types the name would add the person who had it before. R1 accepted this for the operator's own command, which prints the ID. A creator couldn't tell. |
 
 ## Considered and rejected
 
@@ -96,15 +97,19 @@ that. This is so with any design in which the apps share a VM.
 Beside what [R1 has](01-roles.md#the-model):
 
 ```
+type revision
+
 type app
   relations
     define owner: [user]
     define guest: [user, platform#viewer]
+    define copied: [revision]
     define can_open: owner or guest
 ```
 
 Open to all viewers is one relation: `platform:apps#viewer` is a `guest` of the app. R9
-adds groups to the same list. There are no conditions, exclusions or public wildcards.
+adds groups to the same list. `copied` gives nobody anything: it is the revision from D4, such as
+`revision:7`. There are no conditions, exclusions or public wildcards.
 
 Tried on 2026-12-30 with OpenFGA 1.23.1, storing in memory:
 
@@ -117,40 +122,61 @@ Tried on 2026-12-30 with OpenFGA 1.23.1, storing in memory:
 - After none of 600 changes was the next answer an old one.
 - One write takes at most 100 relations. So an app has at most 50 guests, and the copy
   removes in one write and adds in the next.
+- A write that replaces the revision fails as a whole if the old one isn't there any more.
+  With Postgres, of two such writes at the same time exactly one worked, 100 times out of
+  100. A late one added nobody.
 
 ### The record
 
 In the publisher's database:
 
-- `apps` gets whether the app is open to all viewers, a revision that grows with each
-  change of access, and the revision that was last copied.
+- `apps` gets whether the app is open to all viewers, and a revision that grows with each
+  change of access.
 - A table of guests: app, user, and the revision that added them. The author and "open to
-  all viewers" have such a revision too. It tells what is new since the last copy (D4).
+  all viewers" have such a revision too.
 - A trigger on `apps`: when an app is deleted or its name is used again, the revision
-  grows, and on deletion the guests are removed. It is in the database so that it also
-  holds while the release before runs, which knows nothing of guests.
+  grows. Deletion removes the guests, and using the name again renews the author's
+  revision and that of "open to all viewers". It is in the database so that it also holds
+  while the release before runs, which knows nothing of guests.
 
-The new column's default is "open to all viewers", because an app that the release before
+Before a change, the publisher reads the app's revision in OpenFGA too, and the new one is
+higher than both. So a change after a restore counts as new, while what the backup brought
+back doesn't. Adding a guest who was reported as missing is such a change, and lets them in.
+
+The first revision is 1 and OpenFGA starts without one, so everything that exists is
+copied once.
+
+The default of the new column is "open to all viewers", because an app that the release before
 creates during an update is one. New code always says what it means.
 
 ### The copy
 
-Copying an app: take a lock for its access, read the record, read what OpenFGA has for
-the app, remove what it has too much, add what is missing and newer than the last copied
-revision, and note the revision that was read. If the record has changed meanwhile, do it
-again. What is missing and older isn't added, but reported (D4). `access-compare give`
-adds it. The lock is one of its own, so access can be changed while a version is being
-deployed.
+Copying an app:
+
+1. Take a lock for its access. It is one of its own, so access can be changed while a
+   version is being deployed. A person's change waits for it a few seconds at most (D3).
+2. Read the app's state from the record, all in one query, and from OpenFGA.
+3. Remove what OpenFGA has too much.
+4. In one write, add the grants that are newer than OpenFGA's revision, and replace that
+   revision by the record's. If another copy was faster, this fails, and it starts again.
+   So it is safe even if the lock was lost.
+
+If OpenFGA's revision is the higher one, the record was restored: nothing is added and the
+revision stays. The comparison does the same, app by app and under the same lock.
+
+While an app is open to all viewers, its guests are copied all the same (D9).
 
 | What goes wrong | What happens |
 |---|---|
-| The publisher dies between the record and the copy | The revision is ahead of the copied one. The leader copies it within seconds |
-| Two changes at once, on two copies of the publisher | The lock puts the copies in order, and each writes the newest state |
-| An app is deleted while OpenFGA is away | The app is gone from the VM first. Its relations are removed once OpenFGA is back |
+| The publisher dies between the record and the copy | OpenFGA's revision is behind. The leader copies the app within seconds |
+| OpenFGA can be asked but not written to | **A removed guest gets in until it works again.** The person who removed them is told, and so is the operator |
+| Two changes at once, on two copies of the publisher | The lock puts them in order, and each copies the newest state |
+| An app is deleted while OpenFGA is away | The app is gone from the VM first. Its relations are removed once OpenFGA is back. The revision stays |
 | Its name is used again before that | `deploy` is refused while a copy is waiting, so nothing runs under old access. The copy then replaces everything that was there. Only the same person can reuse a name |
-| OpenFGA is restored from a backup, or empty | Guests removed since then are taken out again by the first comparison. Those who are missing are reported (D4), and the operator gives them back |
-| The publisher's database is restored | Guests and apps added since then are taken out of the copy. Someone who was removed since then is in the record again, but not in the copy: that is reported, and they stay out until the operator decides, also when the app's access is changed before that |
-| Both are restored to the same moment | Nothing shows it. Access is as it was then, and the operator has to look at the audit events in the collected logs |
+| OpenFGA is restored from a backup, or empty | The record is newer, so the first comparison puts everything about apps right, within a minute of OpenFGA being back |
+| ...and with it the roles | **Whoever lost their role since the backup has it again.** Roles have no other record, but the audit log has each change. The comparison reports everyone whose role isn't the last one there, and the operator sets it again. Until then they get in |
+| The publisher's database is restored | OpenFGA is ahead. Guests and apps added since the backup are taken out. Someone who was removed since then is in the record again, but not in OpenFGA: that is reported, and they stay out until the operator decides, whatever else changes about the app |
+| Neither side remembers a removal: both were restored, or the publisher's database was while the removal was still waiting to be copied | **Nothing shows it, and the removed guest gets in.** After restoring the publisher's database, the operator looks through the audit events in the collected logs since the backup |
 
 The first comparison runs when a publisher begins to lead. Two metrics have an alert:
 apps whose copy has been waiting for more than a few minutes, and differences that wait
@@ -162,9 +188,9 @@ for the operator.
 /publisher admin access <app>                      # who can open it, and whether that is in force
 /publisher admin access <app> everyone             # or: invited
 /publisher admin access <app> add <who>            # or: remove. As for `role`, a username or an ID
-/publisher admin access-compare                    # what the record and OpenFGA disagree on
-/publisher admin access-compare give               # the record is right: copy what is missing
-/publisher admin access-compare drop               # OpenFGA is right: remove it from the record
+/publisher admin access-compare                    # what the record and OpenFGA disagree on, roles too
+/publisher admin access-compare give <app> [<who>] # the record is right: they get in again
+/publisher admin access-compare drop <app> [<who>] # OpenFGA is right: they leave the record
 ```
 
 `admin list` also shows who can open each app. `admin role <who> none` lists the apps that
@@ -281,6 +307,8 @@ new copy doesn't become ready, and the old ones keep answering.
   the other timeouts it has.
 - **The canary probe** gets a third account, with the viewer role and no invitation. Like
   the other two, it may ask for the canary app only.
+- **The login**: usernames aren't given away while D12 forbids it, and people can't change
+  their own.
 - **Alerts** for the two metrics of the copy.
 
 ### What it has to fit with
@@ -308,7 +336,7 @@ R7 and R12 change the same code and come first. R2 is built on what they leave:
 
 | Chunk | What | Done when |
 |---|---|---|
-| **OA1** | The model, the record, the copy with its comparison, and the operator's commands. Every app is open to all viewers, new ones too | Tests against a real OpenFGA on Postgres, with two servers and two publishers. Each kind of person gets the answers of the model. A guest is added and gets a yes on the next question, is removed and gets a no. A guest without a role is refused, and let in again with one. **Each row of [what goes wrong](#the-copy) is a test**, and each checks someone who must get in beside someone who must not. After either database was restored, another guest is added to the app: the new one gets in, and the one who is missing from the copy stays out until `give`. A name that is used again has none of its old guests, also if the release before deleted the app. `deploy` is refused while a copy waits, and works after it. Guest 51 is refused. Two people with one username are refused by name and work by ID. The release before passes its tests on the new database. In production, the comparison finds no difference |
+| **OA1** | The model, the record, the copy with its comparison, and the operator's commands. Every app is open to all viewers, new ones too | Tests against a real OpenFGA on Postgres, with two servers and two publishers. Each kind of person gets the answers of the model. A guest is added and gets a yes on the next question, is removed and gets a no. A guest without a role is refused, and let in again with one. **Each row of [what goes wrong](#the-copy) is a test**, and each checks someone who must get in beside someone who must not. After the publisher's database was restored, also from a backup made between the record and the copy, another guest is added to the app: the new one gets in, and the one who had been removed stays out until `give`. Closing an app that was open to all viewers keeps its guests. The author of a reused name gets in, also if the release before reused it. A copy that lost its lock and comes late adds nobody. A name that is used again has none of its old guests, also if the release before deleted the app. `deploy` is refused while a copy waits, and works after it. Guest 51 is refused. Two people with one username are refused by name and work by ID. The release before passes its tests on the new database. In production, the comparison finds no difference |
 | **OA2** | The access check asks both questions, and the new page. The canary app becomes invite-only, and its probe asks as a viewer without an invitation | Tests: for each kind of person and each kind of app, the page in [the table](#the-access-check). The answers for an invite-only app and for a name that never was one are the same, byte for byte, for page loads and other requests. Refused: another domain, a name with one more label, a trailing dot, no host. Let in: the plain name, in capitals and with the port. Each failure of OpenFGA on either question is a refusal within three seconds. In a throwaway copy of the proxy: a refused request never reaches the app, a WebSocket included, while a guest's does; a request that names two hosts is checked for the one that it is sent to; signing in and out still work. In production, every person was asked about every app before the switch, and all were let in. An app that answers the uninvited viewer raises `apps_canary_login_bypass`, tried once on purpose |
 | **OA3** | The proxy ends connections after an hour, and the agents' instructions say so. Mostly private | In a throwaway copy with a short limit: a busy WebSocket, an event stream and a download end, a removed guest can't connect again, and a remaining one can. A request that is shorter than the limit is untouched, and so is the console. In production, a WebSocket ends after an hour |
 | **OA4** | The choice: the console, `request_access_change`, the texts for people and agents. New apps start as OD1 says | Tests: every tool is called, with every kind of change, and the record of access stays the same; the same change confirmed in the console takes effect. Loading the link changes nothing. A confirmation from another origin, from another creator, from a viewer or from a former creator is refused, and the owner's works. The three kinds of unknown username get the same answer. A new app opens for its author, and for another viewer only after they were added. With OpenFGA failing, the page says that the change isn't in force, and later that it is. Then with a real agent, asked to publish and to share with a named friend: it gives the link and doesn't claim that it is done. In production: an app is shared with one person, who opens it, while another viewer is refused; then the guest is removed and refused. `README.md` is updated |
