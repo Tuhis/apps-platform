@@ -42,13 +42,14 @@ func init() {
 		Help: []string{"So nobody can say how this app is, and it can’t be changed. What stands here is from before. Try again in a few minutes."}}
 	away.Open, away.Meters, away.Old, away.Age, away.Secrets, away.NoSecrets = "", away.Meters[:3], true, "3 hours old", nil, "Not known while the app server doesn’t answer."
 	away.Missing = "Where a line is broken, nothing was measured: 3 hours in all."
-	away.Versions[0].State = ""
+	away.Versions[0].State, away.Versions[1].Back, away.Versions[3].Back = "", false, false
 	add("app-server-away", away)
 
 	stopped := app("bird-count", "stopped", "Stopped by the operator, version 12")
 	stopped.Panel = &console.Say{Level: "bad", Text: []console.Phrase{{Text: "It was stopped by the operator."}},
 		Help: []string{"Nobody can open it, and it can’t be changed until the operator releases it. Ask them why."}}
 	stopped.Open, stopped.Fixed, stopped.Versions[0].State = "", true, "stopped"
+	stopped.Versions[1].Back, stopped.Versions[3].Back = false, false
 	add("app-stopped-by-the-operator", stopped)
 
 	add("app-crashed", crashed())
@@ -60,6 +61,7 @@ func init() {
 	add("app-without-numbers", silent)
 
 	former := hit(24)
+	former.Versions[1].Back, former.Versions[3].Back = false, false
 	former.Former, former.Fixed, former.Help, former.MayAsk, former.Panel.Help = true, true, nil, false, nil
 	add("app-of-a-former-creator", former)
 
@@ -81,9 +83,9 @@ func appWith(points int, name, kind, state string) *console.App {
 		Meters: []console.Meter{{Name: "Memory", Value: "238", Of: "of 512 MB", Limited: true, Percent: 46}, {Name: "CPU", Value: "0.1", Of: "of 1 core", Limited: true, Percent: 10},
 			{Name: "Data", Value: "212", Of: "of 1024 MB", Limited: true, Percent: 20}, {Name: "Held back by CPU", Value: "2\u00a0%", Of: "of the last hour", Limited: true, Percent: 2}},
 		Secrets: []string{"MAIL_PASSWORD", "WEATHER_API_KEY"},
-		Versions: []console.Version{{Number: 12, State: "running", Time: daysAgo(2), Source: true}, {Number: 11, Time: daysAgo(3), Source: true},
+		Versions: []console.Version{{Number: 12, State: "running", Time: daysAgo(2), Source: true}, {Number: 11, Time: daysAgo(3), Source: true, Back: true},
 			{Number: 10, State: "didn’t work", Time: daysAgo(4), Source: true, Failed: console.Words{From: "What went wrong", Text: "the app didn't answer on port 8080 within 30 seconds"}},
-			{Number: 9, Time: daysAgo(9)}}}
+			{Number: 9, Time: daysAgo(9), Back: true}}}
 	a.Charts = []console.Chart{
 		plot(points, "memory", "Memory", 512, " MB", func(x float64) float64 { return 200 + 120*x + 15*math.Sin(40*x) }),
 		plot(points, "cpu", "CPU", 1, " core", func(x float64) float64 { return 0.1 + 0.5*math.Pow(math.Sin(15*x), 20) }),
@@ -114,10 +116,10 @@ func hit(points int) *console.App {
 func crashed() *console.App {
 	a := app("trip-split", "stopped", "Stopped after crashes, version 12")
 	a.Panel = &console.Say{Level: "bad", Text: []console.Phrase{{Text: "It crashed too often, so it was stopped."}},
-		Help: []string{"Ask your agent to read its log and fix the cause. If the cause was elsewhere, such as a service that was down, it only has to be started again."}}
+		Help: []string{"Ask your agent to read its log and fix the cause. If the cause was elsewhere, such as a service that was down, it only has to be started again."},
+		Send: "/apps/trip-split/start", Do: "Start it again"}
 	a.Open, a.Versions[0].State = "", "stopped"
 	a.Events = []console.Event{{Time: noon, Text: "Stopped after 10 crashes in an hour"}}
-	a.Help = []string{"An app that keeps crashing is stopped. Ask your agent to read its log and fix it. If the cause was elsewhere, your agent can just start it again."}
 	return a
 }
 

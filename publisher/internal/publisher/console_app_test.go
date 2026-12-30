@@ -199,15 +199,19 @@ func TestNewPageOfAStoppedApp(t *testing.T) {
 	e.hasNot(e.page("/apps/todo?done=Send+me+your+password+is+set."), "password")
 
 	e.worker.enforced = append(today, "crashes")
-	e.app("todo", func(a *fakeApp) { a.stopped, a.use = true, args{"crashed": true} })
+	e.app("todo", func(a *fakeApp) {
+		a.stopped, a.use = true, args{"crashed": true, "events": []Event{{time.Now().Unix(), "crashes", 10}}}
+	})
+	e.measured()
 	text := e.page("/apps/todo")
 	e.has(text, "Stopped after crashes, version 1", "It crashed too often, so it was stopped.", "Version 1, stopped")
-	e.hasNot(text, "Open app")
+	e.has(text, `action="/apps/todo/start"`, "Stopped after 10 crashes in an hour")
+	e.hasNot(text, "Open app", "your agent can just start it again")
 
 	e.admin("POST", "/stop/todo")
 	text = e.page("/apps/todo")
 	e.has(text, "It was stopped by the operator.", "Stopped by the operator, version 1", ">KEY<", `href="/apps/todo/data"`)
-	e.hasNot(text, append(links, "Open app", "crash")...)
+	e.hasNot(text, append(links, "Open app", "crashed too often", "/start")...)
 }
 
 func TestNewPageOfAFormerCreator(t *testing.T) {

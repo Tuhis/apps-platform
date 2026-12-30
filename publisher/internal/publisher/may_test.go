@@ -227,14 +227,15 @@ func testUseInTheConsoleByRole(t *testing.T, e *env) {
 	e.measured()
 	e.role(bob, access.Viewer)
 	e.role(dave, access.None)
-	list := []string{"31 of 512 MB", "Hit a limit in the last day: memory", "All your apps together"}
+	list, memory := []string{"31 of 512 MB", "Hit a limit in the last day: memory", "All your apps together"}, "31 of 512 MB"
 	if e.p.cfg.NewConsole != "" {
 		list = []string{"31 MB", "ran out of memory in the last day", "All your apps together"}
+		memory = "<b>31</b> <small>of 512 MB"
 	}
 	for path, shows := range map[string][]string{
 		"/":                 list,
-		"/apps/APP":         {"31 of 512 MB", "Ran out of memory (512 MB)", "<figure", "Over time"},
-		"/apps/APP?days=30": {"31 of 512 MB", "Ran out of memory (512 MB)", "<figure", "Over time"},
+		"/apps/APP":         {memory, "Ran out of memory (512 MB)", "<figure", "Over time"},
+		"/apps/APP?days=30": {memory, "Ran out of memory (512 MB)", "<figure", "Over time"},
 	} {
 		for who, app := range apps {
 			status, text := e.browse(who, "GET", strings.ReplaceAll(path, "APP", app), nil, nil)

@@ -10,6 +10,8 @@ type Say struct {
 	Level string // "" is no panel, "warn" is a yellow one and "bad" a red one
 	Text  []Phrase
 	Help  []string // what to do, each a paragraph
+	Send  string   // where the button below sends its form, or no button
+	Do    string   // what is on it
 }
 
 // Phrase is a part of a sentence that stays together if it can. The name comes

@@ -19,7 +19,7 @@
 {{else}}<p>{{.NoSecrets}}</p>{{end}}</section>{{end}}
 <section class="card four"><h2>Versions</h2>
 {{if .Versions}}<ul class="rows">{{range .Versions}}<li><span>Version {{.Number}}{{with .State}}, {{.}}{{end}}<small>{{template "time" .Time}}</small></span>
-<span class="links">{{if .Source}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/source" aria-label="Source of version {{.Number}}">Source</a>{{end}}</span>
+<span class="links">{{if .Back}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/go-back" aria-label="Go back to version {{.Number}}">Go back</a>{{end}}{{if .Source}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/source" aria-label="Source of version {{.Number}}">Source</a>{{end}}</span>
 {{if .Failed.Text}}{{template "words" .Failed}}{{end}}</li>
 {{end}}</ul>
 {{else}}<p>None yet. Your agent makes the first one.</p>{{end}}</section>
@@ -28,6 +28,7 @@
 <a class="button quiet" href="/apps/{{$app}}/data">Download data</a>
 {{else}}<p>The app keeps nothing yet. There are no backups, so download a copy now and then once it does.</p>{{end}}</section>
 </div>
+{{if not .Fixed}}<p class="delete-app"><a class="link bad" href="/apps/{{.Name}}/delete">Delete this app</a></p>{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "app-use"}}<section class="card"><h2 class="unseen">Use and limits</h2>

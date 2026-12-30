@@ -3,6 +3,7 @@ package publisher
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -29,7 +30,9 @@ func (p *Publisher) newAppPage(rw http.ResponseWriter, r *http.Request, u User, 
 	}
 	showUse(pg, d.Page, d.Use != nil)
 	if pg.Panel != nil { // which has said it already
-		pg.Help = slices.DeleteFunc(pg.Help, func(s string) bool { return slices.Contains(pg.Panel.Help, s) })
+		pg.Help = slices.DeleteFunc(pg.Help, func(s string) bool {
+			return slices.Contains(pg.Panel.Help, s) || pg.Panel.Send != "" && s == curly(eventKinds["crashes"].help)
+		})
 	}
 	switch pg.Secrets = d.Secrets; {
 	case d.State == workerAway:
@@ -40,7 +43,7 @@ func (p *Publisher) newAppPage(rw http.ResponseWriter, r *http.Request, u User, 
 		pg.NoSecrets = "None. When the app needs one, your agent gives you a link to enter it."
 	}
 	for _, v := range d.Recent {
-		shown := console.Version{Number: v.Version.Version, State: d.stateOf(v.Version), Time: v.Created, Source: v.Source}
+		shown := console.Version{Number: v.Version.Version, State: d.stateOf(v.Version), Time: v.Created, Source: v.Source, Back: !viewer && d.canGoBackTo(v.Version)}
 		if v.State == "failed" {
 			shown.Failed = console.Words{From: "What went wrong", Text: v.Error}
 		}
@@ -76,12 +79,12 @@ func (s *Status) panel(lastDay []Event, viewer bool) *console.Say {
 	say := &console.Say{Level: t.Level, Text: []console.Phrase{{Text: "It" + curly(t.Text)}}}
 	if !viewer { // what to do is for who can
 		say.Help = []string{curly(t.Help)}
+		if t.Rank == troubleCrashed && s.State == crashed {
+			say.Send, say.Do = "/apps/"+url.PathEscape(s.Name)+"/start", "Start it again"
+		}
 	}
 	return say
 }
-
-// curly is for our own sentences that agents get too.
-func curly(s string) string { return strings.ReplaceAll(s, "'", "’") }
 
 func (s *Status) stateOf(v Version) string {
 	switch {

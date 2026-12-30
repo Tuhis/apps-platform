@@ -74,5 +74,6 @@ type Version struct {
 	State  string // in our words, or nothing to say
 	Time   time.Time
 	Source bool  // still kept
+	Back   bool  // the app server can run it again
 	Failed Words // why it didn't work
 }

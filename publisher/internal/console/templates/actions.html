@@ -1,0 +1,29 @@
+{{define "about"}}<div class="about">{{template "icon" .}}{{template "name" .}}</div>{{end}}
+
+{{define "go-back"}}{{template "top" .}}
+<div class="ask">{{template "about" .App}}
+<section class="say"><h1>Go back to version {{.Version}}?</h1><p>It was deployed on {{template "time" .Deployed}}. The app is away for a few seconds.</p></section>
+<form class="card" method="post" action="/apps/{{.App}}/versions/{{.Version}}/go-back">
+<button class="button">Run version {{.Version}}</button>
+<div class="cancel"><a class="link" href="/apps/{{.App}}">Cancel</a></div></form>
+<ul class="facts">{{if .Kept}}<li>Version {{.Kept}} is kept, so you can return to it.</li>{{end}}
+<li class="mind"><b>Only the code goes back.</b> What the app has saved stays as it is now, and older code may not understand it.</li></ul>
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "delete"}}{{template "top" .}}
+<div class="ask">{{template "about" .App}}
+<section class="say"><h1>Delete {{template "name" .App}}?</h1><p>The app, its versions, its secrets and what it has saved all go. There are no backups. Only the operator can bring the data back, and only for 14 days.</p></section>
+<div class="card delete">
+{{if .Data}}<p>{{if not .Keeps}}How much it keeps isn’t known right now. It can include what its visitors entered.{{else if .Age}}It kept {{.Keeps}} when last measured, {{.Age}} ago, including what its visitors entered.{{else}}It keeps {{.Keeps}}, including what its visitors entered.{{end}}</p>
+<a class="button quiet" href="/apps/{{.App}}/data">Download the data first</a>
+{{else}}<p>It keeps nothing yet.</p>{{end}}
+<form method="post" action="/apps/{{.App}}/delete">
+<label for="name">Type <span class="mono">{{.App}}</span> to delete it</label>
+{{if .Wrong}}<p class="wrong" id="wrong" role="alert">That isn’t its name, so nothing was deleted. Type it exactly as it stands here.</p>{{end}}
+<input id="name" name="name" required autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"{{if .Wrong}} aria-invalid="true" aria-describedby="wrong"{{end}}>
+<button class="button delete">Delete it</button>
+</form>
+<div class="cancel"><a class="link" href="/apps/{{.App}}">Cancel</a></div></div>
+</div>
+{{template "bottom" .}}{{end}}
