@@ -230,10 +230,11 @@ on the owner.
   the log does no harm, and the command says that it failed and can be repeated. That is
   how secrets are handled today.
 - `access-start` skips those who have a role, and says so if that role isn't the one the
-  log ends with: a removal failed halfway. It also skips those whose last change in the audit log
-  is `none`, so it can't give back what the operator took away. If the log says that
-  someone was given a role that OpenFGA doesn't have, a write failed halfway, and it writes
-  that role again. It refuses to run once the publisher enforces, and goes away in RO5.
+  log ends with: a removal failed halfway. It also skips those whose last change in the
+  audit log is `none`, so it can't give back what the operator took away. If the log says
+  that someone was given a role that OpenFGA doesn't have, a write failed halfway, and it
+  writes that role again. It refuses to run once the publisher enforces, and goes away in
+  RO5.
 - `users` also lists IDs that have a role but no visit, and people without a role.
 - The notification of a first sign-in to the console or the MCP server gains the ID and
   the role, ready to paste.
@@ -312,11 +313,14 @@ version of `canary/` is being published.
 - **The access check**: two copies, reachable from the proxy only.
 - **The proxy** asks the access check on every request to an app, **after** it has
   checked the login and set the identity headers. It sends the host and the user's ID,
-  and no cookie or token. *Added 2026-12-30:* and `Sec-Fetch-Mode`, which tells a page
-  load, answered with a page, from a `fetch()`, answered with a line of text. It waits longer than the access check itself does (D7), so
-  that people see the page that says why. It refuses if there is no answer. A proxy may
-  by default ask before it checks the login. Then the check sees no user and refuses
-  everyone, so RO2 proves the order first.
+  and none of the login's cookies or tokens. It waits longer than the access check
+  itself does (D7), so that people see the page that says why. It refuses if there is no
+  answer. A proxy may by default ask before it checks the login. Then the check sees no
+  user and refuses everyone, so RO2 proves the order first.
+  *Added 2026-12-30:* it also sends `Sec-Fetch-Mode`, which tells a page load, answered
+  with a page, from a `fetch()`, answered with a line of text. If a visitor's own request
+  has an `Authorization` header, Envoy sends that along too and can't be told not to. The
+  app gets it anyway. The access check doesn't read or log it.
 - **Alerts**, from RO2 on, when OpenFGA or the access check is down, or when either
   program can't ask OpenFGA, as with a wrong key: from RO4 on no app opens then.
 
@@ -335,7 +339,7 @@ version of `canary/` is being published.
 | Chunk | What | Done when |
 |---|---|---|
 | **RO1** | The model, a client for OpenFGA in the publisher, the commands. On the private side: OpenFGA runs | Tests against a real OpenFGA on Postgres: each role allows exactly what the model says; a role is set, changed, removed, audited and listed, also before a first visit; no old answer after a change, with two servers; `access-start` gives the right roles, also to those who deleted all their apps, can be repeated, leaves someone alone who was set to `none`, gives everyone their role on a second run after OpenFGA failed halfway through the first, and refuses to run under `enforce`; `access-init` can be repeated, and after a changed model is loaded, the release before still works; a malformed ID or unknown role is refused; no request to the public handler changes a role. Without OpenFGA configured, everything works as before. In production: from the VM, OpenFGA can't be reached, while the publisher reaches it, and every account in the login has a role or was left out on purpose. README lists the commands |
-| **RO2** | The access check. On the private side it runs, and the proxy's change is ready but not made | Tests: viewer and creator pass, no role is refused, and so are a missing, double or malformed ID; each failure of OpenFGA is a refusal within three seconds. Before production, in a throwaway copy of the proxy and login: a signed-in request arrives with its user, one without a login never gets as far, a forged ID header doesn't count, no cookie or token is sent, and a WebSocket is checked too. With the access check stopped, hanging, and answering with a 5xx, no request reaches the app, and ones without a login still get the login. A copy that starts while OpenFGA is away becomes ready by itself once OpenFGA is back. The page for "can't be checked" reaches the browser through the proxy. The access check counts separately what OpenFGA decided and when it couldn't ask. Then, in production, the access check answers rightly for each role, and apps work as before |
+| **RO2** | The access check. On the private side it runs, and the proxy's change is ready but not made | Tests: viewer and creator pass, no role is refused, and so are a missing, double or malformed ID; each failure of OpenFGA is a refusal within three seconds. Before production, in a throwaway copy of the proxy and login: a signed-in request arrives with its user, one without a login never gets as far, a forged ID header doesn't count, none of the login's cookies or tokens is sent, and a WebSocket is checked too. With the access check stopped, hanging, and answering with a 5xx, no request reaches the app, and ones without a login still get the login. A copy that starts while OpenFGA is away becomes ready by itself once OpenFGA is back. The page for "can't be checked" reaches the browser through the proxy. The access check counts separately what OpenFGA decided and when it couldn't ask. Then, in production, the access check answers rightly for each role, and apps work as before |
 | **RO3** | The publisher's checks and `ACCESS` (`off` by default), the console's pages, the skill's text. In production it is `off`. *`ACCESS` was in RO1 until 2026-12-30, where it would have enforced nothing* | Tests: each failure of OpenFGA (stopped, slow, a wrong key, an answer that isn't one) is a refusal within three seconds; a copy that starts while OpenFGA is away becomes ready by itself once OpenFGA is back, and at once if `ACCESS` is `off`. For each row of [Where it is checked](#where-it-is-checked) that the publisher serves, all three kinds of user get what it says, with every MCP tool taken from the server's own list. A role changed through one copy counts on the other's next request. An upload token from before is refused, and works once the role is back. A queued deployment goes live after its author became a viewer. A former creator downloads data and source |
 | **RO4** | The last step of [moving today's users](#moving-todays-users): `enforce`. The canary probe also asks as a second user of its own, without a role | Before: RO1 to RO3 are done, every account has its role or was left out on purpose, and the access check in production says so for each. After, or the switches go back: a new account is refused everywhere; as a viewer it opens an app, and is refused in Claude Code and claude.ai with the reason shown; as a creator it publishes; as a viewer again its app still runs. With OpenFGA stopped, apps and publishing are refused with the pages and messages above, and with the access check stopped, apps are. Both work again by themselves afterwards. An app that answers the user without a role raises `apps_canary_login_bypass`, tried once on purpose |
 | **RO5** | `ACCESS` and `access-start` go away and `enforce` is what is left. README describes the roles and the access check | A publisher or access check without OpenFGA configured doesn't start. R1 is marked done |
