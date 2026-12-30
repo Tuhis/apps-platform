@@ -130,7 +130,7 @@ func (p *Publisher) logSources(ctx context.Context) ([]logSource, error) {
 func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, err error) {
 	now := time.Now()
 	oldest, newest := now.Add(-logsBack).UnixNano(), now.Add(logsAhead).UnixNano()
-	begin := max(s.after, oldest)
+	begin := min(max(s.after, oldest), newest)
 	page, err := p.worker.output(ctx, s.app, begin)
 	if s.app != "" && isStatus(err, http.StatusNotFound) {
 		return false, nil // the next deployment brings it back
@@ -173,13 +173,17 @@ func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, e
 	for service, n := range dropped {
 		lines[service] = append(lines[service], logLine{Time: after, Text: fmt.Sprintf("[%d lines left out here: more than %d a second]", n, logRate)})
 	}
-	refused := p.sendLogs(ctx, s.app, lines)
-	if errors.Is(refused, errRefused) {
-		// The same again would be refused again, and hold up what comes after. So
-		// go on, but as a failure: the collector may be refusing everything.
-		dropped = map[string]int{"": len(page.Lines)}
-	} else if refused != nil {
-		return false, refused
+	var refused error
+	for service, all := range lines { // each on its own: a refusal is for all of a request
+		n, err := p.sendLogs(ctx, s.app, service, all)
+		if errors.Is(err, errRefused) {
+			// The same again would be refused again, and hold up what comes after.
+			// So go on, but as a failure: the collector may be refusing everything.
+			refused = errors.Join(refused, err)
+		} else if err != nil {
+			return false, err
+		}
+		dropped[service] += n
 	}
 	// A crash before this sends the same again, and Loki keeps one of each.
 	if _, err := p.db.ExecContext(ctx, `INSERT INTO log_positions (app, position) VALUES (?, ?)
@@ -225,53 +229,60 @@ type otlpRecord struct {
 
 var errRefused = errors.New("the log collector refused them")
 
-// sendLogs returns once the collector has accepted them. An app's have the
-// namespace "apps" and the VM's own "apps-vm", so an app called docker can't
-// pass for Docker.
-func (p *Publisher) sendLogs(ctx context.Context, app string, lines map[string][]logLine) error {
+// sendLogs returns once the collector has accepted them, and how many it
+// didn't. An app's have the namespace "apps" and the VM's own "apps-vm", so an
+// app called docker can't pass for Docker.
+func (p *Publisher) sendLogs(ctx context.Context, app, service string, lines []logLine) (lost int, err error) {
 	namespace := "apps"
 	if app == "" {
 		namespace = "apps-vm"
 	}
-	type object = map[string]any
-	var resources []object
-	for service, all := range lines {
-		var records []otlpRecord
-		for _, l := range all {
-			records = append(records, otlpRecord{strconv.FormatInt(l.Time, 10), otlpValue{l.Text}})
-		}
-		resources = append(resources, object{
-			"resource":  object{"attributes": []otlpAttribute{{"service.name", otlpValue{service}}, {"service.namespace", otlpValue{namespace}}}},
-			"scopeLogs": []object{{"logRecords": records}},
-		})
+	var records []otlpRecord
+	for _, l := range lines {
+		records = append(records, otlpRecord{strconv.FormatInt(l.Time, 10), otlpValue{l.Text}})
 	}
+	type object = map[string]any
 	var body bytes.Buffer
 	enc := json.NewEncoder(&body)
 	enc.SetEscapeHTML(false) // or each < takes six bytes
-	if err := enc.Encode(object{"resourceLogs": resources}); err != nil {
-		return err
+	if err := enc.Encode(object{"resourceLogs": []object{{
+		"resource":  object{"attributes": []otlpAttribute{{"service.name", otlpValue{service}}, {"service.namespace", otlpValue{namespace}}}},
+		"scopeLogs": []object{{"logRecords": records}},
+	}}}); err != nil {
+		return 0, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.LogsURL+"/v1/logs", &body)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer resp.Body.Close()
-	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
+	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
 	switch resp.StatusCode {
 	case http.StatusOK:
 	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
-		return fmt.Errorf("%w: %s", errRefused, resp.Status)
+		return len(lines), fmt.Errorf("%w: %s", errRefused, resp.Status)
 	default:
-		return fmt.Errorf("the log collector answered %s", resp.Status)
+		return 0, fmt.Errorf("the log collector answered %s", resp.Status)
 	}
-	return nil
+	var answer struct {
+		PartialSuccess struct {
+			RejectedLogRecords json.Number // OTLP writes it as a string
+			ErrorMessage       string
+		}
+	}
+	json.Unmarshal(b, &answer)
+	if n, _ := answer.PartialSuccess.RejectedLogRecords.Int64(); n > 0 {
+		p.log.Warn("the log collector refused some lines", "service", service, "lines", n, "err", answer.PartialSuccess.ErrorMessage)
+		return int(n), nil
+	}
+	return 0, nil
 }
 
 // output is what an app wrote after a time, or with an empty name what the VM's

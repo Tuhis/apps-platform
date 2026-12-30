@@ -3,6 +3,7 @@ package publisher
 import (
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -16,6 +17,7 @@ type fakeCollector struct {
 	down bool
 	// Like a page the collector finds too large. It would refuse it every time.
 	refuse string
+	some   bool                // accepts all but two
 	got    map[string][]string // by namespace/service
 	at     []int64
 }
@@ -55,6 +57,9 @@ func (c *fakeCollector) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			at, _ := strconv.ParseInt(r.Time, 10, 64)
 			c.at = append(c.at, at)
 		}
+	}
+	if c.some {
+		io.WriteString(rw, `{"partialSuccess":{"rejectedLogRecords":"2","errorMessage":"too old"}}`)
 	}
 }
 
@@ -215,6 +220,30 @@ func TestLogsRecover(t *testing.T) {
 	e.collect(true)
 	if got := strings.Join(c.got["apps/todo"], ","); got != "after it" || e.p.logsDropped.Load() != 1 {
 		t.Errorf("%q, %d left out", got, e.p.logsDropped.Load())
+	}
+
+	// What is refused of one service costs the others nothing.
+	e.worker.output[""] = []logLine{{Time: at(3 * logsAhead), Unit: "apps-caddy", Text: "poison"}, {Time: at(3 * logsAhead), Unit: "sshd", Text: "another login"}}
+	e.collect(false)
+	if !slices.Contains(c.got["apps-vm/sshd"], "another login") || e.p.logsDropped.Load() != 2 {
+		t.Error(c.got, e.p.logsDropped.Load())
+	}
+
+	// Some were refused, and the collector says that they needn't come again.
+	e.worker.output[""], c.some = nil, true
+	e.worker.output["todo"] = []logLine{{Time: at(30 * time.Second), Text: "x"}, {Time: at(31 * time.Second), Text: "y"}, {Time: at(32 * time.Second), Text: "z"}}
+	e.collect(true)
+	if e.p.logsDropped.Load() != 4 {
+		t.Error(e.p.logsDropped.Load())
+	}
+	c.some = false
+
+	// Our own clock was wrong when the position was saved.
+	e.p.db.Exec(`UPDATE log_positions SET position = ? WHERE app = 'todo'`, at(1000*time.Hour))
+	e.worker.output["todo"] = []logLine{{Time: at(2 * logsAhead), Text: "still here"}}
+	e.collect(true)
+	if !slices.Contains(c.got["apps/todo"], "still here") {
+		t.Error(c.got["apps/todo"])
 	}
 }
 
