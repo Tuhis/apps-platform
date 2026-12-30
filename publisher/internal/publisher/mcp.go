@@ -56,7 +56,7 @@ func untrusted(what, s string) string {
 func (p *Publisher) mcpHandler() http.Handler {
 	log := slog.New(problems{p.log.Handler()})
 	s := mcp.NewServer(&mcp.Implementation{Name: p.cfg.Name, Version: "1"},
-		&mcp.ServerOptions{Logger: log, Instructions: strings.ReplaceAll(instructions, "{{DOMAIN}}", p.cfg.AppsDomain)})
+		&mcp.ServerOptions{Logger: log, Instructions: p.instructions()})
 	p.addTools(s)
 	s.AddReceivingMiddleware(p.onlyCreators)
 	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
@@ -75,6 +75,15 @@ func (p *Publisher) mcpHandler() http.Handler {
 		}
 		h.ServeHTTP(rw, r)
 	})
+}
+
+// instructions says what is true with these settings.
+func (p *Publisher) instructions() string {
+	before := ""
+	if p.sealer != nil {
+		before = " Works before the first deploy."
+	}
+	return strings.NewReplacer("{{DOMAIN}}", p.cfg.AppsDomain, "{{BEFORE}}", before).Replace(instructions)
 }
 
 const metadataPath = "/.well-known/oauth-protected-resource"
@@ -204,6 +213,12 @@ func (p *Publisher) addTools(s *mcp.Server) {
 				if len(a.Secrets) > 0 {
 					fmt.Fprintf(&b, "  secrets set: %s\n", strings.Join(a.Secrets, " "))
 				}
+				if a.SecretsNote != "" {
+					fmt.Fprintf(&b, "  %s\n", a.SecretsNote)
+				}
+				if a.SecretsError != "" {
+					b.WriteString("  the app server can't open its secrets. Tell the person, who can ask the operator" + untrusted("Why", a.SecretsError) + "\n")
+				}
 				if s, err := p.Shared(ctx, u, a.Name); err == nil {
 					fmt.Fprintf(&b, "  %s\n", s.describe())
 				} else {
@@ -323,14 +338,19 @@ If the command can't connect, use put_files instead. If it prints another error,
 			return p.restrictByName(ctx, u, in)
 		})
 
+	secret, then := "The app gets it as an environment variable and restarts.", "The app restarts with it by itself."
+	if p.sealer != nil {
+		secret = "The app gets it as an environment variable, and restarts if it runs. Works before the first deploy too: if the app needs the secret to start, do this first."
+		then = "If the app runs, it restarts with it by itself. If it isn't deployed yet, or was stopped because it kept crashing, it gets it when it is started."
+	}
 	add(p, s, &mcp.Tool{Name: "request_secret", Annotations: reads,
-		Description: "Returns a link where the person types a secret, such as an API key. The app gets it as an environment variable and restarts. Never ask for the value in the chat."},
+		Description: "Returns a link where the person types a secret, such as an API key. " + secret + " Never ask for the value in the chat."},
 		func(ctx context.Context, u User, in secretArgs) (string, error) {
 			link, err := p.RequestSecret(ctx, u, in.App, in.Name)
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("Ask the person to open %s and enter %s there. The app restarts with it by itself. list_apps shows when it is set.", link, in.Name), nil
+			return fmt.Sprintf("Ask the person to open %s and enter %s there. %s list_apps shows when it is set.", link, in.Name, then), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "download_source", Annotations: adds,

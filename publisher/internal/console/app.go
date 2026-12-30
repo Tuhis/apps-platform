@@ -33,7 +33,9 @@ type App struct {
 
 	NoSecrets string // why there are none to show, in our words
 	Secrets   []string
-	Fixed     bool // nothing can be changed now, so no links offer it
+	NotThere  string // why the app may not have them as they are listed, in our words
+	NotOpened Words  // why the app server can't open them
+	Fixed     bool   // nothing can be changed now, so no links offer it
 
 	Versions []Version
 	Data     bool // there is some to download

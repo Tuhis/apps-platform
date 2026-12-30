@@ -23,14 +23,16 @@ func (*SecretRemove) template() string { return "secret-remove" }
 func (*SecretRemove) Scripts() bool    { return false }
 
 // SecretNow says how things are after a change. Its address can be opened
-// without one, so it gets nothing but what the app server says now.
+// without one, so it gets nothing but how things are now.
 type SecretNow struct {
 	Frame
 	App, Name string
 	Removed   bool   // one comes from removing it, not from saving it
-	Known     bool   // the app server has answered
+	Known     bool   // whether it is set
 	Set       bool   // if Known
-	Waiting   bool   // it is set, but the app that runs doesn't have it yet (R12)
+	Waiting   bool   // the change is saved, and reaches the app by itself (R12)
+	Away      bool   // the change is saved, but the app server doesn't say whether the app has it
+	Note      string // why the app may not have the change, if that doesn't pass by itself
 	Open      string // the app's address, if it runs
 	State     State  // of the app, if it doesn't
 }
@@ -46,6 +48,7 @@ type SecretFailed struct {
 	Frame
 	App, Name string
 	Removing  bool
+	Saved     bool   // the change is, and what didn't work came after that
 	Reason    string // our words, with names in them
 	Output    Words
 }

@@ -95,8 +95,10 @@
 {{range .Data.Secrets}}<li><a href="/apps/{{$app}}/secrets/{{.}}">{{.}}</a>
 <form method="post" action="/apps/{{$app}}/secrets/{{.}}"><button name="remove" value="1">Remove</button></form></li>
 {{end}}</ul>
-<p class="soft">Changing or removing one restarts the app.</p>
-{{else}}<p class="soft">None. When the app needs one, your agent gives you a link to enter it.</p>{{end}}{{end}}
+<p class="soft">Changing or removing one restarts the app, if it runs.</p>
+{{else}}<p class="soft">None. When the app needs one, your agent gives you a link to enter it.</p>{{end}}
+{{with .Data.SecretsNote}}<p class="soft">{{.}}</p>{{end}}
+{{with .Data.SecretsError}}<p>The app server can't open them, so the app can't start with them. Tell the operator. What it said:</p><pre>{{.}}</pre>{{end}}{{end}}
 <h2>Data</h2>
 {{if .Data.Live}}<p><a href="/apps/{{$app}}/data">Download a copy</a> <span class="soft">of what the app keeps, including what its visitors entered. There are no backups.</span></p>
 {{else}}<p class="soft">None yet.</p>{{end}}
@@ -144,7 +146,7 @@
 </main></html>{{end}}
 
 {{define "secret"}}{{template "top" .}}
-<p>{{.Data.App}} gets it as the environment variable {{.Data.Name}}, and restarts. Your agent never sees it, and nobody can read it back here. The app itself can, so enter it only if you trust what the app does with it.</p>
+<p>{{.Data.App}} gets it as the environment variable {{.Data.Name}}{{if .Data.Deployed}}, and restarts if it runs{{else}} when it is deployed{{end}}. Your agent never sees it, and nobody can read it back here. The app itself can, so enter it only if you trust what the app does with it.</p>
 <form method="post" action="/apps/{{.Data.App}}/secrets/{{.Data.Name}}">
 <label for="value">Value</label>
 <textarea id="value" name="value" rows="4" required autofocus autocomplete="off" autocapitalize="off" spellcheck="false"></textarea>
