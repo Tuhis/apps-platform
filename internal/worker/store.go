@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"os"
 	"os/exec"
@@ -225,17 +226,21 @@ func (w *Worker) restore(ctx context.Context, a *App, version int) error {
 	return w.applyQuota(ctx, a, a.limits(w.cfg.DefaultLimits))
 }
 
+// secrets are those that no publisher has sealed yet, in plaintext.
 func (w *Worker) secrets(app string) (map[string]string, error) {
 	s := map[string]string{}
-	err := readJSON(filepath.Join(w.appDir(app), "secrets.json"), &s)
+	err := readJSON(w.plainFile(app), &s)
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
+	} else if err != nil && !errors.As(err, new(*fs.PathError)) {
+		w.log.Error("reading secrets", "app", app, "err", err)
+		return nil, refuse(http.StatusConflict, "the app has secrets that can't be read and may be nowhere else: the operator has to remove the file")
 	}
 	return s, err
 }
 
 func (w *Worker) saveSecrets(app string, s map[string]string) error {
-	return writeJSON(filepath.Join(w.appDir(app), "secrets.json"), s)
+	return writeJSON(w.plainFile(app), s)
 }
 
 func readJSON(path string, v any) error {
@@ -283,8 +288,11 @@ func writeFile(path string, b []byte, mode os.FileMode) error {
 	if err := os.Rename(f.Name(), path); err != nil {
 		return err
 	}
-	// Or the new name could be lost in a power cut.
-	dir, err := os.Open(filepath.Dir(path))
+	return syncDir(filepath.Dir(path)) // or the new name could be lost in a power cut
+}
+
+func syncDir(path string) error {
+	dir, err := os.Open(path)
 	if err != nil {
 		return err
 	}

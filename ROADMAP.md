@@ -28,7 +28,7 @@ change on the private side".
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
-| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 designed 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). Its questions are answered, not started |
+| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 being built since 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). SK1, the worker, is done. The publisher doesn't use it yet |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -318,5 +318,7 @@ publisher.
 
 **Acceptance**: [SK1 to SK5](docs/12-durable-secrets.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD5,
-are answered.
+**Status**: 🔧 being built since 2026-12-30. SK1 is done: the worker takes sealed sets
+and opens them. Left: SK2 (the key, on the private side), SK3 (the publisher), SK4
+(rebuilds, and no more plaintext) and SK5 (replacing the key). Nothing changes for apps
+before SK3 and the key are there.
