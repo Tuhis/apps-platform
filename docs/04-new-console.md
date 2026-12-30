@@ -242,6 +242,7 @@ it.
 | `/apps/<app>` | One app | The same |
 | `/apps/<app>/secrets/<NAME>` | Enter or replace a secret. **This is the link that agents give** | The same |
 | `/apps/<app>/secrets/<NAME>/saved` | What happened to it | New. It was a line on the app's page |
+| `/apps/<app>/secrets/<NAME>/removed` | The same after removing it | New (2026-12-30: "saved" is the wrong word there) |
 | `/apps/<app>/secrets/<NAME>/remove` | Asks once more before a secret is removed | New |
 | `/apps/<app>/start` | Starts an app that was stopped after crashes. Only a form's target, on the app's page | New |
 | `/apps/<app>/versions/<n>/go-back` | Go back to a version | New |
@@ -350,6 +351,11 @@ sends nothing twice. It has one of three answers, and the third is the one from 
    said. This one isn't redirected, since its text is kept nowhere.
 
 Removing a secret asks once more, on a page of its own. Today one tap removes it.
+
+*Added 2026-12-30, with `NC4`.* The page after saving takes what it says from the app server,
+which adds answers for a secret that isn't set, an app that isn't running and an app server
+that doesn't answer. "Running" is what the app server reports, so it isn't proof that the app
+got through its last start: only the redirect after saving is.
 
 ### Starting, going back and deleting
 

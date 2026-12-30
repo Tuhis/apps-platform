@@ -150,7 +150,8 @@ it has an app's owner or limits wrong, the publisher tells it again.
 The leader keeps what it hears for 30 days, a point for each app and ten minutes
 (`history.go`). The console shows it to the app's creator beside the limits, in
 SVG charts that the publisher draws (`charts.go`). The pages have no scripts and
-no inline styles, and their content policy allows neither.
+no inline styles, and their content policy allows neither. The new console has one
+script: see below.
 
 What the operator wants to know (a first sign-in, a published app and its
 deletion, the first limit someone reaches in 24 hours, an app that hits its own
@@ -257,6 +258,9 @@ go run ./gallery          # http://127.0.0.1:8090/gallery
 The browser tests open the same pages in Chromium and WebKit. They look for what doesn't fit
 the screen, can't be read or used, or is refused by the content policy. CI keeps a picture of
 every page with the run.
+
+Every page works without its script, `internal/console/scripts/console.js`. The pages where one
+types a secret don't load it, and neither do refusals.
 
 ```bash
 cd publisher/browser
