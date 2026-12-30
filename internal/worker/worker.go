@@ -26,6 +26,8 @@ type Worker struct {
 	mu       sync.Mutex // guards what follows, and every App and Deployment
 	apps     map[string]*entry
 	counters map[string]int
+	owners   map[int]OwnerLimits // as told, 0 for a default
+	looked   time.Time           // when use was last read
 
 	routeMu sync.Mutex
 	builds  sync.Mutex // one at a time
@@ -35,6 +37,7 @@ type entry struct {
 	op     sync.Mutex // held while the app's container or data is changed
 	app    App
 	deploy *Deployment
+	use    watched
 }
 
 // Deployment is the latest attempt to put a version of an app in place.
@@ -44,8 +47,28 @@ type Deployment struct {
 	Error   string `json:"error,omitempty"`
 	Log     string `json:"log,omitempty"`    // the build's output
 	Output  string `json:"output,omitempty"` // the app's, if it didn't start
-	limits  Limits
+	asked   Asked
 	log     *lockedTail
+}
+
+// Asked is what the publisher says about an app, from its own record.
+type Asked struct {
+	Limits      Limits      `json:"limits"`
+	Owner       int         `json:"owner"` // 0: it doesn't say
+	OwnerLimits OwnerLimits `json:"owner_limits"`
+}
+
+func (w *Worker) check(a Asked) error {
+	if a.Owner < 0 {
+		return refuse(http.StatusBadRequest, "bad owner")
+	}
+	if err := a.Limits.orDefault(w.cfg.DefaultLimits).within(w.cfg.MaxLimits); err != nil {
+		return refuse(http.StatusBadRequest, "%v", err)
+	}
+	if err := a.OwnerLimits.orDefault(w.cfg.DefaultOwner).within(w.cfg.MaxOwner); err != nil {
+		return refuse(http.StatusBadRequest, "%v", err)
+	}
+	return nil
 }
 
 func (d *Deployment) done() bool { return d.State == "live" || d.State == "failed" }
@@ -65,7 +88,7 @@ func refuse(status int, format string, args ...any) error {
 var errNoApp = refuse(http.StatusNotFound, "no such app")
 
 func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
-	w := &Worker{cfg: cfg, docker: newDocker(cfg.DockerSocket), log: log, apps: map[string]*entry{}, counters: map[string]int{}}
+	w := &Worker{cfg: cfg, docker: newDocker(cfg.DockerSocket), log: log, apps: map[string]*entry{}, counters: map[string]int{}, owners: map[int]OwnerLimits{}}
 	for _, dir := range []string{"apps", "trash", "tmp"} {
 		if err := os.MkdirAll(filepath.Join(cfg.AppData, dir), 0o700); err != nil {
 			return nil, err
@@ -91,7 +114,15 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
 		if a.Versions == nil {
 			a.Versions = map[int]*Version{}
 		}
-		w.apps[name] = &entry{app: *a}
+		e := &entry{app: *a}
+		if err := readJSON(w.historyFile(name), &e.use.history); err != nil && !errors.Is(err, os.ErrNotExist) {
+			log.Warn("an app's events are lost", "app", name, "err", err)
+			e.use.history = history{}
+		}
+		w.apps[name] = e
+	}
+	if err := readJSON(w.ownersFile(), &w.owners); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return nil, err
 	}
 	return w, nil
 }
@@ -120,7 +151,33 @@ func (w *Worker) recoverApp(ctx context.Context, name string) error {
 	}
 	e.op.Lock()
 	defer e.op.Unlock()
-	return w.settle(ctx, e)
+	if err := w.settle(ctx, e); err != nil {
+		return err
+	}
+	// What the disks forget, or an older worker never wrote down.
+	a := w.get(e)
+	for n, v := range a.Versions {
+		if v.Size == 0 {
+			w.measure(ctx, e, n)
+		}
+	}
+	return w.applyQuota(ctx, &a, a.limits(w.cfg.DefaultLimits)) // the defaults may be new
+}
+
+// measure notes how large the image of a version is.
+func (w *Worker) measure(ctx context.Context, e *entry, version int) {
+	a := w.get(e)
+	i, err := w.docker.image(ctx, a.Versions[version].Image)
+	if err == nil {
+		err = w.update(e, func(a *App) {
+			v := *a.Versions[version]
+			v.Size = i.Size
+			a.Versions[version] = &v
+		})
+	}
+	if err != nil {
+		w.log.Warn("measuring an image", "app", a.Name, "version", version, "err", err)
+	}
 }
 
 // settle finishes what was interrupted and makes the container what the state
@@ -147,7 +204,16 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 	case err == nil && c.State.Paused: // the worker died while copying its data
 		return w.docker.call(ctx, "POST", "/containers/"+containerName(name)+"/unpause", nil, nil)
 	case err == nil && c.State.Running && c.Config.Labels["apps.version"] == strconv.Itoa(a.Current):
-		return nil
+		// Once its owner is known, a container from before that moves, which
+		// takes a restart. Not earlier, or it would take two.
+		if a.Owner != 0 && c.HostConfig.CgroupParent != a.slice() {
+			w.log.Info("moving an app to its owner's group", "app", name, "owner", a.Owner)
+			if err := w.docker.stop(ctx, containerName(name)); err != nil {
+				return err
+			}
+			break
+		}
+		return w.enforce(ctx, &a, c)
 	case err != nil && !isStatus(err, 404):
 		return err
 	}
@@ -191,6 +257,10 @@ func copyApp(a App) App {
 		p := *a.Pending
 		a.Pending = &p
 	}
+	if a.Set != nil {
+		s := *a.Set
+		a.Set = &s
+	}
 	return a
 }
 
@@ -206,16 +276,15 @@ func (w *Worker) appStates() []App {
 
 // Deploy accepts version of an app and returns once its source is stored. The
 // rest happens in the background; ask for it with Deployment.
-func (w *Worker) Deploy(ctx context.Context, name string, version int, limits Limits, source io.Reader) error {
+func (w *Worker) Deploy(ctx context.Context, name string, version int, asked Asked, source io.Reader) error {
 	if !appRE.MatchString(name) {
 		return refuse(http.StatusBadRequest, "bad app name")
 	}
 	if version < 1 {
 		return refuse(http.StatusBadRequest, "bad version")
 	}
-	limits = limits.orDefault(w.cfg.DefaultLimits)
-	if err := limits.within(w.cfg.MaxLimits); err != nil {
-		return refuse(http.StatusBadRequest, "%v", err)
+	if err := w.check(asked); err != nil {
+		return err
 	}
 	if err := w.needRoom(); err != nil {
 		return err
@@ -250,7 +319,7 @@ func (w *Worker) Deploy(ctx context.Context, name string, version int, limits Li
 		return err
 	}
 
-	e, d, err := w.accept(ctx, name, version, limits)
+	e, d, err := w.accept(ctx, name, version, asked)
 	if err != nil {
 		return err
 	}
@@ -275,10 +344,10 @@ func (w *Worker) mayDeploy(e *entry, version int) error {
 }
 
 // accept registers the deployment, and the app if it is new.
-func (w *Worker) accept(ctx context.Context, name string, version int, limits Limits) (*entry, *Deployment, error) {
+func (w *Worker) accept(ctx context.Context, name string, version int, asked Asked) (*entry, *Deployment, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	d := &Deployment{Version: version, State: "queued", limits: limits, log: &lockedTail{tail: tail{max: int(w.cfg.MaxLog)}}}
+	d := &Deployment{Version: version, State: "queued", asked: asked, log: &lockedTail{tail: tail{max: int(w.cfg.MaxLog)}}}
 	e := w.apps[name]
 	if err := w.mayDeploy(e, version); err != nil {
 		return nil, nil, err
@@ -292,10 +361,13 @@ func (w *Worker) accept(ctx context.Context, name string, version int, limits Li
 		if err != nil {
 			return nil, nil, err
 		}
-		e = &entry{app: App{Name: name, Port: port, Project: project, Versions: map[int]*Version{}}}
-		if err := w.create(ctx, &e.app, limits); err != nil {
+		e = &entry{app: App{Name: name, Port: port, Project: project, Owner: asked.Owner, Versions: map[int]*Version{}}}
+		if err := w.create(ctx, &e.app, asked.Limits.orDefault(w.cfg.DefaultLimits)); err != nil {
 			return nil, nil, err
 		}
+	}
+	if err := w.setOwner(asked); err != nil {
+		return nil, nil, err
 	}
 	next := copyApp(e.app)
 	next.Last = version
@@ -363,17 +435,25 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 	}
 
 	registered := false
-	err = w.locked(ctx, name, func(current *entry, _ App) error {
+	err = w.locked(ctx, name, func(current *entry, a App) error {
 		if current != e {
 			return errNoApp
 		}
 		w.setState(d, "starting")
-		if err := w.update(e, func(a *App) {
-			a.Versions[d.Version] = &Version{Image: id, Built: time.Now().UTC(), Limits: d.limits}
+		if err := w.update(e, func(a *App) { // it holds w.mu, which guards d.asked
+			set := d.asked.Limits
+			a.Versions[d.Version] = &Version{Image: id, Built: time.Now().UTC(), Limits: set.orDefault(w.cfg.DefaultLimits), Set: &set}
+			if d.asked.Owner != 0 {
+				a.Owner = d.asked.Owner
+			}
 		}); err != nil {
 			return err
 		}
 		registered = true
+		w.measure(ctx, e, d.Version)
+		if a.Owner != w.get(e).Owner {
+			defer w.dropSlice(ctx, &a)
+		}
 		output, err := w.switchTo(ctx, e, d.Version)
 		if err != nil {
 			w.mu.Lock()
@@ -426,7 +506,7 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 			return err
 		}
 		a = w.get(e)
-		if err := w.applyQuota(ctx, &a, a.Versions[version].Limits); err != nil {
+		if err := w.applyQuota(ctx, &a, a.limitsWith(version, w.cfg.DefaultLimits)); err != nil {
 			return err
 		}
 		if err := w.start(ctx, a, version); err != nil {
@@ -438,7 +518,10 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		err = w.update(e, func(a *App) {
 			a.Current, a.Stopped, a.Pending = version, false, nil
 			v := *a.Versions[version]
-			v.Live = true
+			if !v.Live && v.Set != nil {
+				a.Set = v.Set
+			}
+			v.Live, v.Set = true, nil
 			a.Versions[version] = &v
 		})
 	}
@@ -505,7 +588,11 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 	for k, value := range secrets {
 		env = append(env, k+"="+value)
 	}
-	memory := v.Limits.MemoryMB << 20
+	limits := a.limitsWith(version, w.cfg.DefaultLimits)
+	if err := w.confine(ctx, &a, limits); err != nil {
+		return err
+	}
+	memory := limits.MemoryMB << 20
 	err = w.docker.call(ctx, "POST", "/containers/create?name="+name, m{
 		"Image":        v.Image,
 		"Hostname":     a.Name,
@@ -520,8 +607,9 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 			"SecurityOpt":    list{"no-new-privileges"},
 			"Memory":         memory,
 			"MemorySwap":     memory,
-			"NanoCpus":       v.Limits.MilliCPU * 1e6,
-			"PidsLimit":      256,
+			"NanoCpus":       limits.MilliCPU * 1e6,
+			"PidsLimit":      maxPIDs,
+			"CgroupParent":   a.slice(),
 			"Tmpfs":          m{"/tmp": "size=64m,mode=1777"},
 			"Binds":          list{w.dataDir(a.Name) + ":/data", w.cfg.ResolvConf + ":/etc/resolv.conf:ro"},
 			"NetworkMode":    name,
@@ -739,6 +827,7 @@ func (w *Worker) Delete(ctx context.Context, name string) error {
 		w.mu.Lock()
 		delete(w.apps, name)
 		w.mu.Unlock()
+		w.dropSlice(ctx, &a)
 		for n := range a.Versions {
 			if err := w.docker.removeImage(ctx, imageName(name, n)); err != nil {
 				w.log.Warn("removing an image", "app", name, "version", n, "err", err)

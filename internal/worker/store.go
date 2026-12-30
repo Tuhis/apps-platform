@@ -33,12 +33,17 @@ type App struct {
 	Last     int              `json:"last"` // the highest version ever deployed
 	Versions map[int]*Version `json:"versions"`
 	Pending  *Pending         `json:"pending,omitempty"`
+	Owner    int              `json:"owner,omitempty"`   // the publisher's number for a person, 0 if it hasn't told
+	Crashed  bool             `json:"crashed,omitempty"` // stopped because it kept dying
+	Set      *Limits          `json:"set,omitempty"`     // as told, 0 for a default; nil before the publisher sent any
 }
 
 type Version struct {
 	Image  string    `json:"image"` // the digest: names are never trusted
 	Built  time.Time `json:"built"`
-	Limits Limits    `json:"limits"`
+	Limits Limits    `json:"limits"`        // in full
+	Set    *Limits   `json:"set,omitempty"` // as told with the deploy, the app's once this is live
+	Size   int64     `json:"size,omitempty"`
 	Live   bool      `json:"live"` // it has run and answered
 }
 
@@ -51,12 +56,24 @@ type Pending struct {
 	Snapshot bool `json:"snapshot"` // the copy of the data is complete
 }
 
-// limits of the version that should run. A new version's take effect with it.
-func (a *App) limits(none Limits) Limits {
-	if v := a.Versions[a.Current]; v != nil {
+// limits of the version that should run.
+func (a *App) limits(d Limits) Limits { return a.limitsWith(a.Current, d) }
+
+// limitsWith are the app's limits while it runs this version. They are the
+// app's, whatever version it goes back to. Only those that come with a new
+// version wait for it to answer. An app that got its last version before the
+// publisher sent limits for apps still has those of the version.
+func (a *App) limitsWith(version int, d Limits) Limits {
+	v := a.Versions[version]
+	switch {
+	case v != nil && !v.Live:
+		return v.Limits
+	case a.Set != nil:
+		return a.Set.orDefault(d)
+	case v != nil:
 		return v.Limits
 	}
-	return none
+	return d
 }
 
 func (w *Worker) appDir(name string) string { return filepath.Join(w.cfg.AppData, "apps", name) }

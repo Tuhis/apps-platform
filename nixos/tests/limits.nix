@@ -1,0 +1,135 @@
+# A quiet app beside a loud one, both deployed through the worker. Each limit has
+# a case: the loud app runs into it, the worker's report names that limit and no
+# other, and the quiet app doesn't notice (docs/07-resource-limits.md).
+{ pkgs, lib, ... }:
+let
+  inherit (import ./common.nix { inherit pkgs lib; }) prelude vm client;
+
+  load = pkgs.buildGoModule {
+    name = "load";
+    src = ./load;
+    vendorHash = null;
+    env.CGO_ENABLED = 0;
+  };
+  app = pkgs.runCommand "source.tar.gz" { } ''
+    mkdir a && cp ${load}/bin/load a/
+    printf 'FROM scratch\nCOPY load /load\nCMD ["/load"]\n' > a/Dockerfile
+    tar czf $out --owner=0 --group=0 -C a .
+  '';
+in
+{
+  name = "limits";
+  nodes = {
+    inherit vm;
+    client = {
+      imports = [ client ];
+      environment.systemPackages = [ load ];
+    };
+  };
+
+  testScript =
+    { nodes, ... }:
+    ''
+      ${prelude nodes}
+      def usage():
+          """What the worker knows once it has looked again."""
+          before = api("GET", "/usage")["at"]
+          for _ in range(40):
+              u = api("GET", "/usage")
+              if u["at"] > before:
+                  return u
+              time.sleep(1)
+          raise Exception("the worker doesn't look")
+
+      def of(u, app):
+          return next(a for a in u["apps"] if a["name"] == app)
+
+      def kinds(app):
+          # Docker may tell of the end one look after the kernel.
+          usage()
+          return [e["kind"] for e in of(usage(), app)["events"]]
+
+      def order(app, path):
+          """The app may die of it."""
+          client.execute(f"curl -s -m 20 -H 'Host: {app}.apps.tuhis.fi' 'http://${nodes.vm.networking.primaryIPAddress}:8080{path}'")
+
+      def back(app):
+          client.wait_until_succeeds(f"curl -sf -m 5 -H 'Host: {app}.apps.tuhis.fi' http://${nodes.vm.networking.primaryIPAddress}:8080/ | grep ok", timeout=90)
+
+      def container(app):
+          return vm.succeed(f"docker inspect -f '{{{{.Id}}}}' app-{app}").strip()
+
+      def limits(app, expect=200, **asked):
+          return api("PUT", f"/apps/{app}/limits", shlex.quote(json.dumps(asked)), expect)
+
+      def cgroup(app, file):
+          return vm.succeed(f"cat /sys/fs/cgroup/apps.slice/*.slice/apps-*-a{app}.slice/{file}").strip()
+
+      with subtest("an app moves to its owner's group once the owner is known"):
+          deploy("quiet", 1, "${app}")
+          deploy("loud", 1, "${app}", "?owner=8")
+          get("quiet", "/keep?text=precious")
+          vm.succeed("test -d /sys/fs/cgroup/apps.slice/apps-x1001.slice/apps-x1001-a1001.slice")
+          limits("quiet", owner=7)
+          assert "precious" in get("quiet", "/note")
+          vm.succeed("test -d /sys/fs/cgroup/apps.slice/apps-u7.slice/apps-u7-a1001.slice/docker-*.scope")
+          vm.succeed("test ! -e /sys/fs/cgroup/apps.slice/apps-x1001.slice/apps-x1001-a1001.slice")
+          vm.succeed("test -d /sys/fs/cgroup/apps.slice/apps-u8.slice/apps-u8-a1002.slice/docker-*.scope")
+          same = container("quiet")
+          limits("quiet", owner=7)
+          assert container("quiet") == same
+          assert [o["owner"] for o in usage()["owners"]] == [7, 8]
+
+      with subtest("limits change while the app runs"):
+          same = container("loud")
+          limits("loud", owner=8, limits={"memory_mb": 128, "milli_cpu": 500, "data_mb": 20})
+          assert container("loud") == same
+          assert cgroup(1002, "memory.max") == cgroup(1002, "docker-*.scope/memory.max") == str(128 * 2**20)
+          assert cgroup(1002, "cpu.max") == cgroup(1002, "docker-*.scope/cpu.max") == "50000 100000"
+          assert "no space left" in get("loud", "/fill?n=40")
+          limits("loud", expect=400, owner=8, limits={"memory_mb": 999999})
+          order("loud", "/hold?n=60")
+          assert "MB of memory now" in limits("loud", expect=409, owner=8, limits={"memory_mb": 64})["error"]
+          assert of(usage(), "loud")["limits"]["memory_mb"] == 128
+
+      # An app of its own for each: it has no other event then.
+      with subtest("the report names the limit that was hit, and no other"):
+          assert kinds("quiet") == [], of(usage(), "quiet")
+          for i, (name, path, want) in enumerate([
+              ("memory", "/hold?n=400", "memory"),
+              ("threads", "/fork?n=400", "pids"),
+              ("data", "/fill?n=40", "data"),
+              ("mistake", "/exit?n=3", "exited"),
+              ("liar", "/print?text=Ran+out+of+memory+(512+MB)+oom-kill", None),
+          ]):
+              deploy(name, 1, "${app}", f"?owner={20 + i}&memory_mb=256&data_mb=20")
+              usage()
+              order(name, path)
+              time.sleep(2)
+              back(name)
+              found = kinds(name)
+              print(name, found, of(usage(), name))
+              assert set(found) == ({want} if want else set()), (name, found)
+          assert kinds("quiet") == []
+
+      with subtest("events outlive the worker, and are told once"):
+          before = {a["name"]: a["events"] for a in usage()["apps"]}
+          vm.succeed("systemctl restart apps-worker")
+          client.wait_until_succeeds("nc -z ${nodes.vm.networking.primaryIPAddress} 8444", timeout=60)
+          client.wait_until_succeeds(f"{curl()}/usage | grep '\"at\"'", timeout=60)
+          assert {a["name"]: a["events"] for a in usage()["apps"]} == before
+
+      with subtest("ten series for each app, whatever it does"):
+          metrics = client.succeed("curl -s http://${nodes.vm.networking.primaryIPAddress}:9101/metrics")
+          assert metrics.count('app="loud"') == metrics.count('app="memory"') == 10, metrics
+
+      with subtest("limits last through a reboot"):
+          vm.succeed("sync")
+          vm.shutdown()
+          vm.start()
+          back("loud")
+          client.wait_until_succeeds("nc -z ${nodes.vm.networking.primaryIPAddress} 8444", timeout=120)
+          vm.wait_until_succeeds(f"grep -x {128 * 2**20} /sys/fs/cgroup/apps.slice/apps-u8.slice/apps-u8-a1002.slice/memory.max", timeout=60)
+          assert "precious" in get("quiet", "/note")
+    '';
+}

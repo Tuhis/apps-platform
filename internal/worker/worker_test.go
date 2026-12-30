@@ -432,7 +432,9 @@ type fakeDocker struct {
 	running string // the image
 	calls   []string
 	output  []string // with times
-	state   string   // what inspect answers, if not an app that exited with code 7
+	events  string
+	created map[string]any
+	state   string // what inspect answers, if not an app that exited with code 7
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -446,9 +448,11 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(call, "DELETE /containers/"):
 		d.running = ""
 	case call == "POST /containers/create":
-		var c struct{ Image string }
-		json.NewDecoder(r.Body).Decode(&c)
-		d.running = c.Image
+		d.created = nil
+		json.NewDecoder(r.Body).Decode(&d.created)
+		d.running = d.created["Image"].(string)
+	case call == "GET /events":
+		io.WriteString(rw, d.events)
 	case strings.HasSuffix(call, "/logs"):
 		if d.running == "" {
 			http.Error(rw, `{"message":"none"}`, 404)
@@ -501,6 +505,7 @@ func testWorker(t *testing.T, change func(*App)) (*Worker, *fakeDocker, func() s
 	os.WriteFile(quotas, nil, 0o600)
 	os.WriteFile(filepath.Join(bin, "cp"), []byte("#!/bin/sh\n[ \"$2\" = --reflink=always ] || exit 9\nexec "+cp+" -a \"$3\" \"$4\"\n"), 0o755)
 	os.WriteFile(filepath.Join(bin, "xfs_quota"), []byte("#!/bin/sh\necho \"$3\" >> "+quotas+"\n"), 0o755)
+	os.WriteFile(filepath.Join(bin, "systemctl"), []byte("#!/bin/sh\necho \"$@\" >> "+filepath.Join(dir, "systemctl")+"\n"), 0o755)
 	t.Setenv("PATH", bin)
 
 	fake := &fakeDocker{running: "one"}
@@ -527,7 +532,8 @@ func testWorker(t *testing.T, change func(*App)) (*Worker, *fakeDocker, func() s
 	}
 	w, err := New(t.Context(), &Config{AppData: dir, Scratch: dir, DockerSocket: filepath.Join(dir, "docker.sock"),
 		CaddySocket: filepath.Join(dir, "none"), CaddyConfig: filepath.Join(dir, "caddy.json"),
-		KeepVersions: 3, MaxLog: 1000, DefaultLimits: Limits{512, 1000, 1024}, MaxLimits: Limits{1024, 1000, 1024}},
+		KeepVersions: 3, MaxLog: 1000, DefaultLimits: Limits{512, 1000, 1024}, MaxLimits: Limits{1024, 1000, 1024},
+		Cgroups: filepath.Join(dir, "cgroup"), DefaultOwner: OwnerLimits{2048, 30720}, MaxOwner: OwnerLimits{4096, 40960}},
 		slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
@@ -873,7 +879,7 @@ func TestNoBuildWithoutRoom(t *testing.T) {
 func TestOldVersionIsRefusedBeforeTheUpload(t *testing.T) {
 	w, _, _ := testWorker(t, nil)
 	r := strings.NewReader("the upload")
-	if err := w.Deploy(t.Context(), "poll", 2, Limits{}, r); !isUserError(err) {
+	if err := w.Deploy(t.Context(), "poll", 2, Asked{}, r); !isUserError(err) {
 		t.Errorf("got %v", err)
 	}
 	if r.Len() != 10 {

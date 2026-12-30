@@ -101,7 +101,11 @@ type containerInfo struct {
 		Running, Paused, Restarting, OOMKilled bool
 		ExitCode                               int
 	}
-	Config struct{ Labels map[string]string }
+	Config     struct{ Labels map[string]string }
+	HostConfig struct {
+		CgroupParent     string
+		Memory, NanoCpus int64
+	}
 }
 
 func (d *docker) inspect(ctx context.Context, name string) (*containerInfo, error) {

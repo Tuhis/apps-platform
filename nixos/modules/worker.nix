@@ -31,6 +31,7 @@ let
     CaddyConfig = "/var/lib/apps-caddy/config.json";
     ResolvConf = "/etc/apps/resolv.conf";
     Runtime = "runsc";
+    Cgroups = "/sys/fs/cgroup";
     BuilderImage = "apps-builder:${builderImage.imageTag}";
 
     FirstPort = 20001;
@@ -56,6 +57,15 @@ let
       memory_mb = 2048;
       milli_cpu = 4000;
       data_mb = 10240;
+    };
+    # For all apps of one person together.
+    DefaultOwner = {
+      memory_mb = 2048;
+      disk_mb = 30720;
+    };
+    MaxOwner = {
+      memory_mb = 8192;
+      disk_mb = 61440;
     };
   }
   // cfg.settings;
@@ -95,6 +105,7 @@ in
         config.virtualisation.docker.package
         pkgs.coreutils
         pkgs.xfsprogs
+        config.systemd.package # systemctl, for the slices
       ];
       preStart = ''
         install -d -m 0700 /data/worker

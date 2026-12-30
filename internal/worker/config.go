@@ -26,6 +26,7 @@ type Config struct {
 	CaddyConfig  string // what Caddy starts from, kept in step with what it runs
 	ResolvConf   string // mounted in every container, see containers.nix
 	Runtime      string
+	Cgroups      string // where the kernel shows them, /sys/fs/cgroup
 	BuilderImage string // a tag that is already loaded
 
 	FirstPort int
@@ -44,6 +45,8 @@ type Config struct {
 	MaxSecret     int64
 	DefaultLimits Limits
 	MaxLimits     Limits
+	DefaultOwner  OwnerLimits
+	MaxOwner      OwnerLimits
 }
 
 // Limits of one app. The publisher may ask for others than the default, never
@@ -52,6 +55,29 @@ type Limits struct {
 	MemoryMB int64 `json:"memory_mb"`
 	MilliCPU int64 `json:"milli_cpu"`
 	DataMB   int64 `json:"data_mb"`
+}
+
+// OwnerLimits are for all apps of one person together.
+type OwnerLimits struct {
+	MemoryMB int64 `json:"memory_mb"`
+	DiskMB   int64 `json:"disk_mb"`
+}
+
+func (l OwnerLimits) orDefault(d OwnerLimits) OwnerLimits {
+	if l.MemoryMB == 0 {
+		l.MemoryMB = d.MemoryMB
+	}
+	if l.DiskMB == 0 {
+		l.DiskMB = d.DiskMB
+	}
+	return l
+}
+
+func (l OwnerLimits) within(max OwnerLimits) error {
+	if l.MemoryMB < 128 || l.MemoryMB > max.MemoryMB || l.DiskMB < 1 || l.DiskMB > max.DiskMB {
+		return fmt.Errorf("a person's limits are out of range (at most %d MB memory, %d MB disk)", max.MemoryMB, max.DiskMB)
+	}
+	return nil
 }
 
 type Duration struct{ time.Duration }
