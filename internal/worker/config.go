@@ -92,7 +92,8 @@ func (l Limits) orDefault(d Limits) Limits {
 }
 
 func (l Limits) within(max Limits) error {
-	// 64 MiB is about where gVisor itself stops starting.
+	// gVisor's own share comes out of the memory limit: about 15 MiB for an
+	// idle app. 64 MiB leaves something for the app.
 	if l.MemoryMB < 64 || l.MemoryMB > max.MemoryMB ||
 		l.MilliCPU < 50 || l.MilliCPU > max.MilliCPU ||
 		l.DataMB < 1 || l.DataMB > max.DataMB {
