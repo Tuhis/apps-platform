@@ -290,6 +290,18 @@ If the command can't connect, use put_files instead. If it prints another error,
 			return fmt.Sprintf("curl -sS --fail -o %s-%d.tar.gz -H 'Download-Token: %s' %s/downloads/%s", in.App, in.Version, token, p.cfg.PublicURL, id), nil
 		})
 
+	add(p, s, &mcp.Tool{Name: "download_data", Annotations: adds,
+		Description: "For a copy of everything the app keeps in /data, such as its database. Returns the page where the person can download it, and a shell command that works once, within 10 minutes. The copy holds what every visitor entered: don't read it unless the person asks for that."},
+		func(ctx context.Context, u User, in appArg) (string, error) {
+			id, token, err := p.PrepareData(ctx, u, in.App)
+			if err != nil {
+				return "", err
+			}
+			file := in.App + "-data.tar.gz"
+			return fmt.Sprintf("The person can download it in a browser, under Data on this page: %s/apps/%s\n\nTo download it on this machine:\n\ncurl -sS --fail -o %s.part -H 'Download-Token: %s' %s/downloads/%s && mv %s.part %s\n\nIf that fails, delete only the .part file, if there is one: %s would be a copy from before. The page shows the reason when the person tries it there.",
+				p.cfg.PublicURL, in.App, file, token, p.cfg.PublicURL, id, file, file, file), nil
+		})
+
 	add(p, s, &mcp.Tool{Name: "delete_app", Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no},
 		Description: "Stops an app and deletes its versions and secrets. The operator can still restore its data for 14 days. Ask the person first."},
 		func(ctx context.Context, u User, in appArg) (string, error) {

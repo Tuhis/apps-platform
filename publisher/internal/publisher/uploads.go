@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"compress/gzip"
 	"context"
 	"crypto/sha256"
 	"database/sql"
@@ -276,6 +277,68 @@ func (p *Publisher) readyUpload(ctx context.Context, q querier, app, id string) 
 	return err
 }
 
+// PrepareData returns the ID and the one-time token of a copy of an app's data.
+// In downloads, version 0 stands for the data.
+func (p *Publisher) PrepareData(ctx context.Context, u User, app string) (id, token string, err error) {
+	if _, err := hasData(ctx, p.db, u, app); err != nil {
+		return "", "", err
+	}
+	id, token, hash := newToken()
+	_, err = p.db.ExecContext(ctx, `INSERT INTO downloads (id, app, version, token, expires) VALUES (?, ?, 0, ?, ?)`, id, app, hash, time.Now().Add(ticketLife).Unix())
+	return id, token, err
+}
+
+func hasData(ctx context.Context, q querier, u User, app string) (*App, error) {
+	a, err := ownApp(ctx, q, u, app)
+	if err == nil && a.Live == 0 {
+		return nil, refuse("%s has no data yet: no version of it has run", app)
+	}
+	return a, err
+}
+
+const (
+	maxData      = 20 << 30 // more than the worker ever sends
+	dataDownload = time.Hour
+)
+
+// sendData sends a copy of an app's data, which is made while the app is
+// paused for a moment. It returns an error only if it hasn't sent anything. The
+// caller has taken a slot.
+func (p *Publisher) sendData(rw http.ResponseWriter, r *http.Request, u User, app string) error {
+	if _, err := hasData(r.Context(), p.db, u, app); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), dataDownload)
+	defer cancel()
+	// Before the copy: the record must not miss one that broke off.
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.audit(ctx, tx, u, app, "data.downloaded", "", "") }); err != nil {
+		return err
+	}
+	data, err := p.worker.data(ctx, app)
+	if err != nil {
+		return told(err)
+	}
+	defer data.Close()
+	conn := http.NewResponseController(rw)
+	conn.SetWriteDeadline(time.Now().Add(dataDownload))
+	defer conn.SetWriteDeadline(time.Time{}) // the proxy uses the connection again
+	rw.Header().Set("Content-Type", "application/gzip")
+	rw.Header().Set("Content-Disposition", fmt.Sprintf("attachment; filename=%s-data.tar.gz", app))
+	gz, _ := gzip.NewWriterLevel(rw, gzip.BestSpeed)
+	n, err := io.Copy(gz, io.LimitReader(data, maxData+1))
+	if err == nil && n > maxData {
+		err = errors.New("the worker sent too much")
+	}
+	if err == nil {
+		err = gz.Close()
+	}
+	if err != nil {
+		p.log.Warn("a data download broke off", "app", app, "err", err)
+		panic(http.ErrAbortHandler) // so that the caller sees it too
+	}
+	return nil
+}
+
 // PrepareDownload returns the ID and the one-time token of a version's source.
 func (p *Publisher) PrepareDownload(ctx context.Context, u User, app string, version int) (id, token string, err error) {
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
@@ -297,14 +360,34 @@ func (p *Publisher) PrepareDownload(ctx context.Context, u User, app string, ver
 func (p *Publisher) downloadHandler(rw http.ResponseWriter, r *http.Request) {
 	var app string
 	var version int
+	var u User
 	h := sha256.Sum256([]byte(r.Header.Get("Download-Token")))
-	err := p.db.QueryRowContext(r.Context(), `DELETE FROM downloads WHERE id = ? AND token = ? AND expires > ? RETURNING app, version`,
-		r.PathValue("id"), h[:], time.Now().Unix()).Scan(&app, &version)
+	id, now := r.PathValue("id"), time.Now().Unix()
+	err := p.db.QueryRowContext(r.Context(), `SELECT app, version, users.id, users.name FROM downloads JOIN apps ON apps.name = app JOIN users ON users.id = owner
+		WHERE downloads.id = ? AND token = ? AND expires > ?`, id, h[:], now).Scan(&app, &version, &u.ID, &u.Name)
+	if err == nil && version == 0 {
+		// Before the token is used up: this refusal says to try the same again.
+		free, err := p.takeSlot(u.ID)
+		if err != nil {
+			p.failText(rw, r, err)
+			return
+		}
+		defer free()
+	}
+	if err == nil { // only one of two at the same time gets a row back
+		err = p.db.QueryRowContext(r.Context(), `DELETE FROM downloads WHERE id = ? AND token = ? AND expires > ? RETURNING version`, id, h[:], now).Scan(&version)
+	}
 	if errors.Is(err, sql.ErrNoRows) {
 		p.failText(rw, r, refuse("this download token is wrong, used or too old. Ask for a new one"))
 		return
 	} else if err != nil {
 		p.failText(rw, r, err)
+		return
+	}
+	if version == 0 {
+		if err := p.sendData(rw, r, u, app); err != nil {
+			p.failText(rw, r, err)
+		}
 		return
 	}
 	p.sendSource(rw, r, app, version)
@@ -325,7 +408,7 @@ func (p *Publisher) sendSource(rw http.ResponseWriter, r *http.Request, app stri
 func (p *Publisher) failText(rw http.ResponseWriter, r *http.Request, err error) {
 	var u *userError
 	if errors.As(err, &u) {
-		http.Error(rw, u.text, http.StatusBadRequest)
+		http.Error(rw, strings.TrimSpace(u.text+"\n\n"+u.output), http.StatusBadRequest)
 		return
 	}
 	p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)

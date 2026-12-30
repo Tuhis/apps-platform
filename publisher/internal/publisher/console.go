@@ -93,6 +93,21 @@ func (p *Publisher) console() http.Handler {
 		p.sendSource(rw, r, app, version)
 		return nil
 	})
+	handle("GET /apps/{app}/data", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		// It pauses the app for a moment, so nothing but this console and the
+		// address bar can set it off. Friends' apps may count as the same site.
+		switch r.Header.Get("Sec-Fetch-Site") {
+		case "", "none", "same-origin":
+		default:
+			return refuse("use the link on the app's page here")
+		}
+		free, err := p.takeSlot(u.ID)
+		if err != nil {
+			return err
+		}
+		defer free()
+		return p.sendData(rw, r, u, r.PathValue("app"))
+	})
 	handle("GET /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {
 		app, name := r.PathValue("app"), r.PathValue("name")
 		if _, err := p.RequestSecret(r.Context(), u, app, name); err != nil {

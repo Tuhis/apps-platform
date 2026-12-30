@@ -26,6 +26,9 @@
 {{end}}</ul>
 <p class="soft">Changing or removing one restarts the app.</p>
 {{else}}<p class="soft">None. When the app needs one, your agent gives you a link to enter it.</p>{{end}}
+<h2>Data</h2>
+{{if .Data.Live}}<p><a href="/apps/{{$app}}/data">Download a copy</a> <span class="soft">of what the app keeps, including what its visitors entered. There are no backups.</span></p>
+{{else}}<p class="soft">None yet.</p>{{end}}
 <h2>Versions</h2>
 {{if .Data.Recent}}<ul class="rows">
 {{range .Data.Recent}}<li>{{.Version.Version}} <span class="soft">{{.State}}, {{ago .Created}}</span>{{if .Source}} <a class="end" href="/apps/{{$app}}/versions/{{.Version.Version}}/source">Source</a>{{end}}</li>
@@ -58,7 +61,7 @@
 <h2>Good to know</h2>
 <ul>
 <li>Everyone who is invited here can open your apps.</li>
-<li><strong>There are no backups.</strong> Don't keep the only copy of something in an app.</li>
+<li><strong>There are no backups.</strong> Don't keep the only copy of something in an app. An app's page here has a link to download its data.</li>
 <li>The operator can read what your apps print to their logs.</li>
 </ul>
 </main></html>{{end}}

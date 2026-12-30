@@ -93,16 +93,40 @@ func (c *workerClient) do(ctx context.Context, timeout time.Duration, method, pa
 		return errors.New("the worker's answer is too long")
 	}
 	if resp.StatusCode >= 300 {
-		var e struct{ Error, Output string }
-		if json.Unmarshal(b, &e) != nil || e.Error == "" {
-			e.Error = "the app server answered " + strconv.Itoa(resp.StatusCode)
-		}
-		return &workerError{status: resp.StatusCode, text: tail(clean(e.Error), 1000), output: tail(clean(e.Output), maxKeptLog)}
+		return answered(resp.StatusCode, b)
 	}
 	if answer == nil {
 		return nil
 	}
 	return json.Unmarshal(b, answer)
+}
+
+// data returns the app's data as a tar. It breaks off with an error if the
+// worker's end does. What is in it is up to the app.
+func (c *workerClient) data(ctx context.Context, app string) (io.ReadCloser, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.base+"/v1/apps"+appPath(app)+"/data", nil)
+	if err != nil {
+		return nil, err
+	}
+	resp, err := c.http.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, maxAnswer))
+		return nil, answered(resp.StatusCode, b)
+	}
+	return resp.Body, nil
+}
+
+// answered makes an error of a refusal.
+func answered(status int, body []byte) error {
+	var e struct{ Error, Output string }
+	if json.Unmarshal(body, &e) != nil || e.Error == "" {
+		e.Error = "the app server answered " + strconv.Itoa(status)
+	}
+	return &workerError{status: status, text: tail(clean(e.Error), 1000), output: tail(clean(e.Output), maxKeptLog)}
 }
 
 func appPath(app string) string { return "/" + url.PathEscape(app) }

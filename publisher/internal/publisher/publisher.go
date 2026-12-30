@@ -131,8 +131,8 @@ func (p *Publisher) lock(app string) (unlock func(), err error) {
 	}, nil
 }
 
-// takeSlot limits how many uploads are read at the same time, of one user and
-// of all. Each may be large, and may arrive slowly.
+// takeSlot limits how many uploads and data downloads run at the same time, of
+// one user and of all. Each may be large, and slow.
 func (p *Publisher) takeSlot(user string) (free func(), err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -141,7 +141,7 @@ func (p *Publisher) takeSlot(user string) (free func(), err error) {
 		all += n
 	}
 	if p.receiving[user] >= 2 || all >= 8 {
-		return nil, refuse("too many uploads at the same time. Try the same again in a minute")
+		return nil, refuse("too many uploads and downloads at the same time. Try the same again in a minute")
 	}
 	p.receiving[user]++
 	return func() {
