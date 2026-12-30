@@ -15,6 +15,8 @@ let
       }
     ];
     locations."/".return = "200 '${text}'";
+    # Fills several packets.
+    locations."/large".root = pkgs.writeTextDir "large" (lib.concatStrings (lib.replicate 1000 text));
   };
   webServer = text: {
     services.nginx = {
@@ -103,6 +105,10 @@ in
   nodes.internet = lib.mkMerge [
     (webServer "public")
     {
+      environment.systemPackages = [
+        pkgs.ethtool
+        pkgs.nftables
+      ];
       networking.interfaces.eth1.ipv4.addresses = [
         {
           address = internet;
@@ -177,6 +183,24 @@ in
       with subtest("an app reaches the web and DNS"):
           assert "public" in vm.succeed(in_app("wget -q -O - http://${internet}/"))
           assert "public" in vm.succeed(in_app("wget -q -O - http://example.com/"))
+
+      # The VM's uplink carries smaller packets than Docker's networks do. Many
+      # servers never learn that theirs were too large, so the app's connection
+      # must ask for small ones from the start.
+      with subtest("an app gets large answers over an uplink with a smaller MTU"):
+          internet.succeed(
+              "ethtool -K eth1 tso off gso off",
+              "nft add table ip small",
+              "nft 'add chain ip small out { type filter hook output priority 0; }'",
+              "nft add rule ip small out oifname eth1 ip length gt 1400 drop",
+          )
+          vm.succeed("ip link set eth1 mtu 1400")
+          # Control: a client that asks for full-sized packets gets nothing.
+          lan.succeed("curl -sf -m 4 http://${nodes.internet.networking.primaryIPAddress}/ | grep public")
+          lan.fail("curl -sf -m 4 -o /dev/null http://${nodes.internet.networking.primaryIPAddress}/large")
+          vm.succeed(in_app("wget -q -O /dev/null http://${internet}/large"))
+          vm.succeed("ip link set eth1 mtu 1500")
+          internet.succeed("nft delete table ip small")
 
       with subtest("an app reaches no other port on the internet"):
           vm.fail(in_app(port("${internet}", 8000)))

@@ -49,6 +49,15 @@
           counter drop
         }
 
+        # The uplink's MTU is smaller than Docker's 1500. A server is told that a
+        # packet was too large with an ICMP message, which many never get: the
+        # connection opens and then hangs. So a container's connections ask for
+        # packets that fit. This accepts nothing: the chain below still decides.
+        chain mss {
+          type filter hook forward priority mangle; policy accept;
+          oifname { "en*", "eth*" } tcp flags syn tcp option maxseg size set rt mtu
+        }
+
         # Through the VM: from a container to the uplink, and nothing else.
         chain forward {
           type filter hook forward priority filter - 10; policy drop;
