@@ -342,6 +342,8 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 			s.State = neverDeployed
 		case workerErr != nil:
 			s.State = workerAway
+		case !ok && s.Live == 0: // it first hears of an app when it gets the first version
+			s.State = neverWorked
 		case !ok:
 			s.State = notOnWorker
 		case s.Use != nil && s.Use.Crashed:

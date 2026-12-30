@@ -229,6 +229,23 @@ func TestNewListOfApps(t *testing.T) {
 	has(t, text, "-annas", "-stopped")
 }
 
+// The worker first hears of an app when it gets its first version.
+func TestNewListBeforeTheAppServerKnowsAnApp(t *testing.T) {
+	e := setup(t)
+	e.p.cfg.NewConsole, e.p.wait, e.worker.byTurns = "everyone", 0, true
+	for _, app := range []string{"first", "second"} {
+		e.must(anna, "create_app", args{"name": app})
+		e.ask(anna, app)
+		e.waitForLine("first 1")
+	}
+	_, text := e.browse(anna, "GET", "/", nil, nil)
+	has(t, text, "Both apps are on their way.", "Version 1 waits for its turn", "-and it should be", "-Not on the app server")
+
+	e.p.db.Exec(`UPDATE versions SET state = 'failed' WHERE app = 'second'`)
+	_, text = e.browse(anna, "GET", "/", nil, nil)
+	has(t, text, "has no version that works yet", "No version has worked yet", "-and it should be")
+}
+
 func TestNewListWithoutTheAppServer(t *testing.T) {
 	e := setup(t)
 	e.p.cfg.NewConsole = "everyone"
