@@ -533,7 +533,7 @@ func testWorker(t *testing.T, change func(*App)) (*Worker, *fakeDocker, func() s
 	w, err := New(t.Context(), &Config{AppData: dir, Scratch: dir, DockerSocket: filepath.Join(dir, "docker.sock"),
 		CaddySocket: filepath.Join(dir, "none"), CaddyConfig: filepath.Join(dir, "caddy.json"),
 		KeepVersions: 3, MaxLog: 1000, DefaultLimits: Limits{512, 1000, 1024}, MaxLimits: Limits{1024, 1000, 1024},
-		Cgroups: filepath.Join(dir, "cgroup"), DefaultOwner: OwnerLimits{2048, 30720}, MaxOwner: OwnerLimits{4096, 40960}},
+		Cgroups: filepath.Join(dir, "cgroup"), Promise: 128 << 20, DefaultOwner: OwnerLimits{2048, 30720}, MaxOwner: OwnerLimits{4096, 40960}},
 		slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)

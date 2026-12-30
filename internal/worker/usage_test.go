@@ -70,7 +70,7 @@ func TestEventsNameTheLimitThatWasHit(t *testing.T) {
 				quotaReport(t, w, test.used)
 			}
 			if test.exit != "" {
-				fake.events = fmt.Sprintf(`{"Action":"die","timeNano":%d,"Actor":{"ID":"a","Attributes":{"name":"app-poll","exitCode":%q}}}`,
+				fake.events = fmt.Sprintf(`{"Action":"die","timeNano":%d,"Actor":{"ID":"a","Attributes":{"name":"app-poll","apps.version":"1","exitCode":%q}}}`,
 					time.Now().UnixNano(), test.exit)
 			}
 			for range 2 { // each only once
@@ -101,12 +101,12 @@ func TestWhatTheWorkerStoppedDidNotCrash(t *testing.T) {
 	w, fake, _ := testWorker(t, nil)
 	since := time.Unix(1000, 0)
 	event := func(action, id string, sec int64) string {
-		return fmt.Sprintf(`{"Action":%q,"timeNano":%d,"Actor":{"ID":%q,"Attributes":{"name":"app-poll","exitCode":"1"}}}`, action, sec*1e9, id)
+		return fmt.Sprintf(`{"Action":%q,"timeNano":%d,"Actor":{"ID":%q,"Attributes":{"name":"app-poll","apps.version":"1","exitCode":"1"}}}`, action, sec*1e9, id)
 	}
 	// The signal came before the last look, the end after it.
 	fake.events = event("die", "old", 990) + event("kill", "stopped", 995) + event("die", "stopped", 1001) + event("die", "crashed", 1002)
 	exits, err := w.docker.exits(t.Context(), since, time.Unix(1015, 0))
-	if err != nil || !reflect.DeepEqual(exits, map[string][]int64{"app-poll": {1}}) {
+	if err != nil || !reflect.DeepEqual(exits, map[string][]exit{"app-poll": {{1, "1"}}}) {
 		t.Errorf("exits are %v, %v", exits, err)
 	}
 }
@@ -179,7 +179,7 @@ func TestLimitsChangeWithoutARestart(t *testing.T) {
 		t.Errorf("quotas were %s", quotas())
 	}
 	units, _ := os.ReadFile(filepath.Join(w.cfg.AppData, "systemctl"))
-	if !strings.Contains(string(units), "apps-u7-a1001.slice MemoryMax=1000M") {
+	if !strings.Contains(string(units), "MemoryMax=1000M") {
 		t.Errorf("slices: %s", units)
 	}
 	if !strings.Contains(calls, "POST /containers/app-poll/update") || strings.Contains(calls, "/stop") || strings.Contains(calls, "create") {

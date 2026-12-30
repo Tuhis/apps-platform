@@ -49,6 +49,8 @@ func serve() {
 	order("/note", func(*http.Request) any { b, _ := os.ReadFile("/data/note"); return string(b) })
 	order("/keep", func(r *http.Request) any { return os.WriteFile("/data/note", []byte(r.FormValue("text")), 0o600) })
 
+	order("/doom", func(*http.Request) any { os.WriteFile("/data/die", nil, 0o600); os.Exit(4); return nil })
+
 	order("/burn", func(r *http.Request) any { // n threads, for s seconds
 		s, _ := strconv.Atoi(r.FormValue("s"))
 		for range n(r) {

@@ -28,6 +28,9 @@ func (w *Worker) caddyConfig(apps []App) m {
 	}}}}
 	for _, a := range apps {
 		handle := page(503, "This app is stopped.")
+		if a.Crashed {
+			handle = page(503, "This app kept crashing, so it was stopped. Its author has to look at it and start it again.")
+		}
 		if a.Current == 0 {
 			handle = page(503, "This app has not been published yet.")
 		} else if !a.Stopped {

@@ -46,6 +46,9 @@ let
     BuildDisk = 8192 * mib;
     BuildMemory = 4096 * mib;
     BuildCPUs = 4;
+    # The VM's memory less this and BuildMemory is for apps.
+    SystemMemory = 2048 * mib;
+    Promise = 128 * mib;
     MaxLog = 64 * 1024;
     MaxSecret = 32 * 1024;
     DefaultLimits = {

@@ -12,6 +12,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -121,10 +122,16 @@ func (w *Worker) Handler() http.Handler {
 			}
 			lines = n
 		}
-		if _, err := w.entry(r.PathValue("app")); err != nil {
+		e, err := w.entry(r.PathValue("app"))
+		if err != nil {
 			return nil, err
 		}
 		out, err := w.docker.logs(r.Context(), containerName(r.PathValue("app")), lines, w.cfg.MaxLog)
+		if isStatus(err, http.StatusNotFound) && w.get(e).Crashed {
+			b, err := os.ReadFile(w.lastLog(r.PathValue("app")))
+			all := strings.SplitAfter(strings.TrimSuffix(string(b), "\n"), "\n")
+			return m{"log": strings.Join(all[max(0, len(all)-lines):], "")}, err
+		}
 		if isStatus(err, http.StatusNotFound) {
 			return nil, refuse(http.StatusConflict, "the app is not running")
 		}

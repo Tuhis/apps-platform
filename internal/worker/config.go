@@ -40,6 +40,8 @@ type Config struct {
 	MaxImage      int64
 	BuildDisk     int64
 	BuildMemory   int64
+	SystemMemory  int64 // kept from apps and builds
+	Promise       int64 // memory that each app can count on
 	BuildCPUs     float64
 	MaxLog        int64
 	MaxSecret     int64

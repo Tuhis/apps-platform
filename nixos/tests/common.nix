@@ -49,6 +49,7 @@ in
       BuildTimeout = "60s";
       BuildDisk = 512 * 1024 * 1024;
       BuildMemory = 1024 * 1024 * 1024;
+      SystemMemory = 1024 * 1024 * 1024;
     };
     networking.interfaces.eth1.ipv4.addresses = [
       {

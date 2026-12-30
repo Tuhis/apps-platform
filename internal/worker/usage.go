@@ -38,6 +38,7 @@ type Event struct {
 // history is what outlives the worker, in a file beside the app's state.
 type history struct {
 	Events []Event        `json:"events"`
+	Deaths []int64        `json:"deaths"` // of the last hour
 	Counts map[string]int `json:"counts"` // events by kind, for the metrics
 	Slice  string         `json:"slice"`  // whose counters these are
 	Seen   counters       `json:"seen"`
@@ -101,20 +102,32 @@ func (w *Worker) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	for _, a := range w.appStates() {
+	apps, ooms := w.appStates(), map[string]int64{}
+	for _, a := range apps {
+		ooms[a.group()] = w.ooms(&a)
+	}
+	w.mu.Lock()
+	if w.oomSeen == nil { // what happened before the worker started
+		w.oomSeen = ooms
+	}
+	w.mu.Unlock()
+	for _, a := range apps {
 		e, err := w.entry(a.Name)
 		if err != nil {
 			continue
 		}
-		w.lookAt(e, &a, used, exits[containerName(a.Name)], now)
+		w.score(&a, w.lookAt(e, &a, used, exits[containerName(a.Name)], now))
+		if w.crashing(e) {
+			w.giveUp(ctx, e)
+		}
 	}
 	w.mu.Lock()
-	w.looked = now
+	w.looked, w.oomSeen = now, ooms
 	w.mu.Unlock()
 	return nil
 }
 
-func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []int64, now time.Time) {
+func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, now time.Time) (memory int64) {
 	dir := w.sliceDir(a)
 	limits := a.limits(w.cfg.DefaultLimits)
 	fresh := counters{
@@ -122,7 +135,8 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []int64, now
 		Kill: field(filepath.Join(dir, "memory.events"), "oom_kill"),
 		PIDs: field(filepath.Join(dir, "pids.events"), "max"),
 	}
-	memory := memoryOf(dir)
+	groupOOMs := w.ooms(a) // after the app's own counters, or a kill between them is the server's
+	memory = memoryOf(dir)
 	cpu := float64(field(filepath.Join(dir, "cpu.stat"), "usage_usec")) / 1e6
 	held := stalled(filepath.Join(dir, "cpu.pressure"), "full")
 	waited := stalled(filepath.Join(dir, "io.pressure"), "some")
@@ -140,6 +154,8 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []int64, now
 	case kill && own:
 		u.add(now, "memory", limits.MemoryMB)
 		memory = limits.MemoryMB << 20 // nobody looked at that moment
+	case kill && a.Owner != 0 && groupOOMs > w.oomSeen[a.group()]:
+		u.add(now, "owner_memory", w.owners[a.Owner].orDefault(w.cfg.DefaultOwner).MemoryMB)
 	case kill:
 		u.add(now, "server_memory", 0)
 	}
@@ -149,11 +165,18 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []int64, now
 	if kill || pids {
 		u.explained = now
 	}
-	for _, code := range exits {
+	for _, x := range exits {
+		if x.version != strconv.Itoa(a.Current) {
+			continue // it never got to run: its deployment says why
+		}
+		u.Deaths = append(u.Deaths, now.Unix())
 		// Docker may tell of the end only by the next look.
 		if u.explained.IsZero() || now.Sub(u.explained) > 2*lookEvery {
-			u.add(now, "exited", code)
+			u.add(now, "exited", x.code)
 		}
+	}
+	for len(u.Deaths) > 0 && u.Deaths[0] <= now.Add(-time.Hour).Unix() {
+		u.Deaths = u.Deaths[1:]
 	}
 	u.data, u.copies = used[a.Project], used[copiesTop+a.Project]
 	if limit := limits.DataMB << 20; u.data >= limit-limit/200 && !u.Full {
@@ -179,6 +202,18 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []int64, now
 			w.log.Warn("keeping an app's events", "app", a.Name, "err", err)
 		}
 	}
+	return memory
+}
+
+// ooms counts how often each person's apps reached their own ceiling.
+func (w *Worker) ooms(a *App) int64 {
+	return field(filepath.Join(w.groupDir(a), "memory.events.local"), "oom")
+}
+
+func (w *Worker) crashing(e *entry) bool {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return len(e.use.Deaths) >= maxDeaths && !e.app.Stopped
 }
 
 func (u *watched) add(now time.Time, kind string, value int64) {
@@ -225,7 +260,7 @@ type report struct {
 }
 
 // enforced are the limits that hold today.
-var enforced = []string{"memory", "cpu", "pids", "data"}
+var enforced = []string{"memory", "cpu", "pids", "data", "owner_memory", "server_memory", "crashes"}
 
 func (w *Worker) report() (*report, error) {
 	w.mu.Lock()
@@ -349,7 +384,7 @@ func field(file, name string) int64 {
 // memory only for as long as there is room.
 func memoryOf(dir string) int64 {
 	stat := filepath.Join(dir, "memory.stat")
-	return max(0, number64(filepath.Join(dir, "memory.current"))-field(stat, "active_file")-field(stat, "inactive_file"))
+	return max(0, number64(filepath.Join(dir, "memory.current"))-field(stat, "active_file")-field(stat, "inactive_file")-field(stat, "slab_reclaimable"))
 }
 
 // number64 is 0 for "max" and for a file that isn't there.
@@ -393,10 +428,15 @@ func quotaUse(ctx context.Context, disk string) (map[int]int64, error) {
 	return used, nil
 }
 
-// exits returns the exit codes of containers that ended by themselves or were
+type exit struct {
+	code    int64
+	version string
+}
+
+// exits returns the ends of containers that ended by themselves or were
 // ended by the kernel, by name. Docker tells of the signals it sends: what ends
 // after one of them, the worker stopped.
-func (d *docker) exits(ctx context.Context, since, until time.Time) (map[string][]int64, error) {
+func (d *docker) exits(ctx context.Context, since, until time.Time) (map[string][]exit, error) {
 	early := since.Add(-time.Minute) // a stop may take 10 s
 	q := url.Values{"since": {stamp(early)}, "until": {stamp(until)}, "filters": {`{"type":["container"],"event":["die","kill"]}`}}
 	res, err := d.do(ctx, http.MethodGet, "/events?"+q.Encode(), nil, "")
@@ -404,7 +444,7 @@ func (d *docker) exits(ctx context.Context, since, until time.Time) (map[string]
 		return nil, err
 	}
 	defer res.Body.Close()
-	exits, stopped := map[string][]int64{}, map[string]bool{}
+	exits, stopped := map[string][]exit{}, map[string]bool{}
 	dec := json.NewDecoder(res.Body)
 	for {
 		var e struct {
@@ -426,7 +466,7 @@ func (d *docker) exits(ctx context.Context, since, until time.Time) (map[string]
 			stopped[e.Actor.ID] = true
 		case !stopped[e.Actor.ID] && e.TimeNano > since.UnixNano() && e.TimeNano <= until.UnixNano():
 			code, _ := strconv.ParseInt(e.Actor.Attributes["exitCode"], 10, 64)
-			exits[name] = append(exits[name], code)
+			exits[name] = append(exits[name], exit{code, e.Actor.Attributes["apps.version"]})
 		}
 	}
 }

@@ -123,6 +123,122 @@ in
           metrics = client.succeed("curl -s http://${nodes.vm.networking.primaryIPAddress}:9101/metrics")
           assert metrics.count('app="loud"') == metrics.count('app="memory"') == 10, metrics
 
+      def probe(app, path="/cpu", seconds=8):
+          out = client.succeed(f"load probe http://${nodes.vm.networking.primaryIPAddress}:8080{path} {app}.apps.tuhis.fi {seconds}")
+          print(app, path, out)
+          return json.loads(out)
+
+      def compare(what, load, unlimit, limit, path="/cpu"):
+          """The quiet app alone, beside the load, and beside it without the limit."""
+          alone = probe("quiet", path)
+          load()
+          time.sleep(2)
+          beside = probe("quiet", path)
+          unlimit()
+          load()
+          time.sleep(2)
+          control = probe("quiet", path)
+          limit()
+          print(f"RESULT {what}: alone {alone}, beside it {beside}, without the limit {control}")
+          assert beside["failed"] == 0 and beside["p95"] <= 3 * alone["p95"], (alone, beside)
+          assert control["failed"] > 0 or control["p95"] >= 1.5 * beside["p95"], (beside, control)
+
+      def running():
+          return vm.succeed("systemctl show -p Id -p NRestarts -p ActiveEnterTimestamp docker sshd apps-caddy apps-worker")
+
+      crew = [f"crew{i}" for i in range(5)]
+      with subtest("one person's apps share their memory, and only one of theirs is ended"):
+          for i, name in enumerate(crew):
+              deploy(name, 1, "${app}", "?owner=40&owner_memory_mb=512")
+          usage()
+          for name in crew[:3]:
+              order(name, "/hold?n=60")  # within what they are promised
+          same = [container(a) for a in crew[:3]] + [container("quiet")]
+          before = {a["name"]: a["events"] for a in usage()["apps"]}
+          # From below its promise to its limit, as fast as it can.
+          order("crew4", "/hold?n=400")
+          time.sleep(3)
+          back("crew4")
+          assert set(kinds("crew4")) == {"owner_memory"}, of(usage(), "crew4")
+          after = {a["name"]: a["events"] for a in usage()["apps"]}
+          assert {k: v for k, v in after.items() if k != "crew4"} == {k: v for k, v in before.items() if k != "crew4"}, after
+          assert same == [container(a) for a in crew[:3]] + [container("quiet")]
+          vm.succeed("journalctl -u apps-worker | grep 'ending an app' | grep crew4")
+          # The control: without the group's limits nobody is ended.
+          vm.succeed("systemctl set-property --runtime apps-u40.slice MemoryHigh=infinity MemoryMax=infinity")
+          count = len(of(usage(), "crew4")["events"])
+          order("crew4", "/hold?n=400")
+          assert get("crew4") == "ok
+" and len(of(usage(), "crew4")["events"]) == count
+          vm.succeed("docker restart app-crew4")
+          back("crew4")
+          limits("crew4", owner=40, owner_limits={"memory_mb": 512})
+          vm.wait_until_succeeds(f"grep -x {512 * 2**20} /sys/fs/cgroup/apps.slice/apps-u40.slice/memory.high", timeout=90)
+
+      with subtest("all apps together stop neither the system nor a build"):
+          before = running()
+          hogs = [f"hog{i}" for i in range(4)]
+          for i, name in enumerate(hogs):
+              deploy(name, 1, "${app}", f"?owner={50 + i}")
+          quiet = container("quiet")
+          usage()
+          api("PUT", "/apps/hog0/deployments/2?owner=50", "@${app}", expect=202)
+          for name in hogs[1:]:
+              order(name, "/hold?n=440")
+          order("loud", "/exit?n=0")
+          back("loud")
+          limits("loud", owner=8, limits={"memory_mb": 1024})
+          order("loud", "/hold?n=900")
+          time.sleep(3)
+          assert wait("hog0", 2)["state"] == "live"
+          found = {a: kinds(a) for a in hogs + ["loud", "quiet"] + crew[:3]}
+          print(found)
+          ended = [a for a, k in found.items() if "server_memory" in k]
+          assert ended and set(ended) <= set(hogs + ["loud"]), found
+          assert container("quiet") == quiet and found["quiet"] == []
+          assert running() == before
+          for name in hogs + ["loud"]:
+              api("DELETE" if name in hogs else "POST", f"/apps/{name}" + ("" if name in hogs else "/stop"))
+
+      with subtest("a person with five busy apps gets no more CPU than a person with one"):
+          def busy(app):
+              return int(vm.succeed(f"awk '/usage_usec/ {{print $2}}' /sys/fs/cgroup/apps.slice/apps-u{app}.slice/cpu.stat"))
+          limits("memory", owner=20, limits={"milli_cpu": 4000})
+          order("memory", "/burn?n=4&s=20")
+          for name in crew:
+              order(name, "/burn?n=4&s=20")
+          time.sleep(2)
+          begin = [busy(20), busy(40)]
+          time.sleep(8)
+          one, five = [b - a for a, b in zip(begin, [busy(20), busy(40)])]
+          print(f"RESULT CPU of one app {one}, of five {five}")
+          assert 0.6 < one / five < 1.7, (one, five)
+          time.sleep(12)
+          assert of(usage(), "crew0")["held_back"] > 0
+
+      with subtest("the quiet app doesn't notice them"):
+          def unlimit():
+              vm.succeed("systemctl set-property --runtime apps-u40.slice CPUWeight=10000")
+              for d in vm.succeed("ls -d /sys/fs/cgroup/apps.slice/apps-u40.slice/apps-*").split():
+                  vm.succeed(f"systemctl set-property --runtime {d.split('/')[-1]} CPUQuota=")
+              for name in crew:
+                  vm.succeed(f"docker update --cpus 4 app-{name}")
+          def limit():
+              limits("crew0", owner=40, owner_limits={"memory_mb": 512})
+              vm.succeed("systemctl set-property --runtime apps-u40.slice CPUWeight=100")
+          compare("CPU", lambda: [order(a, "/burn?n=4&s=13") for a in crew], unlimit, limit)
+
+      with subtest("an app that keeps dying is stopped, and its visitors are told"):
+          order("mistake", "/doom")
+          for _ in range(300):
+              if of(api("GET", "/usage"), "mistake")["crashed"]:
+                  break
+              time.sleep(1)
+          assert kinds("mistake")[-1] == "crashes"
+          assert "kept crashing" in get("mistake")
+          assert "dying, as told" in api("GET", "/apps/mistake/logs")["log"]
+          vm.fail("docker container inspect app-mistake")
+
       with subtest("limits last through a reboot"):
           vm.succeed("sync")
           vm.shutdown()
@@ -131,5 +247,9 @@ in
           client.wait_until_succeeds("nc -z ${nodes.vm.networking.primaryIPAddress} 8444", timeout=120)
           vm.wait_until_succeeds(f"grep -x {128 * 2**20} /sys/fs/cgroup/apps.slice/apps-u8.slice/apps-u8-a1002.slice/memory.max", timeout=60)
           assert "precious" in get("quiet", "/note")
+          assert "kept crashing" in get("mistake")
+          vm.succeed("rm /appdata/apps/mistake/data/die")
+          api("POST", "/apps/mistake/start")
+          assert get("mistake") == "ok\n" and not of(usage(), "mistake")["crashed"]
     '';
 }

@@ -40,7 +40,15 @@ func (w *Worker) sliceDir(a *App) string { return filepath.Join(w.groupDir(a), a
 // confine makes the app's slice and sets its limits. They hold at once, also for
 // a container that runs in it. They are lost with a reboot, like the slice.
 func (w *Worker) confine(ctx context.Context, a *App, l Limits) error {
-	return w.slice(ctx, a.slice(),
+	low, high, ceiling := w.groupLimits(a)
+	group := []string{"CPUWeight=100", fmt.Sprintf("MemoryLow=%d", low)}
+	if ceiling > 0 {
+		group = append(group, fmt.Sprintf("MemoryHigh=%d", high), fmt.Sprintf("MemoryMax=%d", ceiling))
+	}
+	if err := w.slice(ctx, a.group()+".slice", group...); err != nil {
+		return err
+	}
+	return w.slice(ctx, a.slice(), "CPUWeight=100", fmt.Sprintf("MemoryLow=%d", w.cfg.Promise),
 		fmt.Sprintf("MemoryMax=%dM", l.MemoryMB), "MemorySwapMax=0",
 		fmt.Sprintf("CPUQuota=%.1f%%", float64(l.MilliCPU)/10),
 		fmt.Sprintf("TasksMax=%d", maxPIDs), "IOAccounting=yes")
@@ -80,6 +88,14 @@ func (w *Worker) SetLimits(ctx context.Context, name string, asked Asked) error 
 		old, next := a.limits(w.cfg.DefaultLimits), asked.Limits.orDefault(w.cfg.DefaultLimits)
 		if used := memoryOf(w.sliceDir(&a)); next.MemoryMB < old.MemoryMB && next.MemoryMB<<20 < used {
 			return refuse(http.StatusConflict, "the app uses %d MB of memory now, so a limit of %d MB would end it", used>>20, next.MemoryMB)
+		}
+		if asked.Owner != 0 {
+			to := App{Owner: asked.Owner}
+			_, now, _ := w.groupLimits(&to)
+			most := asked.OwnerLimits.orDefault(w.cfg.DefaultOwner).MemoryMB
+			if used := memoryOf(w.groupDir(&to)); most<<20 < now && most<<20 < used {
+				return refuse(http.StatusConflict, "the person's apps use %d MB of memory now, so a limit of %d MB would end one", used>>20, most)
+			}
 		}
 		w.mu.Lock()
 		err := w.setOwner(asked)
@@ -140,8 +156,13 @@ func (w *Worker) dropSlice(ctx context.Context, a *App) {
 	}
 }
 
-// confined says whether the app's slice has these limits. A reboot loses them.
+// confined says whether the slices of the app and its owner have their limits. A
+// reboot loses them, and the owner's change with their apps.
 func (w *Worker) confined(a *App, l Limits) bool {
+	low, high, _ := w.groupLimits(a)
+	if number64(filepath.Join(w.groupDir(a), "memory.low")) != low || number64(filepath.Join(w.groupDir(a), "memory.high")) != high {
+		return false
+	}
 	cpu, _ := os.ReadFile(filepath.Join(w.sliceDir(a), "cpu.max"))
 	return number64(filepath.Join(w.sliceDir(a), "memory.max")) == l.MemoryMB<<20 &&
 		string(cpu) == fmt.Sprintf("%d 100000\n", l.MilliCPU*100)

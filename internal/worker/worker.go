@@ -22,12 +22,14 @@ type Worker struct {
 	cfg    *Config
 	docker *docker
 	log    *slog.Logger
+	memory int64 // the VM's
 
 	mu       sync.Mutex // guards what follows, and every App and Deployment
 	apps     map[string]*entry
 	counters map[string]int
 	owners   map[int]OwnerLimits // as told, 0 for a default
 	looked   time.Time           // when use was last read
+	oomSeen  map[string]int64    // by person's group
 
 	routeMu sync.Mutex
 	builds  sync.Mutex // one at a time
@@ -89,6 +91,10 @@ var errNoApp = refuse(http.StatusNotFound, "no such app")
 
 func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
 	w := &Worker{cfg: cfg, docker: newDocker(cfg.DockerSocket), log: log, apps: map[string]*entry{}, counters: map[string]int{}, owners: map[int]OwnerLimits{}}
+	var err error
+	if w.memory, err = totalMemory(); err != nil {
+		return nil, err
+	}
 	for _, dir := range []string{"apps", "trash", "tmp"} {
 		if err := os.MkdirAll(filepath.Join(cfg.AppData, dir), 0o700); err != nil {
 			return nil, err
@@ -130,6 +136,9 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
 // Recover brings the containers in line with the stored state. One app's
 // trouble doesn't keep the others down.
 func (w *Worker) Recover(ctx context.Context) {
+	if err := w.divide(ctx); err != nil {
+		w.log.Error("dividing the VM's memory", "err", err)
+	}
 	if err := w.route(ctx); err != nil {
 		w.log.Error("routing", "err", err)
 	}
@@ -353,6 +362,9 @@ func (w *Worker) accept(ctx context.Context, name string, version int, asked Ask
 		return nil, nil, err
 	}
 	if e == nil {
+		if err := w.roomForOne(); err != nil {
+			return nil, nil, err
+		}
 		port, err := w.freePort()
 		if err != nil {
 			return nil, nil, err
@@ -516,7 +528,7 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 	}()
 	if err == nil {
 		err = w.update(e, func(a *App) {
-			a.Current, a.Stopped, a.Pending = version, false, nil
+			a.Current, a.Stopped, a.Crashed, a.Pending = version, false, false, nil
 			v := *a.Versions[version]
 			if !v.Live && v.Set != nil {
 				a.Set = v.Set
@@ -526,6 +538,7 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		})
 	}
 	if err == nil {
+		w.forgive(e)
 		// The version runs either way, and housekeeping tries again.
 		if err := w.route(ctx); err != nil {
 			w.log.Error("routing", "err", err)
@@ -745,7 +758,7 @@ func (w *Worker) Rollback(ctx context.Context, name string, version int) (output
 
 func (w *Worker) Stop(ctx context.Context, name string) error {
 	err := w.lockedAsItIs(name, func(e *entry, a App) error {
-		if err := w.update(e, func(a *App) { a.Stopped = true }); err != nil {
+		if err := w.update(e, func(a *App) { a.Stopped, a.Crashed = true, false }); err != nil {
 			return err
 		}
 		if err := w.docker.stop(ctx, containerName(name)); err != nil {
@@ -764,9 +777,10 @@ func (w *Worker) Start(ctx context.Context, name string) error {
 		if err := w.start(ctx, a, a.Current); err != nil {
 			return err
 		}
-		if err := w.update(e, func(a *App) { a.Stopped = false }); err != nil {
+		if err := w.update(e, func(a *App) { a.Stopped, a.Crashed = false, false }); err != nil {
 			return err
 		}
+		w.forgive(e)
 		return w.waitReady(ctx, a)
 	})
 	return errors.Join(err, w.route(ctx))

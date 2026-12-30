@@ -110,7 +110,7 @@ func (w *Worker) buildArgs(work string) []string {
 		"--name", buildContainer, "--network", buildContainer,
 		"--runtime", w.cfg.Runtime,
 		"--read-only", "--tmpfs", "/tmp:size=64m", "--tmpfs", "/run:size=64m",
-		"--memory", fmt.Sprint(w.cfg.BuildMemory), "--memory-swap", fmt.Sprint(w.cfg.BuildMemory),
+		"--cgroup-parent", buildsSlice, "--memory", fmt.Sprint(w.cfg.BuildMemory), "--memory-swap", fmt.Sprint(w.cfg.BuildMemory),
 		"--cpus", fmt.Sprint(w.cfg.BuildCPUs), "--pids-limit", "4096",
 		"--log-driver", "none",
 		"--volume", w.cfg.ResolvConf + ":/etc/resolv.conf:ro",
