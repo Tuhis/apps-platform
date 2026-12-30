@@ -19,7 +19,7 @@ change on the private side".
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). Its questions are answered, not started |
-| R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
+| R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). Its questions are answered, not started |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
@@ -104,24 +104,24 @@ are answered.
 
 ## R3 — Creators invite viewers
 
-**Goal**: a creator invites someone new to their app, and that person gets from
-the invitation to the open app without the operator's help.
+**Goal**: a creator invites someone new to their app with a link, and that person
+gets from it to the open app without the operator's help, also without an account.
 
 **Why**: the operator creates every account by hand today, so sharing an app
 with someone new waits for them.
 
-**Design**: not designed yet. To settle:
-
-- How an invitation travels: a link that the creator passes on, or an email.
-- Its limits: how long it is valid, how often it can be used, and how many a
-  creator can have open.
-- What the operator sees, and how they or the creator take it back.
-
-An invitation makes viewers only, never creators.
+**Design**: [`docs/03-invite-links.md`](docs/03-invite-links.md). An app has at
+most one link. Whoever opens it becomes a viewer and a guest of the app, until the
+author ends the link or the app has 40 guests. Someone new gets an account from a
+small program of ours, which can't touch the accounts that it didn't make. Agents can make
+links too. A link never makes creators.
 
 **Order**: Needs R1 and R2, and a change on the private side.
 
-**Status**: 💡 proposed 2026-12-30.
+**Acceptance**: [IL1 to IL3](docs/03-invite-links.md#chunks).
+
+**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD4,
+are answered.
 
 ## R4 — A new console
 
