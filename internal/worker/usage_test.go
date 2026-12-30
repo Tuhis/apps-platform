@@ -97,6 +97,20 @@ func TestEventsNameTheLimitThatWasHit(t *testing.T) {
 	}
 }
 
+// XFS sets space aside for a file that grows, and counts it as used.
+func TestSpaceSetAsideIsNotFull(t *testing.T) {
+	w, _, _ := testWorker(t, nil)
+	quotaReport(t, w, "#1001 512000 0 512000 00 [--------]")
+	script := "#!/bin/sh\n[ \"$2\" = 'prealloc -s -p 1001' ] || exit 9\necho '#!/bin/sh\necho \"#1001 400000 0 512000 00 [--------]\"' > " + filepath.Join(w.cfg.AppData, "bin/xfs_quota") + "\n"
+	os.WriteFile(filepath.Join(w.cfg.AppData, "bin/xfs_spaceman"), []byte(script), 0o755)
+	if err := w.look(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if got := w.usage()[0]; len(got.Events) != 0 || got.Data != 400000<<10 {
+		t.Errorf("%+v", got)
+	}
+}
+
 func TestWhatTheWorkerStoppedDidNotCrash(t *testing.T) {
 	w, fake, _ := testWorker(t, nil)
 	since := time.Unix(1000, 0)
