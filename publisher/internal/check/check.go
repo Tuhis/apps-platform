@@ -1,6 +1,6 @@
 // Package check answers the proxy in front of the apps, which asks before each
-// request whether this person may make it (docs/01-roles.md, D4). 200 lets the
-// request through. Anything else is shown to the person instead of the app.
+// request whether this person may open that app (docs/02-app-access.md). 200 lets
+// the request through. Anything else is shown to the person instead of the app.
 package check
 
 import (
@@ -11,7 +11,9 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
@@ -24,13 +26,18 @@ var refusedHTML string
 // it. The page escapes its apostrophe.
 const NoRoleText = "You are signed in, but you haven't been given access yet. Ask the person who invited you."
 
-type refusal struct{ Title, Text string }
+// NotYoursText is the same for an app that one may not open and for one that
+// isn't there, or the address bar would tell which apps there are. The canary
+// probe looks for it.
+const NotYoursText = "There is no app at this address, or it isn't shared with you."
+
+type refusal struct{ Title, Text, Console string }
 
 var (
-	noRole = render(refusal{"No access yet", NoRoleText})
+	noRole = render(refusal{Title: "No access yet", Text: NoRoleText})
 	// 403 and not a 5xx, which the proxy would take for a broken check and
 	// answer with an error of its own.
-	noAnswer = render(refusal{"Try again later", "Access can't be checked right now. Try again in a few minutes."})
+	noAnswer = render(refusal{Title: "Try again later", Text: "Access can't be checked right now. Try again in a few minutes."})
 )
 
 type answer struct{ html, text []byte }
@@ -40,18 +47,25 @@ func render(r refusal) answer {
 	if err := template.Must(template.New("").Parse(refusedHTML)).Execute(&b, r); err != nil {
 		panic(err)
 	}
-	return answer{b.Bytes(), []byte(r.Text + "\n")}
+	text := r.Text
+	if r.Console != "" {
+		text += " If someone wants to share it with you, open the console once, so that they can find you: " + r.Console
+	}
+	return answer{b.Bytes(), []byte(text + "\n")}
 }
 
 type asker interface {
-	May(ctx context.Context, user string, q access.Question) (bool, error)
+	MayOpen(ctx context.Context, user, app string) (apps, this bool, err error)
 }
 
 // Handler answers every method and path: they are those of the request that it
 // is asked about. So it must not be behind a ServeMux, which redirects some.
-func Handler(a asker, log *slog.Logger) http.Handler {
+//
+// Apps are <name>.<domain>, and console is the address of the console.
+func Handler(a asker, domain, console string, log *slog.Logger) http.Handler {
+	notYours := render(refusal{"You can't open this", NotYoursText, console})
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		// The proxy sets it from a checked login. Without exactly one, May gets
+		// The proxy sets it from a checked login. Without exactly one, MayOpen gets
 		// an ID that isn't one, which counts as no answer.
 		var user string
 		if ids := r.Header.Values("X-Apps-User-Id"); len(ids) == 1 && access.UserID.MatchString(ids[0]) {
@@ -59,17 +73,37 @@ func Handler(a asker, log *slog.Logger) http.Handler {
 		} else {
 			log.Error("the proxy asked without one user's ID", "ids", len(ids), "host", r.Host)
 		}
-		ok, err := a.May(r.Context(), user, access.OpenApps)
+		apps, this, err := a.MayOpen(r.Context(), user, appName(r.Host, domain))
 		switch {
 		case err != nil:
 			refuse(rw, r, noAnswer)
-		case !ok:
-			log.Info("refused", "user", user, "host", r.Host)
+		case !apps:
+			log.Info("refused", "user", user, "host", r.Host, "why", "no role")
 			refuse(rw, r, noRole)
+		case !this:
+			log.Info("refused", "user", user, "host", r.Host, "why", "not theirs to open, or no app")
+			refuse(rw, r, notYours)
 		default:
 			rw.WriteHeader(http.StatusOK)
 		}
 	})
+}
+
+var appRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}[a-z0-9]$`) // as in the publisher and the worker
+
+// appName is the app that a request is for, or "" if its host isn't an app's.
+// Whatever the VM would also take for that app must not matter here: anything
+// but the plain form is refused.
+func appName(host, domain string) string {
+	host = strings.ToLower(host)
+	if name, port, ok := strings.Cut(host, ":"); ok && strings.Trim(port, "0123456789") == "" {
+		host = name
+	}
+	name, ok := strings.CutSuffix(host, "."+domain)
+	if !ok || !appRE.MatchString(name) {
+		return ""
+	}
+	return name
 }
 
 func refuse(rw http.ResponseWriter, r *http.Request, a answer) {
