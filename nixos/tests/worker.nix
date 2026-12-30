@@ -150,10 +150,11 @@ in
 
       with subtest("an app's headers have a limit"):
           status = "-o /dev/null -w '%{http_code}'"
-          assert get("poll", "/cgi-bin/headers?16384").strip() == "ok"
-          assert get("poll", "/cgi-bin/headers?16384", status) == "200"
-          code = get("poll", "/cgi-bin/headers?200000", status)
-          assert code in ("502", "503"), code
+          assert get("poll", "/cgi-bin/headers?12288").strip() == "ok"
+          assert get("poll", "/cgi-bin/headers?12288", status) == "200"
+          for n in [16384, 200000]:
+              code = get("poll", f"/cgi-bin/headers?{n}", status)
+              assert code in ("502", "503"), (n, code)
           serves("poll", "v1")
 
       with subtest("a new version keeps the data"):

@@ -78,7 +78,7 @@ Outside the slices:
 | | Limit for each app | Where |
 |---|---|---|
 | Network | 100 Mbit/s each way, 512 connections open to the outside, 100 new ones a second after the first 500. The same for a build | `nixos/modules/network-limits.nix`, by the app's bridge |
-| Visitors' requests | 200 at a time, then a 503 page. At most 64 KB of headers in an answer | Caddy (`internal/worker/caddy.go`) |
+| Visitors' requests | 100 at a time, then a 503 page. At most 16 KB of headers in an answer | Caddy (`internal/worker/caddy.go`) |
 | Output | 50 lines a second after the first 3000. Each 256 bytes count as one more. The rest is left out and counted | `cmd/runsc-output`, which Docker runs in place of `runsc` |
 
 An update of gVisor or of `runsc-output` doesn't reach a container that already

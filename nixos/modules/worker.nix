@@ -51,12 +51,13 @@ let
     BuildDisk = 8192 * mib;
     BuildMemory = 4096 * mib;
     BuildCPUs = 4;
-    # The VM's memory less this and BuildMemory is for apps.
-    SystemMemory = 2048 * mib;
+    # The VM's memory less this and BuildMemory is for apps. Caddy may use 1536 MB
+    # of it.
+    SystemMemory = 2560 * mib;
     Promise = 128 * mib;
     MaxLog = 64 * 1024;
     MaxSecret = 32 * 1024;
-    MaxRequests = 200;
+    MaxRequests = 100;
     DefaultLimits = {
       memory_mb = 512;
       milli_cpu = 1000;
@@ -192,7 +193,9 @@ in
         User = "apps-caddy";
         Group = "apps-caddy";
         RuntimeDirectory = "apps-caddy";
-        MemoryMax = "1G";
+        # Measured in network-limits.nix, with five apps at their limit of requests
+        # and of headers. Caddy sets GOMEMLIMIT to 90 % of it.
+        MemoryMax = "1536M";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;

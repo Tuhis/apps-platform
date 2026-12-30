@@ -26,7 +26,10 @@ in
 {
   name = "network-limits";
   nodes = {
-    inherit vm;
+    vm = {
+      imports = [ vm ];
+      environment.systemPackages = [ pkgs.conntrack-tools ];
+    };
     client = {
       imports = [ client ];
       environment.systemPackages = [ load ];
@@ -94,8 +97,8 @@ in
       def peer():
           return json.loads(client.succeed("curl -s -m 20 http://127.0.0.1:9000/"))
 
-      def background(command):
-          client.succeed(f"systemd-run --collect -p LimitNOFILE=65536 -p StandardOutput=truncate:/tmp/load --unit=load-$(date +%s%N) {command}")
+      def background(command, out="/tmp/load"):
+          client.succeed(f"systemd-run --collect -p LimitNOFILE=65536 -p StandardOutput=truncate:{out} --unit=load-$(date +%s%N) {command}")
 
       def quieten():
           client.succeed("systemctl stop 'load-*'")
@@ -104,6 +107,25 @@ in
           path = f"/transfer?to=${internet}:80&n=16&seconds=100&what={what}"
           background(f"$(command -v curl) -sS -m 110 -o /dev/null -H 'Host: loud.apps.tuhis.fi' {shlex.quote('http://${visited}' + path)}")
           time.sleep(4)
+
+      def tracked(app):
+          """How many connections the app opened that the kernel knows, by state."""
+          ip = vm.succeed(f"docker inspect -f '{{{{range .NetworkSettings.Networks}}}}{{{{.IPAddress}}}}{{{{end}}}}' app-{app}").strip()
+          states = vm.succeed(f"conntrack -L -p tcp -s {ip} 2>/dev/null | awk '{{print $4}}'").split()
+          return {s: states.count(s) for s in sorted(set(states))}
+
+      def settled(app):
+          """Waits until none of them counts as open."""
+          begin, last = time.monotonic(), None
+          while time.monotonic() - begin < 150:
+              now = tracked(app)
+              if now != last:
+                  print(f"RESULT {app}'s connections after {time.monotonic() - begin:.0f} s: {now}")
+                  last = now
+              if not set(now) - {"TIME_WAIT", "CLOSE"}:
+                  return
+              time.sleep(1)
+          raise Exception(f"{app} still has connections: {last}")
 
       def leave():
           quieten()
@@ -156,7 +178,11 @@ in
       with case("an app has 512 connections open, and a firewall reload changes nothing"):
           clean()
           events("loud")
-          assert connect() == 512
+          # What the case before opened may take a while to end.
+          settled("loud")
+          n = connect()
+          print(f"RESULT {n} connections open, {peer()['open']} at the peer, {tracked('loud')}")
+          assert n == 512, n
           assert peer()["open"] == 512
           vm.succeed("systemctl reload nftables")
           assert ask("loud", "/alive").strip() == "512"
@@ -185,6 +211,7 @@ in
               more = refused() - before if limited else 0
               ask("loud", "/disconnect")
               client.wait_until_succeeds("curl -s -m 20 http://127.0.0.1:9000/ | grep '\"open\":0'", timeout=60)
+              settled("loud")
               print(f"RESULT connecting, {step}: {n} open, {more} refused")
               if limited:
                   assert n == 512 and more > 0, (step, n, more)
@@ -194,17 +221,19 @@ in
           for step in ["beside", "back"]:
               assert took[step]["failed"] == 0 and took[step]["p95"] <= 3 * took["alone"]["p95"], (step, took)
 
-      def stay(n, kind="plain"):
-          background(f"$(command -v load) stay ${visited} loud.apps.tuhis.fi {n} {kind}")
-          client.wait_until_succeeds("test -s /tmp/load", timeout=120)
-          return json.loads(client.succeed("cat /tmp/load"))
+      def stay(n, kind="plain", app="loud"):
+          out = f"/tmp/stay-{app}"
+          client.succeed(f"rm -f {out}")
+          background(f"$(command -v load) stay ${visited} {app}.apps.tuhis.fi {n} {kind}", out)
+          client.wait_until_succeeds(f"test -s {out}", timeout=120)
+          return json.loads(client.succeed(f"cat {out}"))
 
-      with case("an app has 200 requests at a time, of any kind"):
+      with case("an app has 100 requests at a time, of any kind"):
           clean()
           events("loud")
           for kind, status in [("plain", "200"), ("websocket", "101")]:
-              got = stay(260, kind)
-              assert got == {status: 200, "503": 60}, got
+              got = stay(160, kind)
+              assert got == {status: 100, "503": 60}, got
               assert "busy" in ask("loud", "/")
               assert "ok" in ask("quiet", "/")
               leave()
@@ -215,14 +244,39 @@ in
       with case("an app's headers have a limit, and Caddy goes on"):
           clean()
           pid = vm.succeed("systemctl show -P MainPID apps-caddy")
-          assert ask("loud", "/headers?n=16384").strip() == "ok"
+          assert ask("loud", "/headers?n=12288").strip() == "ok"
+          assert ask("loud", "/headers?n=17408", "-o /dev/null -w '%{http_code}'") == "503"
           many = "seq 60 | xargs -P 60 -I{} curl -s -m 30 -o /dev/null -w '%{http_code}\\n' -H 'Host: loud.apps.tuhis.fi' http://${visited}/headers"
           got = client.succeed(many + " || true", timeout=120).split()
           print(f"RESULT endless headers: {set(got)}, Caddy's peak is {vm.succeed('systemctl show -P MemoryPeak apps-caddy').strip()}")
           assert got == ["503"] * 60, got
           assert "ok" in ask("quiet", "/")
-          assert ask("loud", "/headers?n=16384").strip() == "ok"
+          assert ask("loud", "/headers?n=12288").strip() == "ok"
           assert vm.succeed("systemctl show -P MainPID apps-caddy") == pid
+
+      def caddy(what):
+          return int(vm.succeed(f"systemctl show -P {what} apps-caddy"))
+
+      with case("Caddy has room for a person's five apps at the limit of requests and headers"):
+          clean()
+          five = ["loud"] + [f"loud{i}" for i in range(2, 6)]
+          for app in five[1:]:
+              deploy(app, 1, "${app}", "?owner=8")
+          pid = caddy("MainPID")
+          for i in range(3):
+              for app in five:
+                  got = stay(100, "headers", app)
+                  assert got == {"200": 100}, (app, got)
+              for app in five:
+                  assert "busy" in ask(app, "/")
+              assert "ok" in ask("quiet", "/")
+              print(f"RESULT five apps' headers held: Caddy has {caddy('MemoryCurrent') >> 20} MB, its peak is {caddy('MemoryPeak') >> 20} of {caddy('MemoryMax') >> 20} MB")
+              leave()
+              time.sleep(2)  # the other four have no request left either
+          assert caddy("MainPID") == pid
+          assert caddy("MemoryPeak") < caddy("MemoryMax")
+          for app in five[1:]:
+              api("DELETE", f"/apps/{app}")
 
       # The worker sends Caddy its config every minute, so it rests while Caddy has
       # another.

@@ -27,7 +27,7 @@ func TestCaddyLimitsAnAppsHeaders(t *testing.T) {
 			if x["handler"] == "reverse_proxy" {
 				proxies++
 				transport, _ := x["transport"].(map[string]any)
-				if transport["protocol"] != "http" || transport["max_response_header_size"] != 65536.0 {
+				if transport["protocol"] != "http" || transport["max_response_header_size"] != 16384.0 {
 					t.Errorf("a proxy has the transport %v", transport)
 				}
 			}

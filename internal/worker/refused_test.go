@@ -171,7 +171,7 @@ func TestBusyLog(t *testing.T) {
 }
 
 func TestCaddyLimitsRequests(t *testing.T) {
-	w := &Worker{cfg: &Config{Domain: "apps.example", MaxRequests: 200, CaddyBusyLog: "/run/busy.log"}}
+	w := &Worker{cfg: &Config{Domain: "apps.example", MaxRequests: 100, CaddyBusyLog: "/run/busy.log"}}
 	b, err := json.Marshal(w.caddyConfig([]App{{Name: "poll", Port: 20001, Current: 1}, {Name: "old", Port: 20002, Current: 1, Stopped: true}}))
 	if err != nil {
 		t.Fatal(err)
@@ -209,7 +209,7 @@ func TestCaddyLimitsRequests(t *testing.T) {
 				continue
 			}
 			proxied++
-			if len(h.Upstreams) != 1 || h.Upstreams[0].Dial != "127.0.0.1:20001" || h.Upstreams[0].MaxRequests != 200 {
+			if len(h.Upstreams) != 1 || h.Upstreams[0].Dial != "127.0.0.1:20001" || h.Upstreams[0].MaxRequests != 100 {
 				t.Errorf("%+v", h.Upstreams)
 			}
 		}

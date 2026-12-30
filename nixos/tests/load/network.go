@@ -82,6 +82,26 @@ func networkOrders() {
 		}
 		all.Wait()
 	})
+	// Headers of this many bytes in all, as many as fit, and a body that comes
+	// when the visitor has gone.
+	http.HandleFunc("/hold", func(w http.ResponseWriter, r *http.Request) {
+		c, _, err := http.NewResponseController(w).Hijack()
+		if err != nil {
+			return
+		}
+		defer c.Close()
+		// Of this type, the proxy passes the headers on at once.
+		out := "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+		for i := 0; ; i++ {
+			line := strconv.FormatInt(int64(i), 36) + ":\r\n"
+			if len(out)+len(line)+2 > number(r, "n") {
+				break
+			}
+			out += line
+		}
+		io.WriteString(c, out+"\r\n")
+		io.Copy(io.Discard, c)
+	})
 	// A page with this many bytes of headers, in lines of 1 KB, or without a
 	// number, headers that don't end.
 	http.HandleFunc("/headers", func(w http.ResponseWriter, r *http.Request) {
@@ -213,7 +233,7 @@ func peer() {
 	}
 }
 
-// stay opens n requests that stay, plain or upgraded, for some seconds, and
+// stay opens n requests that stay, plain, upgraded or with 16 KB of headers, and
 // prints how many of each status came back.
 func stay(addr, host, count, kind string) {
 	n, _ := strconv.Atoi(count)
@@ -228,11 +248,14 @@ func stay(addr, host, count, kind string) {
 				if err != nil {
 					return "none"
 				}
-				upgrade := ""
+				path, upgrade := "/stay", ""
+				if kind == "headers" {
+					path = "/hold?n=16384"
+				}
 				if kind == "websocket" {
 					upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n"
 				}
-				fmt.Fprintf(c, "GET /stay HTTP/1.1\r\nHost: %s\r\n%s\r\n", host, upgrade)
+				fmt.Fprintf(c, "GET %s HTTP/1.1\r\nHost: %s\r\n%s\r\n", path, host, upgrade)
 				c.SetReadDeadline(time.Now().Add(10 * time.Second))
 				line, err := bufio.NewReader(c).ReadString('\n')
 				if err != nil {

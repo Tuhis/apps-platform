@@ -18,7 +18,7 @@ const tokenCookies = `(?i)(^|;)\s*(apps_at|apps_id|OauthHMAC|OauthExpires|Refres
 
 // Bytes of headers that an app can answer with. Above it, the visitor gets the
 // page of an app that doesn't answer.
-const maxAppHeaders = 64 << 10
+const maxAppHeaders = 16 << 10
 
 func page(status int, text string) m {
 	return m{"handler": "static_response", "status_code": status, "body": text + "\n",
