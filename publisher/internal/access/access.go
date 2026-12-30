@@ -113,6 +113,10 @@ func (c *Client) Ready() bool { return c.ready.Load() }
 // May asks whether someone may do something. With an error there was no answer,
 // and the caller must refuse.
 func (c *Client) May(ctx context.Context, user string, q Question) (bool, error) {
+	if !UserID.MatchString(user) { // OpenFGA has nothing to do with that
+		c.failed.Add(1)
+		return false, errors.New("not a user's ID")
+	}
 	ok, err := c.may(ctx, user, q)
 	switch {
 	case err != nil && left(ctx):
@@ -128,9 +132,6 @@ func (c *Client) May(ctx context.Context, user string, q Question) (bool, error)
 }
 
 func (c *Client) may(ctx context.Context, user string, q Question) (bool, error) {
-	if !UserID.MatchString(user) {
-		return false, errors.New("not a user's ID")
-	}
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	return c.ask(ctx, user, q)
@@ -471,7 +472,7 @@ func (c *Client) once(ctx context.Context, method, path string, in, out any) err
 
 // WriteMetrics writes them with a prefix, such as apps_publisher.
 func (c *Client) WriteMetrics(w io.Writer, prefix string) {
-	n := prefix + "_access_questions_total"
+	n := prefix + "_questions_total"
 	fmt.Fprintf(w, "# HELP %s Questions to OpenFGA. Those that failed got no answer, and were refused.\n# TYPE %s counter\n", n, n)
 	fmt.Fprintf(w, "%s{answer=\"allowed\"} %d\n%s{answer=\"refused\"} %d\n%s{answer=\"failed\"} %d\n", n, c.allowed.Load(), n, c.refused.Load(), n, c.failed.Load())
 	up := 0

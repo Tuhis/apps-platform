@@ -222,7 +222,7 @@ func (p *Publisher) MetricsHandler() http.Handler {
 			fmt.Fprintf(rw, "# HELP apps_publisher_%[1]s %[2]s\n# TYPE apps_publisher_%[1]s %[3]s\napps_publisher_%[1]s %[4]d\n", m.name, m.help, m.kind, m.value)
 		}
 		if p.access != nil {
-			p.access.WriteMetrics(rw, "apps_publisher")
+			p.access.WriteMetrics(rw, "apps_publisher_access")
 		}
 	})
 	return mux

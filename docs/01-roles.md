@@ -311,7 +311,8 @@ version of `canary/` is being published.
 - **The access check**: two copies, reachable from the proxy only.
 - **The proxy** asks the access check on every request to an app, **after** it has
   checked the login and set the identity headers. It sends the host and the user's ID,
-  and no cookie or token. It waits longer than the access check itself does (D7), so
+  and no cookie or token. *Added 2026-12-30:* and `Sec-Fetch-Mode`, which tells a page
+  load, answered with a page, from a `fetch()`, answered with a line of text. It waits longer than the access check itself does (D7), so
   that people see the page that says why. It refuses if there is no answer. A proxy may
   by default ask before it checks the login. Then the check sees no user and refuses
   everyone, so RO2 proves the order first.

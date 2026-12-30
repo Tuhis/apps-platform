@@ -148,6 +148,24 @@ export TEST_OPENFGA_URLS=http://127.0.0.1:8181,http://127.0.0.1:8182
 go test ./...
 ```
 
+### The access check
+
+`/publisher access-check` is a separate program in the same image, so that opening
+apps doesn't depend on the publisher. The proxy asks it before each request to an app,
+after the login, with the request's own method, host and path and `X-Apps-User-Id`. It
+answers 200 if OpenFGA says that this person may open apps, and otherwise 403 with what
+to show them. Without a clear answer from OpenFGA within two seconds it refuses too, and
+says to try again later. `X-Apps-User-Id` must come from the proxy alone.
+
+At `METRICS_LISTEN` are `/ready`, which waits for OpenFGA and the model, `/alive` and:
+
+| Metric | Is |
+|---|---|
+| `apps_access_check_questions_total` | Its questions by `answer`: `allowed`, `refused`, or `failed` if there was none |
+| `apps_access_check_openfga_up` | 1 if OpenFGA answered the last one. It is asked at least every 15 seconds |
+
+The publisher has the same two as `apps_publisher_access_…`.
+
 ### The canary
 
 `/publisher canary-probe` is a separate program in the same image. Every five

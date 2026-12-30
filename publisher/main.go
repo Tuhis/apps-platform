@@ -17,6 +17,7 @@ import (
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
 	"github.com/Tuhis/apps-platform/publisher/internal/canary"
+	"github.com/Tuhis/apps-platform/publisher/internal/check"
 	"github.com/Tuhis/apps-platform/publisher/internal/publisher"
 )
 
@@ -26,6 +27,13 @@ const adminListen = "127.0.0.1:9091"
 func main() {
 	if len(os.Args) == 2 && os.Args[1] == "canary-probe" {
 		if err := probe(slog.New(slog.NewJSONHandler(os.Stdout, nil))); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "access-check" {
+		if err := accessCheck(slog.New(slog.NewJSONHandler(os.Stdout, nil))); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -123,6 +131,34 @@ func probe(log *slog.Logger) error {
 	case <-ctx.Done():
 		return nil
 	}
+}
+
+// accessCheck is a program of its own too. Opening apps must not depend on the
+// publisher.
+func accessCheck(log *slog.Logger) error {
+	env, missing := settings()
+	cfg := access.Config{URL: env("OPENFGA_URL"), KeyFile: env("OPENFGA_KEY_FILE")}
+	listen, status := env("LISTEN"), env("METRICS_LISTEN")
+	if err := missing(); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	c := access.New(cfg, log)
+	go c.Run(ctx)
+	s := check.Server(listen, check.Handler(c, log))
+	failed := make(chan error, 2)
+	go func() { failed <- s.ListenAndServe() }()
+	go func() { failed <- publisher.Server(status, check.Status(c)).ListenAndServe() }()
+	log.Info("answering", "listen", listen)
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	end, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	return s.Shutdown(end)
 }
 
 // settings reads the environment, and says at the end what wasn't there.
