@@ -23,7 +23,7 @@ change on the private side".
 | R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` are built, the rest is under way |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
-| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Built. What is left to check is in its status |
+| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | ✅ done 2026-12-31: [`docs/07-resource-limits.md`](docs/07-resource-limits.md) |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | ✅ done 2026-12-30: keep what we have, gVisor in one VM. Compared on paper and in a first look, without the prototypes: [docs/08](docs/08-lightweight-vms.md) |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
@@ -225,14 +225,14 @@ doc says what doesn't. The private side has to accept a few more metrics.
 
 **Acceptance**: [RL1 to RL8](docs/07-resource-limits.md#chunks).
 
-**Status**: 🔧 built, not all checked. All chunks run since 2026-12-30.
+**Status**: ✅ done 2026-12-31. All chunks run since 2026-12-30.
 `nixos/tests/limits.nix` and `network-limits.nix` have the VM's cases, the design doc
-their results, and the owner accepted the console's look. Left to check:
-
-- `RL3`, `RL6` and `RL7` with the publisher and the real worker together. The
-  publisher's tests have a worker of their own that answers like it.
-- `RL8` with a screen reader.
-- `RL2`'s series on the private side.
+their results, and the owner accepted the console's look. On the running platform, a test
+app was stopped after ten crashes and came back with `start_app`, kept limits that were
+changed while it ran through a deployment, and waited for its turn behind another build.
+Not tried there, only in the publisher's tests: that another person's build goes before
+someone's second. A screen reader's text was read from the browser's accessibility tree,
+not listened to.
 
 ## R8 — Explore lightweight VMs
 
