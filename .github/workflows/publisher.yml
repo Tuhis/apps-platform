@@ -30,10 +30,13 @@ jobs:
   publisher-test:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    env:
+      TEST_DATABASE_URL: postgres://postgres:x@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - run: docker run -d -p 127.0.0.1:5432:5432 -e POSTGRES_PASSWORD=x postgres:18.1 -c fsync=off -c max_connections=500
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: publisher/go.mod

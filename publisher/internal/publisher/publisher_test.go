@@ -11,6 +11,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -20,6 +21,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -260,6 +262,7 @@ func pack(files ...string) []byte {
 
 type env struct {
 	t      *testing.T
+	stop   context.CancelFunc // of the publisher's jobs
 	p      *Publisher
 	cfg    Config
 	worker *fakeWorker
@@ -268,6 +271,7 @@ type env struct {
 
 func setup(t *testing.T) *env {
 	t.Helper()
+	t.Parallel() // each has a database of its own
 	dir := t.TempDir()
 	certs := makeCerts(t, dir)
 	f := &fakeWorker{apps: map[string]*fakeApp{}}
@@ -278,25 +282,75 @@ func setup(t *testing.T) *env {
 	t.Cleanup(ws.Close)
 	e := &env{t: t, worker: f, cfg: Config{Name: "my-apps", PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", Scope: "publish",
 		AppsDomain: "apps.example.com", DataDir: dir, WorkerURL: strings.Replace(ws.URL, "127.0.0.1", "localhost", 1),
-		NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
+		DatabaseURL: testDB(t), NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
 		WorkerCert: dir + "/client.crt", WorkerKey: dir + "/client.key", WorkerCA: dir + "/ca.crt"}}
 	e.start()
 	return e
 }
 
+// testDB returns the address of a new, empty database on the server at
+// TEST_DATABASE_URL.
+func testDB(t *testing.T) string {
+	t.Helper()
+	server := os.Getenv("TEST_DATABASE_URL")
+	if server == "" {
+		t.Fatal("TEST_DATABASE_URL is not set: see README.md")
+	}
+	db, err := sql.Open("pgx", server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	name := "test_" + strings.ToLower(rand.Text())
+	if _, err := db.Exec("CREATE DATABASE " + name); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		db.Exec("DROP DATABASE " + name + " WITH (FORCE)")
+		db.Close()
+	})
+	u, _ := url.Parse(server)
+	u.Path = "/" + name
+	return u.String()
+}
+
+// start replaces the publisher by a new one, which leads at once.
 func (e *env) start() {
+	e.t.Helper()
+	if e.stop != nil {
+		e.stop()
+	}
+	e.p, e.url, e.stop = e.another()
+	e.waitFor("a leader", e.p.leading.Load)
+}
+
+// another adds a copy of the publisher. stop stops its jobs, and returns when
+// they have ended.
+func (e *env) another() (p *Publisher, url string, stop func()) {
 	e.t.Helper()
 	p, err := New(e.cfg, slog.New(slog.DiscardHandler))
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	p.poll, p.wait = 5*time.Millisecond, 100*time.Millisecond
-	if err := p.Resume(e.t.Context()); err != nil {
-		e.t.Fatal(err)
-	}
+	p.poll, p.wait, p.leadEvery = 5*time.Millisecond, 300*time.Millisecond, 10*time.Millisecond
+	ctx, cancel := context.WithCancel(context.Background())
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		p.Lead(ctx, p.Follow)
+	}()
+	stop = func() { cancel(); <-ended }
 	s := httptest.NewServer(p.Handler())
-	e.t.Cleanup(s.Close)
-	e.p, e.url = p, s.URL
+	e.t.Cleanup(func() { s.Close(); stop(); p.Close() })
+	return p, s.URL, stop
+}
+
+func (e *env) waitFor(what string, ok func() bool) {
+	e.t.Helper()
+	for end := time.Now().Add(10 * time.Second); !ok(); time.Sleep(2 * time.Millisecond) {
+		if time.Now().After(end) {
+			e.t.Fatal("waited in vain for ", what)
+		}
+	}
 }
 
 func makeCerts(t *testing.T, dir string) *tls.Config {
@@ -590,7 +644,7 @@ func TestDownloadData(t *testing.T) {
 		t.Fatal(err, len(f))
 	}
 	var user string
-	if err := e.p.db.QueryRow(`SELECT user FROM audit WHERE event = 'data.downloaded' AND app = 'todo'`).Scan(&user); err != nil || user != anna.id {
+	if err := e.p.db.QueryRow(`SELECT user_id FROM audit WHERE event = 'data.downloaded' AND app = 'todo'`).Scan(&user); err != nil || user != anna.id {
 		t.Error("not in the audit log", user, err)
 	}
 
@@ -961,7 +1015,7 @@ func TestOthersCantHoldUpAnApp(t *testing.T) {
 	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
 
 	// While Anna changes it, Bob learns nothing from that.
-	unlock, _ := e.p.lock("todo")
+	unlock, _ := e.p.lock(t.Context(), "todo")
 	for tool, more := range map[string]args{"deploy": {"upload_id": "x"}, "rollback": {"version": 1}, "delete_app": {}} {
 		more["app"] = "todo"
 		e.refused(bob, tool, more, "you have no app called")

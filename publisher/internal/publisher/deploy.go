@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -22,8 +23,11 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return 0, err
 	}
+	if !idRE.MatchString(upload) {
+		return 0, p.readyUpload(ctx, p.db, app, upload)
+	}
 	deployed := func(q querier) error {
-		return q.QueryRowContext(ctx, `SELECT version FROM versions WHERE app = ? AND upload = ?`, app, upload).Scan(&version)
+		return q.QueryRowContext(ctx, `SELECT version FROM versions WHERE app = $1 AND upload = $2`, app, upload).Scan(&version)
 	}
 	if err := deployed(p.db); !errors.Is(err, sql.ErrNoRows) {
 		return version, err
@@ -35,7 +39,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		return 0, told(err)
 	}
 	ahead := there[app].Last
-	unlock, err := p.lock(app)
+	unlock, err := p.lock(ctx, app)
 	if err != nil {
 		return 0, err
 	}
@@ -58,7 +62,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		if version, err = p.addVersion(ctx, tx, a, ahead, p.uploadPath(upload), upload); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `DELETE FROM uploads WHERE id = ?`, upload); err != nil {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM uploads WHERE id = $1`, upload); err != nil {
 			return err
 		}
 		started = true
@@ -71,8 +75,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 	if err := p.prune(ctx, app); err != nil {
 		p.log.Error("removing old sources", "app", app, "err", err)
 	}
-	p.follow(app, version)
-	return version, nil
+	return version, nil // the leader does the rest
 }
 
 // addVersion records a version with a copy of the source at from. ahead is the
@@ -93,97 +96,156 @@ func (p *Publisher) addVersion(ctx context.Context, tx *sql.Tx, a *App, ahead in
 	if err := os.Link(from, to); err != nil {
 		return 0, err
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (app, version, upload, created, state) VALUES (?, ?, ?, ?, 'queued')`, a.Name, version, upload, time.Now().Unix()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (app, version, upload, created, state) VALUES ($1, $2, $3, $4, 'queued')`, a.Name, version, upload, time.Now().Unix()); err != nil {
 		return 0, err
 	}
-	_, err = tx.ExecContext(ctx, `UPDATE apps SET last = ? WHERE name = ?`, version, a.Name)
+	_, err = tx.ExecContext(ctx, `UPDATE apps SET last = $1 WHERE name = $2`, version, a.Name)
 	return version, err
 }
 
-// Resume follows the deployments that were under way when the publisher last
-// stopped. Call it once, before serving.
-func (p *Publisher) Resume(ctx context.Context) error {
+// Follow sees every deployment through until ctx ends, whichever copy of the
+// publisher recorded it.
+func (p *Publisher) Follow(ctx context.Context) {
+	type id struct {
+		app     string
+		version int
+	}
+	var mu sync.Mutex
+	following := map[id]bool{}
+	var running sync.WaitGroup
+	defer running.Wait()
+	for {
+		all, err := p.allUnfinished(ctx)
+		if err != nil && ctx.Err() == nil {
+			p.log.Error("looking for deployments", "err", err)
+		}
+		mu.Lock()
+		for app, version := range all {
+			d := id{app, version}
+			if following[d] {
+				continue
+			}
+			following[d] = true
+			running.Go(func() {
+				p.follow(ctx, app, version)
+				mu.Lock()
+				defer mu.Unlock()
+				delete(following, d)
+			})
+		}
+		mu.Unlock()
+		if !pause(ctx, p.poll) {
+			return
+		}
+	}
+}
+
+// allUnfinished maps apps to the version being deployed. There is one at most.
+func (p *Publisher) allUnfinished(ctx context.Context) (map[string]int, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT app, version FROM versions WHERE state NOT IN ('live', 'failed')`)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	defer rows.Close()
+	all := map[string]int{}
 	for rows.Next() {
 		var app string
 		var version int
 		if err := rows.Scan(&app, &version); err != nil {
-			return err
+			return nil, err
 		}
-		p.follow(app, version)
+		all[app] = version
 	}
-	return rows.Err()
+	return all, rows.Err()
 }
 
-func (p *Publisher) follow(app string, version int) {
-	p.running.Go(func() {
-		log := p.log.With("app", app, "version", version)
-		var d *workerDeployment
-		lastRefusal := "the app server kept failing to take the source"
-		for sent := 0; ; time.Sleep(p.poll) {
-			var err error
-			d, err = p.worker.deployment(context.Background(), app, version)
-			if isStatus(err, http.StatusNotFound) {
-				// Not there (yet, or after a request that broke off).
-				if sent == 5 {
-					d = &workerDeployment{State: "failed", Error: lastRefusal}
-				} else if err = p.send(app, version); err == nil {
-					sent++
-					continue
-				} else if refused := (*workerError)(nil); errors.As(err, &refused) && refused.status != http.StatusConflict {
-					d = &workerDeployment{State: "failed", Error: refused.text}
-				} else {
-					// Also after a conflict: an earlier request may have arrived
-					// after all, and only asking again tells.
-					sent++
-					if refused != nil {
-						lastRefusal = refused.text
-					}
+// follow may be cut off anywhere by the end of ctx, and start again elsewhere:
+// the worker takes a version once, and record records its end once.
+func (p *Publisher) follow(ctx context.Context, app string, version int) {
+	log := p.log.With("app", app, "version", version)
+	var d *workerDeployment
+	lastRefusal := "the app server kept failing to take the source"
+	for sent := 0; ; {
+		var err error
+		d, err = p.worker.deployment(ctx, app, version)
+		if isStatus(err, http.StatusNotFound) {
+			// Not there (yet, or after a request that broke off).
+			if sent == 5 {
+				d = &workerDeployment{State: "failed", Error: lastRefusal}
+			} else if err = p.send(ctx, app, version); err == nil {
+				sent++
+				if !pause(ctx, p.poll) {
+					return
+				}
+				continue
+			} else if refused := (*workerError)(nil); errors.As(err, &refused) && refused.status != http.StatusConflict {
+				d = &workerDeployment{State: "failed", Error: refused.text}
+			} else {
+				// Also after a conflict: an earlier request may have arrived
+				// after all, and only asking again tells.
+				sent++
+				if refused != nil {
+					lastRefusal = refused.text
 				}
 			}
-			if d == nil {
-				// It may come back with the version live, so this never
-				// gives up. A new version couldn't be deployed either.
-				log.Warn("the worker doesn't answer", "err", err)
-				time.Sleep(10 * p.poll)
-				continue
-			}
-			if err := p.record(app, version, d); err != nil {
-				log.Error("recording a deployment", "err", err)
-				continue
-			}
-			if d.State == "live" || d.State == "failed" {
-				return
-			}
 		}
-	})
+		if ctx.Err() != nil {
+			return
+		}
+		wait := p.poll
+		if d == nil {
+			// It may come back with the version live, so this never
+			// gives up. A new version couldn't be deployed either.
+			log.Warn("the worker doesn't answer", "err", err)
+			wait = 11 * p.poll
+		} else if err := p.record(ctx, app, version, d); err != nil {
+			if ctx.Err() == nil {
+				log.Error("recording a deployment", "err", err)
+			}
+		} else if d.State == "live" || d.State == "failed" {
+			return
+		}
+		if !pause(ctx, wait) {
+			return
+		}
+	}
 }
 
-func (p *Publisher) send(app string, version int) error {
+// pause returns false if ctx ends first.
+func pause(ctx context.Context, d time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(d):
+		return true
+	}
+}
+
+func (p *Publisher) send(ctx context.Context, app string, version int) error {
 	f, err := os.Open(p.sourcePath(app, version))
-	if err != nil {
+	if errors.Is(err, os.ErrNotExist) {
 		return &workerError{text: "the source is gone"}
+	} else if err != nil {
+		return err
 	}
 	defer f.Close()
-	return p.worker.deploy(context.Background(), app, version, f)
+	return p.worker.deploy(ctx, app, version, f)
 }
 
 // record writes what the worker said about a version. Who owns it, and which
-// version it is, come from the record.
-func (p *Publisher) record(app string, version int, d *workerDeployment) error {
-	ctx := context.Background()
+// version it is, come from the record. Nothing changes a version that is
+// finished, so that two copies can't both announce it.
+func (p *Publisher) record(ctx context.Context, app string, version int, d *workerDeployment) error {
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE versions SET state = ?, error = ?, log = ?, output = ? WHERE app = ? AND version = ?`,
+		if r, err := tx.ExecContext(ctx, `UPDATE versions SET state = $1, error = $2, log = $3, output = $4 WHERE app = $5 AND version = $6 AND state NOT IN ('live', 'failed')`,
 			d.State, d.Error, d.Log, d.Output, app, version); err != nil {
 			return err
+		} else if n, _ := r.RowsAffected(); n == 0 {
+			return nil
 		}
 		var u User
 		var announced bool
-		if err := tx.QueryRowContext(ctx, `SELECT users.id, users.name, announced FROM apps JOIN users ON users.id = owner WHERE apps.name = ?`, app).Scan(&u.ID, &u.Name, &announced); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT users.id, users.name, announced FROM apps JOIN users ON users.id = owner WHERE apps.name = $1`, app).Scan(&u.ID, &u.Name, &announced); err != nil {
 			return err
 		}
 		what := fmt.Sprintf("version %d", version)
@@ -193,7 +255,7 @@ func (p *Publisher) record(app string, version int, d *workerDeployment) error {
 		case d.State != "live":
 			return nil
 		}
-		if _, err := tx.ExecContext(ctx, `UPDATE apps SET live = ?, announced = 1 WHERE name = ?`, version, app); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE apps SET live = $1, announced = true WHERE name = $2`, version, app); err != nil {
 			return err
 		}
 		if announced {

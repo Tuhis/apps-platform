@@ -192,7 +192,7 @@ func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, e
 		dropped[service] += n
 	}
 	// A crash before this sends the same again, and Loki keeps one of each.
-	if _, err := p.db.ExecContext(ctx, `INSERT INTO log_positions (app, position) VALUES (?, ?)
+	if _, err := p.db.ExecContext(ctx, `INSERT INTO log_positions (app, position) VALUES ($1, $2)
 		ON CONFLICT (app) DO UPDATE SET position = excluded.position`, s.app, after); err != nil {
 		return false, err
 	}

@@ -82,6 +82,13 @@ and a change to it doesn't restart the worker.
 **It trusts those two headers.** The proxy in front must remove them from every
 request before it sets its own, and nothing else may be able to connect.
 
+**Run as many copies as you like.** They share a Postgres database and a
+directory for uploads and sources (`internal/publisher/lead.go`). Each answers
+requests. One of them leads: it follows deployments, sends notifications,
+collects logs and cleans up. If it stops, another takes over, with the
+deployments under way. During an update two releases run side by side, so a
+migration must leave the release before it working.
+
 An upload is only ever read as a stream (`internal/publisher/archive.go`). What
 agents are told about apps is in `internal/publisher/instructions.md`: keep it
 in step with what the worker does.
@@ -117,6 +124,8 @@ has, one after another, and can be repeated. The apps' data and secrets were
 only on that disk: apps start empty, and it lists the secrets to set again.
 
 ```bash
+docker run -d --name publisher-test -e POSTGRES_PASSWORD=x -p 127.0.0.1:5433:5432 postgres:18.1 -c fsync=off -c max_connections=500
+export TEST_DATABASE_URL=postgres://postgres:x@127.0.0.1:5433/postgres
 cd publisher && go test ./...
 ```
 
@@ -132,6 +141,9 @@ metrics:
 | `apps_canary_token_leak` | 1 if the app received any cookie but the probe's own, or an `Authorization` header |
 | `apps_canary_login_bypass` | 1 if the app answered without a login, or believed forged identity headers |
 | `apps_canary_last_success_timestamp_seconds` | When everything was last as it should be. Alert on its age too: the other two keep their last known value |
+
+`/publisher import <directory>` moves the record and the files of a publisher
+from before it used Postgres, unless the database is in use already.
 
 Settings are environment variables: see `main.go`. The `publisher` workflow
 pushes `ghcr.io/tuhis/apps-publisher`.

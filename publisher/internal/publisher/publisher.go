@@ -27,7 +27,9 @@ type Config struct {
 	Issuer     string // the OAuth server that agents sign in to
 	Scope      string // what they ask it for
 	AppsDomain string // apps are <name>.<AppsDomain>
-	DataDir    string
+	DataDir    string // for files, shared by all copies of the publisher
+
+	DatabaseURL string // Postgres
 
 	NtfyURL       string // a topic
 	NtfyTokenFile string
@@ -45,18 +47,14 @@ type Publisher struct {
 	cfg    Config
 	log    *slog.Logger
 	db     *sql.DB
+	locks  *sql.DB // connections that each hold a lock
 	worker *workerClient
 
-	// Held while an app changes on the worker, so that two changes can't
-	// leave the record saying something else than what runs.
-	mu   sync.Mutex
-	busy map[string]bool
+	mu        sync.Mutex
+	receiving map[string]int // uploads to this copy at the same time, by user
 
-	receiving map[string]int // uploads at the same time, by user
-	running   sync.WaitGroup // deployments being followed
-	workerUp  atomic.Bool
-
-	rebuilding sync.Mutex
+	leading  atomic.Bool  // see Lead
+	workerUp atomic.Int32 // what the leader last found: -1 unknown, 0 or 1
 
 	logBudgets  map[[2]string]logBudget // by app and service, of CollectLogs alone
 	logsAt      atomic.Int64            // when it last got lines from every source, in Unix seconds
@@ -66,6 +64,7 @@ type Publisher struct {
 	// How often to look for a notification to send. Failures slow it down.
 	notifyEvery time.Duration
 	wait        time.Duration // how long the deploy tool waits
+	leadEvery   time.Duration // both to try to lead, and to check that this still does
 }
 
 func New(cfg Config, log *slog.Logger) (*Publisher, error) {
@@ -74,17 +73,17 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 			return nil, err
 		}
 	}
-	db, err := openDB(cfg.DataDir)
+	db, locks, err := openDB(cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
-	p := &Publisher{cfg: cfg, log: log, db: db, worker: newWorkerClient(&cfg), busy: map[string]bool{},
-		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second}
-	p.logsAt.Store(time.Now().Unix())
+	p := &Publisher{cfg: cfg, log: log, db: db, locks: locks, worker: newWorkerClient(&cfg),
+		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
+	p.workerUp.Store(-1)
 	return p, nil
 }
 
-func (p *Publisher) Close() error { return p.db.Close() }
+func (p *Publisher) Close() error { return errors.Join(p.locks.Close(), p.db.Close()) }
 
 // userError is shown to the caller as it is. Anything else is logged, and the
 // caller learns only that it happened.
@@ -112,6 +111,7 @@ func told(err error) error {
 var (
 	appRE    = regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}[a-z0-9]$`) // as in the worker
 	secretRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)         // as in the worker, which also refuses PORT
+	idRE     = regexp.MustCompile(`^[0-9a-f]{32}$`)                 // of newToken
 	reserved = map[string]bool{"auth": true, "console": true, "publish": true, "www": true, "api": true, "admin": true, "mail": true, "login": true}
 )
 
@@ -122,24 +122,9 @@ const (
 
 func (p *Publisher) appURL(app string) string { return "https://" + app + "." + p.cfg.AppsDomain }
 
-// lock keeps other changes off an app. It doesn't wait: the caller is an agent
-// that can try again.
-func (p *Publisher) lock(app string) (unlock func(), err error) {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-	if p.busy[app] {
-		return nil, refuse("another change to %s is under way. Try again in a minute", app)
-	}
-	p.busy[app] = true
-	return func() {
-		p.mu.Lock()
-		defer p.mu.Unlock()
-		delete(p.busy, app)
-	}, nil
-}
-
 // takeSlot limits how many uploads and data downloads run at the same time, of
-// one user and of all. Each may be large, and slow.
+// one user and of all. Each may be large, and slow. Each copy of the publisher
+// counts its own.
 func (p *Publisher) takeSlot(user string) (free func(), err error) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -181,7 +166,7 @@ func changeable(ctx context.Context, q querier, u User, name string) (*App, erro
 // Seen notes a user's first visit.
 func (p *Publisher) Seen(ctx context.Context, u User) error {
 	var name string
-	err := p.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = ?`, u.ID).Scan(&name)
+	err := p.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, u.ID).Scan(&name)
 	if err == nil && name == u.Name {
 		return nil
 	}
@@ -189,14 +174,14 @@ func (p *Publisher) Seen(ctx context.Context, u User) error {
 		return err
 	}
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
-		r, err := tx.ExecContext(ctx, `INSERT INTO users (id, name, first_seen) VALUES (?, ?, ?) ON CONFLICT DO NOTHING`, u.ID, u.Name, time.Now().Unix())
+		r, err := tx.ExecContext(ctx, `INSERT INTO users (id, name, first_seen) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, u.ID, u.Name, time.Now().Unix())
 		if err != nil {
 			return err
 		}
 		if n, _ := r.RowsAffected(); n == 1 {
 			return p.audit(ctx, tx, u, "", "user.first_signin", u.Name, u.Name+" signed in for the first time")
 		}
-		_, err = tx.ExecContext(ctx, `UPDATE users SET name = ? WHERE id = ?`, u.Name, u.ID)
+		_, err = tx.ExecContext(ctx, `UPDATE users SET name = $1 WHERE id = $2`, u.Name, u.ID)
 		return err
 	})
 }
@@ -206,7 +191,7 @@ func (p *Publisher) Seen(ctx context.Context, u User) error {
 func (p *Publisher) limit(ctx context.Context, u User, app string, reason error) error {
 	err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		var today int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit WHERE event = 'limit.reached' AND app = ? AND user = ? AND time > ?`,
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit WHERE event = 'limit.reached' AND app = $1 AND user_id = $2 AND time > $3`,
 			app, u.ID, time.Now().Add(-24*time.Hour).Unix()).Scan(&today); err != nil || today > 0 {
 			return err
 		}
@@ -232,12 +217,12 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 	}
 	// Before the lock: see ownApp.
 	var owner string
-	if err := p.db.QueryRowContext(ctx, `SELECT owner FROM apps WHERE name = ?`, name).Scan(&owner); err != nil && !errors.Is(err, sql.ErrNoRows) {
+	if err := p.db.QueryRowContext(ctx, `SELECT owner FROM apps WHERE name = $1`, name).Scan(&owner); err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	} else if err == nil && owner != u.ID {
 		return taken
 	}
-	unlock, err := p.lock(name)
+	unlock, err := p.lock(ctx, name)
 	if err != nil {
 		return err
 	}
@@ -258,7 +243,7 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
 		var owner string
 		var deleted bool
-		err := tx.QueryRowContext(ctx, `SELECT owner, deleted IS NOT NULL FROM apps WHERE name = ?`, name).Scan(&owner, &deleted)
+		err := tx.QueryRowContext(ctx, `SELECT owner, deleted IS NOT NULL FROM apps WHERE name = $1`, name).Scan(&owner, &deleted)
 		known := err == nil
 		switch {
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
@@ -269,7 +254,7 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 			return refuse("you already have %s", name)
 		}
 		var apps, names int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE deleted IS NULL), count(*) FROM apps WHERE owner = ?`, u.ID).Scan(&apps, &names); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE deleted IS NULL), count(*) FROM apps WHERE owner = $1`, u.ID).Scan(&apps, &names); err != nil {
 			return err
 		}
 		if apps >= maxApps {
@@ -281,9 +266,9 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 			return full
 		}
 		if known {
-			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = ? WHERE name = ?`, time.Now().Unix(), name)
+			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = $1 WHERE name = $2`, time.Now().Unix(), name)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO apps (name, owner, created) VALUES (?, ?, ?)`, name, u.ID, time.Now().Unix())
+			_, err = tx.ExecContext(ctx, `INSERT INTO apps (name, owner, created) VALUES ($1, $2, $3)`, name, u.ID, time.Now().Unix())
 		}
 		if err != nil {
 			return err
@@ -306,7 +291,7 @@ type Status struct {
 }
 
 func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, live, last, `+newest+` FROM apps WHERE owner = ? AND deleted IS NULL ORDER BY name`, u.ID)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, live, last, `+newest+` FROM apps WHERE owner = $1 AND deleted IS NULL ORDER BY name`, u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -373,7 +358,7 @@ func (p *Publisher) Rollback(ctx context.Context, u User, app string, version in
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return err
 	}
-	unlock, err := p.lock(app)
+	unlock, err := p.lock(ctx, app)
 	if err != nil {
 		return err
 	}
@@ -391,7 +376,7 @@ func (p *Publisher) Rollback(ctx context.Context, u User, app string, version in
 		return told(err)
 	}
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `UPDATE apps SET live = ? WHERE name = ?`, version, app); err != nil {
+		if _, err := tx.ExecContext(ctx, `UPDATE apps SET live = $1 WHERE name = $2`, version, app); err != nil {
 			return err
 		}
 		return p.audit(ctx, tx, u, app, "app.rolled_back", fmt.Sprintf("to version %d", version), "")
@@ -402,7 +387,7 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return err
 	}
-	unlock, err := p.lock(app)
+	unlock, err := p.lock(ctx, app)
 	if err != nil {
 		return err
 	}
@@ -425,17 +410,17 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string) err
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		if unknown {
 			var recorded bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM apps WHERE name = ? AND deleted IS NULL)`, app).Scan(&recorded); err != nil {
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM apps WHERE name = $1 AND deleted IS NULL)`, app).Scan(&recorded); err != nil {
 				return err
 			} else if !recorded {
 				return refuse("there is no app called %q", app)
 			}
 		}
 		for _, q := range []string{
-			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = 0, stopped = 0 WHERE name = ?`,
-			`DELETE FROM versions WHERE app = ?`,
-			`DELETE FROM uploads WHERE app = ?`,
-			`DELETE FROM downloads WHERE app = ?`,
+			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = false, stopped = false WHERE name = $1`,
+			`DELETE FROM versions WHERE app = $1`,
+			`DELETE FROM uploads WHERE app = $1`,
+			`DELETE FROM downloads WHERE app = $1`,
 		} {
 			if _, err := tx.ExecContext(ctx, q, app); err != nil {
 				return err
@@ -477,7 +462,7 @@ func newToken() (id, token string, hash []byte) {
 	return hex.EncodeToString(b[:16]), token, h[:]
 }
 
-// needRoom refuses new files before the disk is full: the database is on it.
+// needRoom refuses new files before the disk is full.
 func (p *Publisher) needRoom() error {
 	var s syscall.Statfs_t
 	if err := syscall.Statfs(p.cfg.DataDir, &s); err != nil {
