@@ -32,7 +32,7 @@ in
       one = {False: [], True: []}
       for i in range(25):
           for audited in ([False, True] if i % 2 else [True, False]):
-              vm.succeed("auditctl -d never,task || true" if audited else "auditctl -a never,task")
+              vm.succeed("auditctl -d never,task || true" if audited else "auditctl -a never,task || auditctl -l | grep never,task")
               vm.succeed("systemctl restart apps-caddy; docker restart -t 1 app-poll")
               client.wait_until_succeeds(f"curl -sf {host} {url} >/dev/null", timeout=60)
               time.sleep(1)
