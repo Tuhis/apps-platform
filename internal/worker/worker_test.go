@@ -739,6 +739,58 @@ func TestFailedUndoKeepsTheData(t *testing.T) {
 }
 
 // Docker refuses once to start the old version again.
+func TestDeletedAppKeepsOnlyItsData(t *testing.T) {
+	for name, c := range map[string]struct {
+		pending *Pending
+		broken  bool
+		want    []string
+	}{
+		"an app at rest":              {want: nil},
+		"the data was not copied yet": {pending: &Pending{Version: 2}, want: nil},
+		// The data may be wrecked: the copy is the good one.
+		"an undo that never worked": {pending: &Pending{Version: 2, Snapshot: true}, want: []string{"2"}},
+		"unknown state":             {broken: true, want: []string{"1", "2"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w, _, _ := testWorker(t, nil)
+			os.WriteFile(filepath.Join(w.dataDir("poll"), "note"), []byte("precious"), 0o600)
+			e, _ := w.entry("poll")
+			a := w.get(e)
+			for _, version := range []int{1, 2} {
+				if err := w.snapshot(t.Context(), &a, version); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := w.update(e, func(a *App) { a.Pending = c.pending }); err != nil {
+				t.Fatal(err)
+			}
+			w.Delete(t.Context(), "poll") // fails at the end: there is no Caddy here
+			trash, _ := filepath.Glob(filepath.Join(w.cfg.AppData, "trash", "poll-*"))
+			if len(trash) != 1 {
+				t.Fatal(trash)
+			}
+			if c.broken {
+				os.WriteFile(filepath.Join(trash[0], "app.json"), []byte("{"), 0o600)
+			}
+			w.cfg.TrashFor.Duration = time.Hour
+			for range 2 {
+				w.emptyTrash()
+			}
+			var left []string
+			copies, _ := os.ReadDir(filepath.Join(trash[0], "snapshots"))
+			for _, d := range copies {
+				left = append(left, d.Name())
+			}
+			if !slices.Equal(left, c.want) {
+				t.Errorf("copies left: %v, want %v", left, c.want)
+			}
+			if b, _ := os.ReadFile(filepath.Join(trash[0], "data", "note")); string(b) != "precious" {
+				t.Errorf("the data: %q", b)
+			}
+		})
+	}
+}
+
 func TestAppThatShouldRunIsStartedAgain(t *testing.T) {
 	w, fake, _ := testWorker(t, nil)
 	e, _ := w.entry("poll")

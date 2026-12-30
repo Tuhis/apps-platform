@@ -40,7 +40,7 @@ type Config struct {
 
 	// Where people's roles are. Until R1 is live everywhere, it may be missing.
 	Access  *access.Config
-	Enforce bool // refuse whoever lacks the role
+	Enforce bool // refuse whoever lacks the role. Nothing does yet: RO3 sets it from ACCESS
 
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files

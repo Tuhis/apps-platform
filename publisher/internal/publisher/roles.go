@@ -238,13 +238,17 @@ func (p *Publisher) adminAccessStart(ctx context.Context, rw http.ResponseWriter
 	}
 	for _, u := range people {
 		say := func(what string) { fmt.Fprintf(rw, "%s (%s): %s\n", u.name, u.id, what) }
-		if role, ok := roles[u.id]; ok {
-			say(string(role) + " already")
-			continue
-		}
 		last, err := p.lastRole(ctx, u.id)
 		if err != nil {
 			return err
+		}
+		if role, ok := roles[u.id]; ok {
+			if last != "" && last != role {
+				say(fmt.Sprintf("still %s, though you decided %s. Run `admin role` again", role, last))
+			} else {
+				say(string(role) + " already")
+			}
+			continue
 		}
 		role := last // recorded, but the write to OpenFGA failed
 		switch {

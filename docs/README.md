@@ -8,6 +8,7 @@ not here. How things work today is in the main [`README.md`](../README.md).
 |---|---|
 | [01-roles](01-roles.md) | R1: Roles: viewer and creator |
 | [06-agent-feedback](06-agent-feedback.md) | R6: Agents send feedback |
+| [07-resource-limits](07-resource-limits.md) | R7: Resource limits that isolate apps |
 
 The first version was designed in the private repo.
 
