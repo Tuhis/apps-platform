@@ -1,0 +1,12 @@
+{
+  "name": "ioio-vibe",
+  "description": "Publish small web apps to friends",
+  "owner": { "name": "Tuhis" },
+  "plugins": [
+    {
+      "name": "ioio-vibe",
+      "source": "./plugin",
+      "description": "Publish small web apps that only invited friends can open"
+    }
+  ]
+}

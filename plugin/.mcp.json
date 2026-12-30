@@ -1,0 +1,9 @@
+{
+  "mcpServers": {
+    "ioio-vibe": {
+      "type": "http",
+      "url": "https://vibe.ioio.fi/mcp",
+      "oauth": { "clientId": "ioio-vibe", "callbackPort": 47823 }
+    }
+  }
+}
