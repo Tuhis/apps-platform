@@ -144,6 +144,10 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 	}
 	c, err := w.docker.inspect(ctx, containerName(name))
 	switch {
+	case err == nil && c.Config.Labels["apps.runtime"] != w.cfg.RuntimeVersion:
+		// Docker can't even pause what another gVisor runs, and an update is for
+		// the apps that run already too.
+		w.log.Info("starting on the current runtime", "app", name)
 	case err == nil && c.State.Paused: // the worker died while copying its data
 		return w.docker.call(ctx, "POST", "/containers/"+containerName(name)+"/unpause", nil, nil)
 	case err == nil && c.State.Running && c.Config.Labels["apps.version"] == strconv.Itoa(a.Current):
@@ -510,7 +514,7 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 		"Image":        v.Image,
 		"Hostname":     a.Name,
 		"Env":          env,
-		"Labels":       m{"apps.version": strconv.Itoa(version)},
+		"Labels":       m{"apps.version": strconv.Itoa(version), "apps.runtime": w.cfg.RuntimeVersion},
 		"ExposedPorts": m{"8080/tcp": m{}},
 		"Healthcheck":  m{"Test": list{"NONE"}},
 		"HostConfig": m{
