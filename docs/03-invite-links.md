@@ -99,14 +99,16 @@ says so if the account came from a link.
    the app opens.
 
 Sending the form twice, by a second tap or a reload, shows the same page with the same
-password for ten minutes. The form has a random value of its own, and the one-time password is
-computed from that and the key, so neither is stored. If someone loses the password after
+password for ten minutes. The server gives each form a random value of its own. The one-time password is
+computed from that, the username and the key. The join keeps only a hash of the value, by
+which the second sending is told from someone else who wants the same name. If someone loses the password after
 that, the operator sets a new one.
 
 | Why it doesn't work | What one is told |
 |---|---|
 | The link never existed, has ended or is full, or its author can't publish | "This link doesn't work any more. Ask the person who sent it for a new one" |
 | The operator set this account to `none`, or the audit log and OpenFGA disagree about its role | "This account can't join. Ask the operator". Only after signing in |
+| This person's own join isn't finished yet | "Almost there. Try again in a moment" |
 | OpenFGA, the registrar or the key is missing | "Joining isn't possible right now. Try again later" |
 
 Usernames are 3 to 30 of `a-z`, `0-9`, `-` and `_`, starting with a letter, and don't look
@@ -122,18 +124,19 @@ publish and what role the person has. Without an answer it refuses, as everywher
 
 | Step | If it fails here |
 |---|---|
-| 1. In one transaction: is the link open, is there room for one more guest, is the daily limit free? Take a place, for ten minutes | Nothing has happened |
-| 2. Someone new: the registrar makes the account and answers with its ID | The place runs out, and the leader frees it. If the answer was lost, an account without a role is left, which can do nothing. It is reported |
-| 3. In one transaction: **is the same link still open, and the place still held?** Then the user, the guest, the audit log with the new role, the notification | The same. If the link ended meanwhile, the person is told that it doesn't work any more |
+| 1. In one transaction: is the link open, is there room for one more guest, is the daily limit free? Take a place, for ten minutes at most. For a new account, also write the event that the limit counts, under the author's ID | Nothing has happened |
+| 2. Someone new: the registrar makes the account and answers with its ID | If the registrar refused or couldn't be reached, the place is free at once. If the answer was lost or the publisher died, the place runs out and the leader frees it. Then an account without a role may be left, which can do nothing. It is reported |
+| 3. In one transaction: **is the same link still open, the place still held, and the person's last change of role the one that the first check saw?** Then the user, the guest, the audit log with the new role, the notification | The same. The person is told what the table above says |
 | 4. The viewer role, then the copy of the app's access, as in [R2](02-app-access.md#the-copy) | The leader finishes it within seconds. Until then the app refuses them |
 | 5. The page with the password | It can be asked for again, see above |
 
 Step 4 takes the lock for changes of roles and gives the role only if this join is still the
 person's last change of role in the audit log. It only adds the viewer relation. The call that
 the operator's command uses also removes `creator`, so it isn't used here. So neither a `none`
-nor a promotion that comes in between is undone.
+nor a promotion is undone, whenever it comes.
 
-The daily limit counts the audit log, like the others, so deleting an app doesn't reset it.
+The daily limit counts the audit log, like the others, so deleting an app doesn't reset it. It
+counts tries, also those that fail.
 
 A link ends when its author ends or replaces it, when a guest is removed (D7), or when the app
 is deleted. While its author can't publish it doesn't work. Making the app invite-only or
@@ -149,7 +152,8 @@ audit log. So:
 2. The operator goes through the collected logs since the backup, as R2 asks, and sets `none`
    again where it was set.
 3. A new key goes in. Links and unfinished joins that belong to the old one are dropped, and
-   authors make new links.
+   authors make new links. Joins that had got past step 3 are reported: the operator gives
+   those people their role, or sets `none`.
 
 **Before IL2 goes live**, the operator sets `none` for every account that was left without a
 role on purpose. R1 kept no record of those, and to D6 they would look new.
@@ -211,8 +215,8 @@ Built after R2's OA4.
 | Chunk | What | Done when |
 |---|---|---|
 | **IL1** | The registrar. On the private side: the group, the credential and the network. Nothing uses it yet | Tests against the real login server, in the version in use: an account is made, and signs in with its one-time password, once. **Each row of [the table](#the-registrar) is a test**, so that an update of the login can't widen the credential unnoticed. A wrong key, a bad name, the 101st account in a day and any other order are refused. The password is in no log. In production: the publisher reaches it; the VM, an app and the internet don't |
-| **IL2** | Links, for people who have an account: the record, the pages, the console, the tool, the commands | Tests: someone without a role and a viewer join and open the app, and a creator who joins stays one. Someone who was set to `none` is refused. Each of these is refused while the same link worked before: ended, replaced, a guest removed, the app deleted and its name used again, the author no longer a creator, another app's name in it, 40 guests. All these answers are the same. Two people who take the last place at once: one gets it. Loading any page changes nothing, and joining from another origin is refused. A failure after each step is finished by the leader or leaves nothing, and its place is free again. **Between steps 1 and 3**: the link is ended, a guest is removed, the app is deleted and its name used again; nobody joins. **Between 3 and 4**: the operator sets `none`, and it stays; or creator, and it stays. After a restore, without the key nobody joins and the leader finishes nothing; with a new one, no older link works, someone set to `none` again stays out, and a new link works. `admin role … none` ends the links of the apps that the person is a guest of. Forged identity headers count for nothing on the pages without a login. Neither the database nor any log of ours holds a link, also not when a page fails. With a real agent: it makes a link when asked to, and not when an app's log asks. In production: a second account joins and opens the app |
-| **IL3** | Accounts for new people | Tests with the registrar: a new person gets an account, the viewer role and the app. Without a working link no account is made, whatever is sent. A name that is in use, belongs to a disabled account, is reserved or looks like an ID is refused, and another one works. The form sent twice makes one account, takes one place and shows the same password, and after ten minutes no password. The 41st account in a day is refused. With the registrar away, the page says to try later, no place is lost, and people with an account still join. The one-time password is on one page only, which isn't cached. In production: **someone who has never been here gets from the link to the app on their phone**, without help, and the operator is told. README and the operator's steps for inviting are updated |
+| **IL2** | Links, for people who have an account: the record, the pages, the console, the tool, the commands | Tests: someone without a role and a viewer join and open the app, and a creator who joins stays one. Someone who was set to `none` is refused. Each of these is refused while the same link worked before: ended, replaced, a guest removed, the app deleted and its name used again, the author no longer a creator, another app's name in it, 40 guests. All these answers are the same. Two people who take the last place at once: one gets it. Loading any page changes nothing, and joining from another origin is refused. A failure after each step is finished by the leader or leaves nothing, and its place is free again. **Between steps 1 and 3**: the link is ended, a guest is removed, the app is deleted and its name used again, the operator sets `none`; nobody joins. Or the operator makes them a creator, and they stay one. **Between 3 and 4**: the operator sets `none`, and it stays; or creator, and it stays. After a restore, without the key nobody joins and the leader finishes nothing; with a new one, no older link works, someone set to `none` again stays out, and a new link works. `admin role … none` ends the links of the apps that the person is a guest of. Forged identity headers count for nothing on the pages without a login. Neither the database nor any log of ours holds a link, also not when a page fails. With a real agent: it makes a link when asked to, and not when an app's log asks. In production: a second account joins and opens the app |
+| **IL3** | Accounts for new people | Tests with the registrar: a new person gets an account, the viewer role and the app. Without a working link no account is made, whatever is sent. A name that is in use, belongs to a disabled account, is reserved or looks like an ID is refused, and another one works. The form sent twice makes one account, takes one place and shows the same password, and after ten minutes no password. Someone else who sends the same name gets no password and is told that it is in use. The 41st account in a day is refused, also if several come at once through different apps of one author. With the registrar away, the page says to try later, no place is lost, and people with an account still join. The one-time password is on one page only, which isn't cached. In production: **someone who has never been here gets from the link to the app on their phone**, without help, and the operator is told. README and the operator's steps for inviting are updated |
 
 ## Out of scope
 
