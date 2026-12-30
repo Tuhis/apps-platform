@@ -64,6 +64,7 @@
 
       packages.${system} = {
         inherit diskImage;
+        inherit (import ./packages.nix { inherit pkgs; }) publisher; # for a test, not for the VM
         # containerDisk layout (/disk/<file>), which CDI's registry import
         # reads. The VM never boots from the container itself.
         containerDisk = pkgs.dockerTools.buildImage {
@@ -83,6 +84,7 @@
         worker = pkgs.testers.runNixOSTest ./tests/worker.nix;
         limits = pkgs.testers.runNixOSTest ./tests/limits.nix;
         network-limits = pkgs.testers.runNixOSTest ./tests/network-limits.nix;
+        secrets = pkgs.testers.runNixOSTest ./tests/secrets.nix;
       };
     };
 }
