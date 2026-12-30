@@ -152,6 +152,17 @@ CREATE TABLE hits (
 	value bigint NOT NULL,
 	PRIMARY KEY (app, time, kind)
 );
+`, `
+-- What the operator allows an app, or all apps of a person. NULL is the
+-- worker's default, also if that changes.
+ALTER TABLE apps ADD COLUMN memory_mb bigint, ADD COLUMN milli_cpu bigint, ADD COLUMN data_mb bigint;
+ALTER TABLE users ADD COLUMN memory_mb bigint, ADD COLUMN disk_mb bigint;
+`, `
+-- For the turns that deployments take.
+CREATE SEQUENCE sendings;
+ALTER TABLE versions
+	ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY, -- in the order they were asked for
+	ADD COLUMN sent bigint; -- in the order that the worker got them, NULL if it didn't yet
 `}
 
 // openDB returns two pools: one for queries, and one for locks. A lock holds its
@@ -274,6 +285,7 @@ type Version struct {
 	Error   string
 	Log     string // written by the build: untrusted
 	Output  string // written by the app: untrusted
+	Ahead   int    // deployments that get their turn first, if it is queued
 }
 
 func (v *Version) done() bool { return v.State == "live" || v.State == "failed" }

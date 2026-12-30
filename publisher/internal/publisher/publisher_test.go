@@ -58,6 +58,8 @@ type fakeWorker struct {
 	report   string   // what it says instead of the truth
 	blind    bool     // it hasn't looked yet
 	owners   map[int64]OwnerLimits
+	line     []string          // with byTurns, the deployments in the order they came, as "app version"
+	byTurns  bool              // it builds the first of them until built is called
 	noLimits int               // the status that requests to change limits get
 	told     []string          // those requests, and
 	queries  map[string]string // what came with the last deployment of an app
@@ -146,8 +148,17 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			fail(f.noLimits, "no such limits")
 			return
 		}
-		a.orders = orders{}
-		json.Unmarshal(b, &a.orders)
+		var o orders
+		json.Unmarshal(b, &o)
+		if o.Limits.MemoryMB > 4096 || o.OwnerLimits.MemoryMB > 8192 {
+			fail(400, "at most 4096 MB of memory")
+			return
+		}
+		if used, _ := a.use["memory"].(int); o.Limits.MemoryMB > 0 && o.Limits.MemoryMB < int64(used>>20) {
+			fail(409, fmt.Sprintf("it uses %d MB now", used>>20))
+			return
+		}
+		a.orders = o
 		f.owners[a.Owner] = a.OwnerLimits
 	case "PUT deployments":
 		f.queries[name] = r.URL.RawQuery
@@ -182,6 +193,9 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			f.owners[a.Owner] = a.OwnerLimits
 		}
 		switch {
+		case f.byTurns:
+			a.states[version] = "queued"
+			f.line = append(f.line, fmt.Sprint(name, " ", version))
 		case strings.Contains(files["Dockerfile"], "bad"):
 			a.states[version] = "failed"
 			if strings.Contains(files["Dockerfile"], "greedy") {
@@ -236,6 +250,9 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		delete(f.apps, name)
 	case "POST stop", "POST start":
 		a.stopped = parts[2] == "stop"
+		if !a.stopped {
+			delete(a.use, "crashed")
+		}
 	case "PUT secrets":
 		if f.logs == "disk full" {
 			fail(500, "no space left")
@@ -632,7 +649,7 @@ func TestOthersAppsDontExist(t *testing.T) {
 
 	for tool, more := range map[string]args{
 		"prepare_upload": {}, "put_files": {"base_version": 1}, "deploy": {"upload_id": waiting}, "get_deployment": {"version": 1}, "get_logs": {},
-		"rollback": {"version": 1}, "request_secret": {"name": "KEY"}, "download_source": {"version": 1}, "download_data": {}, "delete_app": {},
+		"rollback": {"version": 1}, "request_secret": {"name": "KEY"}, "download_source": {"version": 1}, "download_data": {}, "delete_app": {}, "start_app": {},
 		"send_feedback": {"kind": "error", "text": "It failed."},
 	} {
 		more["app"] = "todo"

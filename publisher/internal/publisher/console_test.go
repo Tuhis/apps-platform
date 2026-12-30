@@ -141,6 +141,22 @@ func TestConsoleIsPrivate(t *testing.T) {
 	}
 }
 
+func TestEveryPageHasItsOwnWindow(t *testing.T) {
+	e := setup(t)
+	e.publish(anna, "todo")
+	for path, status := range map[string]int{"/": 200, "/apps/todo": 200, "/apps/todo/secrets/KEY": 200, "/apps/nope": 400} {
+		r, _ := http.NewRequest("GET", e.url+path, nil)
+		resp, err := (&http.Client{Transport: anna}).Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if got := resp.Header.Get("Cross-Origin-Opener-Policy"); resp.StatusCode != status || got != "same-origin" {
+			t.Errorf("%s: %d, %q", path, resp.StatusCode, got)
+		}
+	}
+}
+
 func TestNotificationsWaitForNtfy(t *testing.T) {
 	e := setup(t)
 	var mu sync.Mutex

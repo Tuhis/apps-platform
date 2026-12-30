@@ -132,10 +132,14 @@ from `download_data` or in the console. It is streamed from the worker, which
 pauses the app for a moment to copy it. There are no other backups.
 
 One person can have 5 apps and 2 deployments under way. In 24 hours they can
-create 10 apps, deploy 200 times, roll back 50 times, download data 20 times and
-send the operator 5 notes, and in an hour upload 100 times
+create 10 apps, deploy 200 times, roll back 50 times, start a crashed app 50
+times, download data 20 times and send the operator 5 notes, and in an hour
+upload 100 times
 (`internal/publisher/limits.go`). The counts come from the audit log, so they
 hold for all copies together. Deleting an app is never refused for a limit.
+
+The worker builds one after another, and authors take turns: it gets at most one
+deployment of each at a time (`turn` in `internal/publisher/deploy.go`).
 
 About once a minute the leader asks the worker what each app uses and which
 limits it hit (`internal/publisher/usage.go`). That report is a claim like the
@@ -178,7 +182,18 @@ The operator's commands run in the publisher's container:
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
+
+/publisher admin limits <app>                       # shows them, and the use
+/publisher admin limits <app> memory=1024 data=5120 # in MB; also cpu=, in thousandths of a core
+/publisher admin limits <app> default
+/publisher admin limits --user <who> memory=4096 disk=61440 # for all apps of a person together
 ```
+
+Limits belong to the app or person until they are changed again, whatever is
+deployed. They count at once, without a restart. The worker refuses more than
+its maximum, and less memory than an app uses now; then nothing changes. During
+an update of the publisher, the leader may still be the release before, which can set
+them back: the new one corrects that within minutes.
 
 `rebuild-all` deploys the live version of every app that the worker no longer
 has, one after another, and can be repeated. The apps' data and secrets were

@@ -492,6 +492,63 @@ func TestTheOperatorHearsOnceADay(t *testing.T) {
 	}
 }
 
+func TestStartAfterCrashes(t *testing.T) {
+	e := setup(t)
+	e.publish(anna, "todo")
+	start := args{"app": "todo"}
+	e.refused(anna, "start_app", start, "wasn't stopped after crashing") // a worker that doesn't say
+	e.worker.enforced = append(today, "crashes")
+	e.measured()
+	e.refused(anna, "start_app", start, "wasn't stopped after crashing")
+	crash := func() {
+		e.app("todo", func(a *fakeApp) {
+			a.stopped = true
+			a.use = args{"crashed": true, "events": []Event{{time.Now().Unix(), "crashes", 10}}}
+		})
+	}
+	crash()
+	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "todo: stopped after crashing too often\n") {
+		t.Fatal(text)
+	}
+	e.measured()
+	for _, path := range []string{"/", "/apps/todo"} {
+		if text := e.page(path); !strings.Contains(text, "stopped after crashing too often") {
+			t.Fatal(text)
+		}
+	}
+	if text := e.must(anna, "get_logs", start); !strings.Contains(text, "Stopped after 10 crashes in an hour") {
+		t.Fatal(text)
+	}
+	theirs, _ := e.call(bob, "start_app", start)
+	if none, ok := e.call(bob, "start_app", args{"app": "nope"}); ok || strings.ReplaceAll(theirs, "todo", "nope") != none {
+		t.Fatal(theirs, none)
+	}
+
+	e.admin("POST", "/stop/todo")
+	e.refused(anna, "start_app", start, "the operator has stopped todo")
+	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "todo: stopped by the operator\n") || strings.Contains(text, "crashing") {
+		t.Fatal(text)
+	}
+	if !e.worker.apps["todo"].stopped {
+		t.Fatal("the author started what the operator stopped")
+	}
+	e.admin("POST", "/release/todo")
+
+	crash()
+	e.worker.blind = true
+	e.refused(anna, "start_app", start, "hasn't looked yet")
+	e.worker.blind = false
+	if text := e.must(anna, "start_app", start); !strings.Contains(text, "runs again") || e.worker.apps["todo"].stopped {
+		t.Fatal(text)
+	}
+	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "todo: running\n") {
+		t.Fatal(text)
+	}
+	crash()
+	e.did("start.started", 49)
+	e.refused(anna, "start_app", start, "Don't try again now")
+}
+
 func TestOrdersAsInTheContract(t *testing.T) {
 	o := orders{7, Limits{1024, 1500, 5120}, OwnerLimits{4096, 61440}}
 	if got := o.query(); got != "?data_mb=5120&memory_mb=1024&milli_cpu=1500&owner=7&owner_disk_mb=61440&owner_memory_mb=4096" {
@@ -500,4 +557,37 @@ func TestOrdersAsInTheContract(t *testing.T) {
 	if b, _ := json.Marshal(o); string(b) != `{"owner":7,"limits":{"memory_mb":1024,"milli_cpu":1500,"data_mb":5120},"owner_limits":{"memory_mb":4096,"disk_mb":61440}}` {
 		t.Error(string(b))
 	}
+}
+
+// The operator may stop an app while its author's start is under way.
+func TestAStartDoesntUndoAStop(t *testing.T) {
+	e := setup(t)
+	e.publish(anna, "todo")
+	e.worker.enforced = append(today, "crashes")
+	e.app("todo", func(a *fakeApp) { a.stopped, a.use = true, args{"crashed": true} })
+	e.worker.Lock()
+	e.worker.before = func(r *http.Request) {
+		if r.URL.Path == "/v1/usage" {
+			if err := e.p.setStopped(r.Context(), "todo", true); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	e.worker.Unlock()
+	e.refused(anna, "start_app", args{"app": "todo"}, "the operator has stopped todo")
+	e.app("todo", func(a *fakeApp) {
+		if !a.stopped {
+			t.Error("it runs")
+		}
+	})
+	if n := e.count(`SELECT count(*) FROM audit WHERE event = 'start.started'`); n != 0 {
+		t.Error(n, "starts")
+	}
+	e.worker.Lock()
+	e.worker.before = nil
+	e.worker.Unlock()
+	if err := e.p.setStopped(t.Context(), "todo", false); err != nil {
+		t.Fatal(err)
+	}
+	wantText(t, e.must(anna, "start_app", args{"app": "todo"}), "runs again")
 }

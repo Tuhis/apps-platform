@@ -18,12 +18,12 @@ change on the private side".
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
-| R2 | [Who can open an app](#r2--who-can-open-an-app) | 💡 proposed 2026-12-30 |
+| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). Its questions are answered, not started |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
-| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). `RL2` to `RL4` are built in the worker, the rest is under way |
+| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Built. What is left to check is in its status |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | ✅ done 2026-12-30: keep what we have, gVisor in one VM. Compared on paper and in a first look, without the prototypes: [docs/08](docs/08-lightweight-vms.md) |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
@@ -87,18 +87,20 @@ only those invited to it.
 
 **Why**: some apps are for two people, not for everyone here.
 
-**Design**: not designed yet. The check must hold outside the VM, as the login
-does, so that neither an app nor a compromised VM can skip it. To settle:
+**Design**: [`docs/02-app-access.md`](docs/02-app-access.md). The access check
+outside the VM also asks whether this person may open this app. The publisher's
+database records who may, and OpenFGA gets a copy. A creator changes it in the
+console or through their agent. New apps start as invite-only, and today's become so
+once their authors can share them. Whoever loses access is refused
+from the next request, and the proxy ends connections that are still open.
 
-- What a new app starts as, and what today's apps become.
-- Whether a creator can open other creators' invite-only apps. The operator's
-  access needs an answer too.
-- How soon access ends when it is taken away, open pages and connections
-  included.
+**Order**: Needs R1 and a change on the private side. Built after R7 and R12's
+changes to the publisher.
 
-**Order**: Needs R1 and a change on the private side.
+**Acceptance**: [OA1 to OA4](docs/02-app-access.md#chunks).
 
-**Status**: 💡 proposed 2026-12-30.
+**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD7,
+are answered.
 
 ## R3 — Creators invite viewers
 
@@ -200,11 +202,14 @@ doc says what doesn't. The private side has to accept a few more metrics.
 
 **Acceptance**: [RL1 to RL8](docs/07-resource-limits.md#chunks).
 
-**Status**: 🔧 under way. The worker's part of `RL2`, `RL3` and `RL4` is built, and
-`nixos/tests/limits.nix` has their cases. The rest of `RL2` and `RL3` is in the
-publisher. `RL5` is written and not done: its test, `nixos/tests/network-limits.nix`,
-hasn't passed yet. `RL1`'s cases came with the limits, and the design doc has their
-results.
+**Status**: 🔧 built, not all checked. All chunks run since 2026-12-30.
+`nixos/tests/limits.nix` and `network-limits.nix` have the VM's cases, the design doc
+their results, and the owner accepted the console's look. Left to check:
+
+- `RL3`, `RL6` and `RL7` with the publisher and the real worker together. The
+  publisher's tests have a worker of their own that answers like it.
+- `RL8` with a screen reader.
+- `RL2`'s series on the private side.
 
 ## R8 — Explore lightweight VMs
 

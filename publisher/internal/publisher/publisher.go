@@ -275,6 +275,10 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 	return p.noted(ctx, u, "", err)
 }
 
+// crashed is the state of an app that the worker gave up on, in other words
+// than that of one that the operator stopped.
+const crashed = "stopped after crashing too often"
+
 // Status is an app as list_apps shows it.
 type Status struct {
 	App
@@ -329,6 +333,8 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 			s.State = "unknown: the app server doesn't answer"
 		case !ok:
 			s.State = "not on the app server"
+		case s.Use != nil && s.Use.Crashed:
+			s.State = crashed
 		case w.State == "new":
 			s.State = "no version has worked yet"
 		default:
@@ -394,6 +400,43 @@ func (p *Publisher) Rollback(ctx context.Context, u User, app string, version in
 	})
 }
 
+// StartApp starts an app again that was stopped after crashing. What runs
+// already needs no start, and one by the operator isn't the author's to undo.
+func (p *Publisher) StartApp(ctx context.Context, u User, app string) error {
+	if _, err := ownApp(ctx, p.db, u, app); err != nil {
+		return err
+	}
+	unlock, err := p.lock(ctx, app)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	if _, err := changeable(ctx, p.db, u, app); err != nil {
+		return err
+	}
+	use, err := p.worker.usage(ctx)
+	if err != nil {
+		return told(err)
+	}
+	if use == nil || use.Apps[app] == nil || !use.Apps[app].Crashed {
+		return refuse("%s wasn't stopped after crashing, so there is nothing to start. list_apps shows its state", app)
+	}
+	ctx = context.WithoutCancel(ctx)
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		// Again: the operator needs no lock to stop it.
+		if _, err := changeable(ctx, tx, u, app); err != nil {
+			return err
+		}
+		if err := maxStarted.allow(ctx, tx, u); err != nil {
+			return err
+		}
+		return p.audit(ctx, tx, u, app, maxStarted.event, "", "")
+	}); err != nil {
+		return p.noted(ctx, u, app, err)
+	}
+	return told(p.worker.start(ctx, app))
+}
+
 func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return err
@@ -435,7 +478,7 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string) err
 			message = ""
 		}
 		for _, q := range []string{
-			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = false, stopped = false WHERE name = $1`,
+			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = false, stopped = false, memory_mb = NULL, milli_cpu = NULL, data_mb = NULL WHERE name = $1`,
 			`DELETE FROM versions WHERE app = $1`,
 			`DELETE FROM uploads WHERE app = $1`,
 			`DELETE FROM downloads WHERE app = $1`,

@@ -23,12 +23,13 @@ var (
 	maxCreated    = atMost{10, 24 * time.Hour, "app.created", "new apps"}
 	maxDeployed   = atMost{200, 24 * time.Hour, "deploy.started", "deployments"}
 	maxRolledBack = atMost{50, 24 * time.Hour, "rollback.started", "rollbacks"}
+	maxStarted    = atMost{50, 24 * time.Hour, "start.started", "starts"}
 	maxDownloaded = atMost{20, 24 * time.Hour, "data.downloaded", "data downloads"}
 	maxUploaded   = atMost{100, time.Hour, "upload.started", "uploads"}
 )
 
 // maxUnderWay is how many deployments one person can have at the same time.
-// The worker builds one after another, and others wait for their turn.
+// They take turns with those of others: see turn.
 const maxUnderWay = 2
 
 func mayDeploy(ctx context.Context, tx *sql.Tx, u User) error {

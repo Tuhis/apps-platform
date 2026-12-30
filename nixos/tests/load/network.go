@@ -84,7 +84,7 @@ func networkOrders() {
 	})
 	// Headers of this many bytes in all, as many as fit, and a body that comes
 	// when the visitor has gone.
-	http.HandleFunc("/stay", func(w http.ResponseWriter, r *http.Request) {
+	http.HandleFunc("/heavy", func(w http.ResponseWriter, r *http.Request) {
 		c, _, err := http.NewResponseController(w).Hijack()
 		if err != nil {
 			return
@@ -250,7 +250,7 @@ func stay(addr, host, count, kind string) {
 				}
 				path, upgrade := "/stay", ""
 				if kind == "headers" {
-					path = "/stay?n=16384"
+					path = "/heavy?n=16384"
 				}
 				if kind == "websocket" {
 					upgrade = "Connection: Upgrade\r\nUpgrade: websocket\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: AAAAAAAAAAAAAAAAAAAAAA==\r\n"

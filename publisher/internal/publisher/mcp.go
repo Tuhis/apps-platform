@@ -262,7 +262,7 @@ If the command can't connect, use put_files instead. If it prints another error,
 		})
 
 	add(p, s, &mcp.Tool{Name: "get_deployment", Annotations: reads,
-		Description: "The state of one deployment, with the build's output, and what the app printed if it failed to start. Waits up to a minute if it is still running. For an app that is live, use get_logs."},
+		Description: "The state of one deployment, how many are ahead of it if it waits, with the build's output, and what the app printed if it failed to start. Waits up to a minute if it is still running. For an app that is live, use get_logs."},
 		func(ctx context.Context, u User, in versionArgs) (string, error) {
 			v, err := p.WaitFor(ctx, u, in.App, in.Version)
 			if err != nil {
@@ -292,6 +292,15 @@ If the command can't connect, use put_files instead. If it prints another error,
 				return "", err
 			}
 			return fmt.Sprintf("%s runs version %d again, with its current data: %s", in.App, in.Version, p.appURL(in.App)), nil
+		})
+
+	add(p, s, &mcp.Tool{Name: "start_app", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
+		Description: "Starts an app that list_apps shows as stopped after crashing too often. The same version runs again. Read get_logs first, and use this only if the cause was outside the app, such as a service it calls: otherwise fix the app and deploy."},
+		func(ctx context.Context, u User, in appArg) (string, error) {
+			if err := p.StartApp(ctx, u, in.App); err != nil {
+				return "", err
+			}
+			return fmt.Sprintf("%s runs again: %s\nIt is stopped again if it keeps crashing.", in.App, p.appURL(in.App)), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "request_secret", Annotations: reads,
@@ -364,6 +373,13 @@ func (p *Publisher) describe(app string, v *Version) string {
 			return s + untrusted("What the app printed", tail(v.Output, maxShown))
 		}
 		return s + untrusted("The end of the build's output", tail(v.Log, maxShown/4))
+	}
+	if v.Ahead > 0 {
+		are := "deployments are"
+		if v.Ahead == 1 {
+			are = "deployment is"
+		}
+		return fmt.Sprintf("Version %d of %s waits for its turn: %d %s ahead of it. Call get_deployment with this version.", v.Version, app, v.Ahead, are)
 	}
 	return fmt.Sprintf("Version %d of %s is still running (%s). Call get_deployment with this version.", v.Version, app, v.State)
 }
