@@ -58,6 +58,8 @@ type fakeWorker struct {
 	report   string   // what it says instead of the truth
 	blind    bool     // it hasn't looked yet
 	owners   map[int64]OwnerLimits
+	line     []string          // with byTurns, the deployments in the order they came, as "app version"
+	byTurns  bool              // it builds the first of them until built is called
 	noLimits int               // the status that requests to change limits get
 	told     []string          // those requests, and
 	queries  map[string]string // what came with the last deployment of an app
@@ -191,6 +193,9 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			f.owners[a.Owner] = a.OwnerLimits
 		}
 		switch {
+		case f.byTurns:
+			a.states[version] = "queued"
+			f.line = append(f.line, fmt.Sprint(name, " ", version))
 		case strings.Contains(files["Dockerfile"], "bad"):
 			a.states[version] = "failed"
 			if strings.Contains(files["Dockerfile"], "greedy") {
