@@ -205,7 +205,7 @@ func (p *Publisher) MetricsHandler() http.Handler {
 			{"notifications_unsent", "gauge", "Notifications ntfy hasn't accepted yet.", unsent},
 			{"notifications_oldest_seconds", "gauge", "Age of the oldest unsent notification.", oldest},
 			{"logs_behind_seconds", "gauge", "Time since collecting logs last worked for every app. One that writes too much may still be behind.", behind},
-			{"logs_dropped_total", "counter", "Lines left out because an app wrote too many.", p.logsDropped.Load()},
+			{"logs_dropped_total", "counter", "Log lines left out: an app or one of the VM's services wrote too many, or the collector refused them.", p.logsDropped.Load()},
 			{"deployments_live_total", "counter", "Deployments that went live.", live},
 			{"deployments_failed_total", "counter", "Deployments that failed.", failed},
 			{"disk_free_bytes", "gauge", "Free space for sources and the database.", int64(disk.Bavail) * disk.Bsize},

@@ -14,8 +14,10 @@ import (
 
 type fakeCollector struct {
 	down bool
-	got  map[string][]string // by namespace/service
-	at   []int64
+	// Like a page the collector finds too large. It would refuse it every time.
+	refuse string
+	got    map[string][]string // by namespace/service
+	at     []int64
 }
 
 func (c *fakeCollector) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -32,6 +34,14 @@ func (c *fakeCollector) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if err := json.NewDecoder(r.Body).Decode(&b); err != nil || r.URL.Path != "/v1/logs" || r.Header.Get("Content-Type") != "application/json" {
 		rw.WriteHeader(400)
 		return
+	}
+	for _, l := range b.ResourceLogs {
+		for _, r := range l.ScopeLogs[0].LogRecords {
+			if c.refuse != "" && strings.Contains(r.Body.S, c.refuse) {
+				rw.WriteHeader(413)
+				return
+			}
+		}
 	}
 	for _, l := range b.ResourceLogs {
 		a := l.Resource.Attributes
@@ -182,5 +192,44 @@ func TestLogTimes(t *testing.T) {
 	e.collect(true)
 	if !slices.Contains(c.got["apps/todo"], "now") {
 		t.Error(c.got)
+	}
+}
+
+// What the VM says now must not keep out what an honest one says later.
+func TestLogsRecover(t *testing.T) {
+	e, c := setupLogs(t)
+	e.publish(anna, "todo")
+	at := func(d time.Duration) int64 { return time.Now().Add(d).UnixNano() }
+	e.worker.output[""] = []logLine{{Time: at(10 * 365 * 24 * time.Hour), Unit: "sshd", Text: "a lie"}}
+	e.collect(true)
+	e.worker.output[""] = []logLine{{Time: at(2 * logsAhead), Unit: "sshd", Text: "a login"}}
+	e.collect(true)
+	if !slices.Contains(c.got["apps-vm/sshd"], "a login") {
+		t.Error(c.got)
+	}
+
+	c.refuse = "poison"
+	e.worker.output["todo"] = []logLine{{Time: at(-3 * time.Second), Text: "poison"}}
+	e.collect(false)
+	e.worker.output["todo"] = append(e.worker.output["todo"], logLine{Time: at(0), Text: "after it"})
+	e.collect(true)
+	if got := strings.Join(c.got["apps/todo"], ","); got != "after it" || e.p.logsDropped.Load() != 1 {
+		t.Errorf("%q, %d left out", got, e.p.logsDropped.Load())
+	}
+}
+
+// An app can make Caddy log a lot. That must not cost a login its line.
+func TestLogLimitIsPerService(t *testing.T) {
+	e, c := setupLogs(t)
+	now := time.Now().UnixNano()
+	for i := range 4000 {
+		e.worker.output[""] = append(e.worker.output[""], logLine{Time: now - 1e9 + int64(i), Unit: "apps-caddy", Text: "502"})
+	}
+	e.worker.output[""] = append(e.worker.output[""], logLine{Time: now, Unit: "sshd@7", Text: "a login"})
+	for range 2 {
+		e.collect(true)
+	}
+	if n := len(c.got["apps-vm/apps-caddy"]); n < logBurst || n >= 4000 || !slices.Contains(c.got["apps-vm/sshd"], "a login") {
+		t.Error(n, c.got["apps-vm/sshd"])
 	}
 }

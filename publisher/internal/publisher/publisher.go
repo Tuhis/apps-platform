@@ -60,8 +60,8 @@ type Publisher struct {
 	running   sync.WaitGroup // deployments being followed
 	workerUp  atomic.Bool
 
-	logBudgets  map[string]logBudget // of CollectLogs alone
-	logsAt      atomic.Int64         // when it last got lines from every source, in Unix seconds
+	logBudgets  map[[2]string]logBudget // by app and service, of CollectLogs alone
+	logsAt      atomic.Int64            // when it last got lines from every source, in Unix seconds
 	logsDropped atomic.Int64
 
 	poll time.Duration
@@ -81,7 +81,7 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 		return nil, err
 	}
 	p := &Publisher{cfg: cfg, log: log, db: db, worker: newWorkerClient(&cfg), busy: map[string]bool{},
-		receiving: map[string]int{}, logBudgets: map[string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second}
+		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second}
 	p.logsAt.Store(time.Now().Unix())
 	return p, nil
 }

@@ -70,12 +70,9 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 	if r.URL.Path == "/v1/journal" {
 		var after int64
-		fmt.Sscanf(r.URL.Query().Get("after"), "i=%d", &after)
+		fmt.Sscan(r.URL.Query().Get("after"), &after)
 		lines, more := f.page("", after)
-		if len(lines) > 0 {
-			after = lines[len(lines)-1].Time
-		}
-		json.NewEncoder(rw).Encode(map[string]any{"lines": lines, "cursor": fmt.Sprintf("i=%d", after), "more": more})
+		json.NewEncoder(rw).Encode(map[string]any{"lines": lines, "more": more})
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/apps"), "/")

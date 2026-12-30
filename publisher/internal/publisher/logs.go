@@ -8,8 +8,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -27,7 +25,9 @@ const (
 
 	logsAhead = time.Minute // how far the VM's clock may be ahead
 
-	// The limit for one app. A line costs one, and one more for each 256 bytes:
+	maxLogLine = 16 << 10 // as in the worker
+
+	// The limit for one app, and for each of the VM's services. A line costs one, and one more for each 256 bytes:
 	// so 50 short lines a second, or 12 KB/s. It counts by the lines' own
 	// times, so that catching up after an outage drops nothing.
 	logRate  = 50
@@ -41,9 +41,8 @@ type logLine struct {
 }
 
 type logPage struct {
-	Lines  []logLine
-	Cursor string
-	More   bool
+	Lines []logLine
+	More  bool
 }
 
 type logBudget struct {
@@ -65,7 +64,10 @@ func (b *logBudget) take(l logLine) bool {
 }
 
 // logSource is an app, or with an empty name the VM itself.
-type logSource struct{ app, position string }
+type logSource struct {
+	app   string
+	after int64
+}
 
 // CollectLogs runs until ctx ends. Without a collector it does nothing.
 func (p *Publisher) CollectLogs(ctx context.Context) {
@@ -108,7 +110,7 @@ func (p *Publisher) collectLogs(ctx context.Context) error {
 }
 
 func (p *Publisher) logSources(ctx context.Context) ([]logSource, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, coalesce(position, '') FROM (SELECT '' AS name UNION ALL SELECT name FROM apps WHERE live > 0 AND deleted IS NULL)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, coalesce(position, 0) FROM (SELECT '' AS name UNION ALL SELECT name FROM apps WHERE live > 0 AND deleted IS NULL)
 		LEFT JOIN log_positions ON app = name ORDER BY name`)
 	if err != nil {
 		return nil, err
@@ -117,7 +119,7 @@ func (p *Publisher) logSources(ctx context.Context) ([]logSource, error) {
 	var all []logSource
 	for rows.Next() {
 		var s logSource
-		if err := rows.Scan(&s.app, &s.position); err != nil {
+		if err := rows.Scan(&s.app, &s.after); err != nil {
 			return nil, err
 		}
 		all = append(all, s)
@@ -128,65 +130,71 @@ func (p *Publisher) logSources(ctx context.Context) ([]logSource, error) {
 func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, err error) {
 	now := time.Now()
 	oldest, newest := now.Add(-logsBack).UnixNano(), now.Add(logsAhead).UnixNano()
-	var page *logPage
-	position := s.position
-	if s.app == "" {
-		if page, err = p.worker.journal(ctx, s.position); err != nil {
-			return false, err
-		}
-		if page.Cursor != "" {
-			position = page.Cursor
-		}
-	} else {
-		after, _ := strconv.ParseInt(s.position, 10, 64)
-		after = max(after, oldest)
-		if page, err = p.worker.output(ctx, s.app, after); isStatus(err, http.StatusNotFound) {
-			return false, nil // the next deployment brings it back
-		} else if err != nil {
-			return false, err
-		}
-		// Never back, and never far past now: that would hide what comes until then.
-		for _, l := range page.Lines {
-			after = max(after, min(l.Time, newest))
-		}
-		position = strconv.FormatInt(after, 10)
+	begin := max(s.after, oldest)
+	page, err := p.worker.output(ctx, s.app, begin)
+	if s.app != "" && isStatus(err, http.StatusNotFound) {
+		return false, nil // the next deployment brings it back
+	} else if err != nil {
+		return false, err
 	}
 	if len(page.Lines) == 0 {
 		return false, nil
 	}
 
-	budget, ok := p.logBudgets[s.app]
-	if !ok {
-		budget.left = logBurst
-	}
-	var kept []logLine
-	dropped := 0
+	after := begin
+	lines := map[string][]logLine{} // by service
+	budgets := map[string]logBudget{}
+	dropped := map[string]int{}
 	for _, l := range page.Lines {
+		// Never far past now: that would hide what comes until then.
 		l.Time = min(max(l.Time, oldest), newest)
-		if !budget.take(l) {
-			dropped++
-			continue
+		after = max(after, l.Time)
+		service := s.app
+		if s.app == "" {
+			service = vmService(l.Unit)
 		}
-		l.Text = clean(l.Text)
-		kept = append(kept, l)
+		b, ok := budgets[service]
+		if !ok {
+			if b, ok = p.logBudgets[[2]string{s.app, service}]; !ok {
+				b.left = logBurst
+			}
+		}
+		if len(l.Text) > maxLogLine {
+			l.Text = l.Text[:maxLogLine]
+		}
+		if b.take(l) {
+			l.Text = clean(l.Text)
+			lines[service] = append(lines[service], l)
+		} else {
+			dropped[service]++
+		}
+		budgets[service] = b
 	}
-	if dropped > 0 {
-		kept = append(kept, logLine{Time: min(max(page.Lines[len(page.Lines)-1].Time, oldest), newest),
-			Unit: "apps-worker", Text: fmt.Sprintf("[%d lines left out here: more than %d a second]", dropped, logRate)})
+	for service, n := range dropped {
+		lines[service] = append(lines[service], logLine{Time: after, Text: fmt.Sprintf("[%d lines left out here: more than %d a second]", n, logRate)})
 	}
-	if err := p.sendLogs(ctx, s.app, kept); err != nil {
-		return false, err
+	refused := p.sendLogs(ctx, s.app, lines)
+	if errors.Is(refused, errRefused) {
+		// The same again would be refused again, and hold up what comes after. So
+		// go on, but as a failure: the collector may be refusing everything.
+		dropped = map[string]int{"": len(page.Lines)}
+	} else if refused != nil {
+		return false, refused
 	}
 	// A crash before this sends the same again, and Loki keeps one of each.
 	if _, err := p.db.ExecContext(ctx, `INSERT INTO log_positions (app, position) VALUES (?, ?)
-		ON CONFLICT (app) DO UPDATE SET position = excluded.position`, s.app, position); err != nil {
+		ON CONFLICT (app) DO UPDATE SET position = excluded.position`, s.app, after); err != nil {
 		return false, err
 	}
-	p.logBudgets[s.app] = budget // only now: or trying again would cost twice
-	p.logsDropped.Add(int64(dropped))
-	more = page.More && position != s.position
-	s.position = position
-	return more, nil
+	// Only now, or trying again would cost twice.
+	for service, b := range budgets {
+		p.logBudgets[[2]string{s.app, service}] = b
+	}
+	for _, n := range dropped {
+		p.logsDropped.Add(int64(n))
+	}
+	s.after = after
+	return page.More && after > begin, refused
 }
 
 // Each value is a stream of its own in Loki, so the VM doesn't get to make them
@@ -215,37 +223,37 @@ type otlpRecord struct {
 	Body otlpValue `json:"body"`
 }
 
+var errRefused = errors.New("the log collector refused them")
+
 // sendLogs returns once the collector has accepted them. An app's have the
 // namespace "apps" and the VM's own "apps-vm", so an app called docker can't
 // pass for Docker.
-func (p *Publisher) sendLogs(ctx context.Context, app string, lines []logLine) error {
-	records := map[string][]otlpRecord{}
-	for _, l := range lines {
-		service := app
-		if app == "" {
-			service = vmService(l.Unit)
-		}
-		records[service] = append(records[service], otlpRecord{strconv.FormatInt(l.Time, 10), otlpValue{l.Text}})
-	}
+func (p *Publisher) sendLogs(ctx context.Context, app string, lines map[string][]logLine) error {
 	namespace := "apps"
 	if app == "" {
 		namespace = "apps-vm"
 	}
 	type object = map[string]any
 	var resources []object
-	for service, r := range records {
+	for service, all := range lines {
+		var records []otlpRecord
+		for _, l := range all {
+			records = append(records, otlpRecord{strconv.FormatInt(l.Time, 10), otlpValue{l.Text}})
+		}
 		resources = append(resources, object{
 			"resource":  object{"attributes": []otlpAttribute{{"service.name", otlpValue{service}}, {"service.namespace", otlpValue{namespace}}}},
-			"scopeLogs": []object{{"logRecords": r}},
+			"scopeLogs": []object{{"logRecords": records}},
 		})
 	}
-	body, err := json.Marshal(object{"resourceLogs": resources})
-	if err != nil {
+	var body bytes.Buffer
+	enc := json.NewEncoder(&body)
+	enc.SetEscapeHTML(false) // or each < takes six bytes
+	if err := enc.Encode(object{"resourceLogs": resources}); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.LogsURL+"/v1/logs", bytes.NewReader(body))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, p.cfg.LogsURL+"/v1/logs", &body)
 	if err != nil {
 		return err
 	}
@@ -256,26 +264,23 @@ func (p *Publisher) sendLogs(ctx context.Context, app string, lines []logLine) e
 	}
 	defer resp.Body.Close()
 	io.Copy(io.Discard, io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode != http.StatusOK {
+	switch resp.StatusCode {
+	case http.StatusOK:
+	case http.StatusBadRequest, http.StatusRequestEntityTooLarge:
+		return fmt.Errorf("%w: %s", errRefused, resp.Status)
+	default:
 		return fmt.Errorf("the log collector answered %s", resp.Status)
 	}
 	return nil
 }
 
+// output is what an app wrote after a time, or with an empty name what the VM's
+// own services did.
 func (c *workerClient) output(ctx context.Context, app string, after int64) (*logPage, error) {
-	page := &logPage{}
-	return page, c.do(ctx, 20*time.Second, http.MethodGet, fmt.Sprintf("%s/output?after=%d", appPath(app), after), nil, page)
-}
-
-var cursorRE = regexp.MustCompile(`^[a-z0-9=;]{0,300}$`) // as in the worker
-
-func (c *workerClient) journal(ctx context.Context, after string) (*logPage, error) {
-	page := &logPage{}
-	if err := c.call(ctx, 20*time.Second, http.MethodGet, "/v1/journal?after="+url.QueryEscape(after), nil, page); err != nil {
-		return nil, err
+	path := "/v1/journal"
+	if app != "" {
+		path = "/v1/apps" + appPath(app) + "/output"
 	}
-	if !cursorRE.MatchString(page.Cursor) {
-		return nil, errors.New("the worker answered with a bad cursor")
-	}
-	return page, nil
+	page := &logPage{}
+	return page, c.call(ctx, 20*time.Second, http.MethodGet, fmt.Sprintf("%s?after=%d", path, after), nil, page)
 }

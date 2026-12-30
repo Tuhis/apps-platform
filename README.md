@@ -97,7 +97,7 @@ With `LOGS_URL` set, what apps print and what the VM's own services log goes to
 an OpenTelemetry collector at that address. The publisher fetches it from the
 worker, because the VM can't reach the collector, and sets the labels itself:
 `service.namespace` is `apps` with the app as `service.name`, or `apps-vm` with
-the service. An app may write about 50 lines a second, and what is over that is
+the service. Each may write about 50 lines a second, and what is over that is
 left out and counted. The position is kept in the database, so an outage or a
 restart loses nothing that the VM still has.
 
