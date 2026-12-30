@@ -138,8 +138,9 @@ creates during an update is one. New code always says what it means.
 Copying an app: take a lock for its access, read the record, read what OpenFGA has for
 the app, remove what it has too much, add what is missing and newer than the last copied
 revision, and note the revision that was read. If the record has changed meanwhile, do it
-again. What is missing and older isn't added, but reported (D4). It is a lock of its own, so access can be changed while a
-version is being deployed.
+again. What is missing and older isn't added, but reported (D4). `access-compare give`
+adds it. The lock is one of its own, so access can be changed while a version is being
+deployed.
 
 | What goes wrong | What happens |
 |---|---|
