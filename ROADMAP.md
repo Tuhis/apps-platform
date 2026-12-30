@@ -173,10 +173,10 @@ Agents send a note without being asked, and tell the person.
 
 **Acceptance**: the doc's [chunks](docs/06-agent-feedback.md#chunks).
 
-**Status**: ✅ done 2026-12-30. The trial's results are in FB2's pull request. No
-note has been sent in production to try it. At the end of January 2027, look at
-the notes: if most are about apps or say nothing useful, change the text or
-remove the tool.
+**Status**: ✅ done 2026-12-30. The trial's results are in FB2's pull request. A
+test note in production was stored, and its notification reached the operator's
+phone. At the end of January 2027, look at the notes: if most are about apps or
+say nothing useful, change the text or remove the tool.
 
 ## R7 — Resource limits that isolate apps
 
