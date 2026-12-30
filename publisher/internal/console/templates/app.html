@@ -1,0 +1,69 @@
+{{define "app"}}{{template "top" .}}{{$app := .Name}}
+<a class="back" href="/">Your apps</a>
+<header class="hero">{{template "icon" .Name}}<div><h1>{{template "name" .Name}}</h1><p>{{template "state" .State}}</p></div>
+{{if .Open}}<a class="button" href="{{.Open}}">Open app</a>{{end}}</header>
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{if .Former}}<p class="notice">You can’t change this app any more, but you can download its data and source.</p>{{end}}
+{{with .Panel}}{{template "say-below" .}}{{end}}
+<div class="cards">
+{{template "app-use" .}}
+{{if .Events}}<section class="card{{if not .Former}} three{{end}}"><h2>What happened</h2>
+<ul class="rows">{{range .Events}}<li><span>{{.Text}}<small>{{template "time" .Time}}</small></span></li>
+{{end}}</ul>
+{{range .Help}}<p class="help">{{.}}</p>{{end}}
+{{if .MayAsk}}<p class="help">If the app really needs more, the operator can allow it.</p>{{end}}</section>{{end}}
+{{if not .Former}}<section class="card{{if .Events}} three{{end}}"><h2>Secrets</h2>
+{{if .Secrets}}<ul class="rows">{{range .Secrets}}<li><span class="mono">{{.}}</span>{{if not $.Fixed}}<span class="links"><a class="link" href="/apps/{{$app}}/secrets/{{.}}" aria-label="Replace {{.}}">Replace</a><a class="link" href="/apps/{{$app}}/secrets/{{.}}/remove" aria-label="Remove {{.}}">Remove</a></span>{{end}}</li>
+{{end}}</ul>
+{{if not .Fixed}}<p class="help">Replacing or removing one restarts the app.</p>{{end}}
+{{else}}<p>{{.NoSecrets}}</p>{{end}}</section>{{end}}
+<section class="card four"><h2>Versions</h2>
+{{if .Versions}}<ul class="rows">{{range .Versions}}<li><span>Version {{.Number}}{{with .State}}, {{.}}{{end}}<small>{{template "time" .Time}}</small></span>
+<span class="links">{{if .Back}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/go-back" aria-label="Go back to version {{.Number}}">Go back</a>{{end}}{{if .Source}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/source" aria-label="Source of version {{.Number}}">Source</a>{{end}}</span>
+{{if .Failed.Text}}{{template "words" .Failed}}{{end}}</li>
+{{end}}</ul>
+{{else}}<p>None yet. Your agent makes the first one.</p>{{end}}</section>
+<section class="card two"><h2>Your copy</h2>
+{{if .Data}}<p>There are no backups. Download what the app keeps now and then, including what its visitors entered.</p>
+<a class="button quiet" href="/apps/{{$app}}/data">Download data</a>
+{{else}}<p>The app keeps nothing yet. There are no backups, so download a copy now and then once it does.</p>{{end}}</section>
+</div>
+{{if not .Fixed}}<p class="delete-app"><a class="link bad" href="/apps/{{.Name}}/delete">Delete this app</a></p>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "app-use"}}<section class="card"><h2 class="unseen">Use and limits</h2>
+{{if .Meters}}<div class="meters">{{range .Meters}}{{template "meter" .}}{{end}}</div>
+{{if .IOWait}}<p class="help">It waited for the disk in {{.IOWait}} % of the last hour.</p>{{end}}
+<p class="help{{if .Old}} old{{end}}">{{if .Old}}The app server hasn’t said anything newer: these{{else}}These{{end}} numbers are {{.Age}}.</p>
+{{else if .Why.Text}}<p>What the app uses isn’t known right now.</p>
+{{else}}<p>Nothing measured yet. Numbers appear a minute or so after the app is first deployed.</p>{{end}}
+{{if .Why.Text}}{{template "words" .Why}}{{end}}</section>
+{{if .Meters}}<section class="card" id="over-time">
+<div class="over"><h2>Over time</h2><nav class="spans" aria-label="Time shown"><a href="?days=1#over-time"{{if not .Month}} aria-current="true"{{end}}>Day</a><a href="?days=30#over-time"{{if .Month}} aria-current="true"{{end}}>30 days</a></nav></div>
+{{if .Charts}}<ul class="legend"><li><svg class="key" aria-hidden="true"><line class="highest" x2="100%" y1="50%" y2="50%"/></svg>Highest</li>
+<li><svg class="key" aria-hidden="true"><line class="mean" x2="100%" y1="50%" y2="50%"/></svg>Average</li>
+<li><svg class="key" aria-hidden="true"><line class="limit" x2="100%" y1="50%" y2="50%"/></svg>Limit</li>
+{{if .Hit}}<li><svg class="key dot" aria-hidden="true"><circle class="mark" cx="50%" cy="50%" r="5"/></svg>Limit was hit</li>{{end}}
+<li>Times are UTC</li></ul>
+<div class="charts">{{range .Charts}}{{template "chart" .}}{{end}}</div>
+{{with .Missing}}<p class="help">{{.}}</p>{{end}}
+<details class="table"><summary>The same as a table</summary>
+<div class="scroll" tabindex="0" role="region" aria-label="The charts’ numbers"><table><caption>Highest, and the average in brackets. Times are UTC.</caption>
+<thead><tr><th scope="col">From</th><th scope="col">Memory</th><th scope="col">CPU</th><th scope="col">Data</th></tr></thead>
+<tbody>{{range .Table}}<tr><th scope="row">{{.Time}}</th><td>{{.Memory}}</td><td>{{.CPU}}</td><td>{{.Data}}</td></tr>
+{{end}}</tbody></table></div></details>
+{{else}}<p>Nothing was measured in this time.</p>{{end}}</section>{{end}}{{end}}
+
+{{/* A point's rect has its value, for the mouse and for the script. */}}
+{{define "chart"}}<figure class="chart{{if .Large}} large{{end}}"><figcaption id="{{.ID}}-title">{{.Title}}</figcaption>
+<svg class="plot" data-chart role="img" aria-labelledby="{{.ID}}-title" aria-describedby="{{.ID}}-text">
+{{range .Levels}}<line class="level" x2="100%" y1="{{.Y}}" y2="{{.Y}}"/><text class="amount" x="-10" y="{{.Y}}" dy=".35em">{{.Text}}</text>
+{{end}}<svg class="lines" width="100%" height="100%" viewBox="0 0 1000 1000" preserveAspectRatio="none">
+<path class="area" d="{{.Area}}"/>{{with .Limit}}<path class="limit" d="{{.}}"/>{{end}}<path class="mean" d="{{.Mean}}"/><path class="highest" d="{{.Highest}}"/>
+</svg>
+<g class="times">{{range .Times}}<text x="{{.X}}" y="100%" dy="1.6em">{{.Text}}</text>{{end}}</g>
+{{range .Points}}<rect class="point" x="{{.X}}" width="{{.Width}}" height="100%"><title>{{.Text}}</title></rect>
+{{end}}{{range .Marks}}<circle class="mark" cx="{{.X}}" cy="{{.Y}}" r="6"><title>{{.Text}}</title></circle>
+{{end}}{{with .Label}}<text class="label{{if .Left}} left{{end}}" x="{{.X}}" y="{{.Y}}" dx="{{if .Left}}-{{end}}10" dy="1.4em">{{.Text}}</text>{{end}}
+</svg>
+<p id="{{.ID}}-text">{{.Summary}}</p></figure>{{end}}

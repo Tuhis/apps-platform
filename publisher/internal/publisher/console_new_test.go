@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -71,6 +72,9 @@ func TestNewConsoleIsForThoseNamed(t *testing.T) {
 // fillIn makes an address from a route's pattern.
 var fillIn = strings.NewReplacer("{$}", "", "{app}", "todo", "{version}", "1", "{name}", "KEY")
 
+// onlyNew are the routes that today's console doesn't have.
+var onlyNew = regexp.MustCompile(`/(start|go-back|delete)$`)
+
 func TestEveryRouteNeedsALogin(t *testing.T) {
 	eachConsole(t, func(t *testing.T, e *env) {
 		e.publish(anna, "todo")
@@ -86,7 +90,11 @@ func TestEveryRouteNeedsALogin(t *testing.T) {
 				}
 			}
 			// Someone who may do nothing here gets no further either.
-			if resp, _ := e.open(as{id: "id-stranger", name: "stranger"}, method, path, nil); resp.StatusCode != 403 {
+			want := 403
+			if e.p.cfg.NewConsole == "" && onlyNew.MatchString(pattern) {
+				want = 404 // for them there is no such address
+			}
+			if resp, _ := e.open(as{id: "id-stranger", name: "stranger"}, method, path, nil); resp.StatusCode != want {
 				t.Errorf("%s without a role: %d", pattern, resp.StatusCode)
 			}
 		}

@@ -110,7 +110,8 @@ func inWords(n int) string {
 	return fmt.Sprint(n)
 }
 
-// curly has the apostrophes that the pages use.
+// curly has the apostrophes that the pages use. Agents get some of our
+// sentences too, with plain ones.
 func curly(s string) string { return strings.ReplaceAll(s, "'", "’") }
 
 // The ranks of the table "The sentence" that aren't about one app.

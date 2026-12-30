@@ -134,7 +134,8 @@ type chart struct {
 // tick is a place on an axis, a mark, or a column to point at.
 type tick struct {
 	At, Width string
-	Y         int64 // in pixels
+	Y         int64  // in pixels
+	Down      string // the same as Y, in percent of the plot: the new console has plots of two sizes
 	Text      string
 }
 
@@ -170,6 +171,7 @@ func (s span) draw(id, title string, points []point, of func(point) measured, sh
 	room := float64(max(top, 1)) * 1.05
 	y := func(v int64) float64 { return 1 - float64(v)/room }
 	pixels := func(v int64) int64 { return plotTop + int64(plotHeight*y(v)) }
+	down := func(v int64) string { return percent(100 * y(v)) }
 	path := func(v func(measured) int64) string {
 		var b strings.Builder
 		for i, o := range points {
@@ -187,10 +189,10 @@ func (s span) draw(id, title string, points []point, of func(point) measured, sh
 		return b.String()
 	}
 	c.Highest, c.Mean = path(func(m measured) int64 { return m.Highest }), path(func(m measured) int64 { return m.Average })
-	c.Levels = []tick{{Y: pixels(scale), Text: show(scale)}}
+	c.Levels = []tick{{Y: pixels(scale), Down: down(scale), Text: show(scale)}}
 	for _, v := range []int64{0, scale / 2} { // unless a low limit leaves no room
 		if at := pixels(v); !slices.ContainsFunc(c.Levels, func(t tick) bool { return max(at-t.Y, t.Y-at) < lineHeight }) {
-			c.Levels = append(c.Levels, tick{Y: at, Text: show(v)})
+			c.Levels = append(c.Levels, tick{Y: at, Down: down(v), Text: show(v)})
 		}
 	}
 	if limit > 0 {
@@ -235,7 +237,7 @@ func (s span) draw(id, title string, points []point, of func(point) measured, sh
 		if n > 1 {
 			text += fmt.Sprintf(", and %d more around then", n-1)
 		}
-		c.Marks = append(c.Marks, tick{At: percent(100 * s.x(e.At)), Y: pixels(atHit(e)), Text: text})
+		c.Marks = append(c.Marks, tick{At: percent(100 * s.x(e.At)), Y: pixels(atHit(e)), Down: down(atHit(e)), Text: text})
 	}
 
 	c.Summary = fmt.Sprintf("Highest %s, on %s. Average %s.", show(highest), time.Unix(when, 0).UTC().Format("2 Jan at 15:04 UTC"), show(sum/int64(len(points))))

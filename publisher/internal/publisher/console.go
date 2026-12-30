@@ -47,12 +47,13 @@ func (p *Publisher) console() http.Handler {
 
 // consoleRoutes also returns the pattern of every route, for the tests.
 func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
-	mux := http.NewServeMux()
+	// Someone who has today's console gets today, where the new one's own routes
+	// are addresses that don't exist.
+	mux, today := http.NewServeMux(), http.NewServeMux()
 	// Whatever isn't marked otherwise needs a creator. The question comes before
 	// the app is looked up, so a refusal doesn't say whether there is one.
-	needs := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
-		patterns = append(patterns, pattern)
-		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
+	answer := func(q access.Question, f func(rw http.ResponseWriter, r *http.Request, u User) error) http.HandlerFunc {
+		return func(rw http.ResponseWriter, r *http.Request) {
 			u, ok := userFrom(r.Header)
 			if !ok {
 				http.Error(rw, "sign in first", http.StatusUnauthorized)
@@ -68,7 +69,12 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 			if err != nil {
 				p.failPage(rw, r, u, err)
 			}
-		})
+		}
+	}
+	needs := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
+		patterns = append(patterns, pattern)
+		mux.HandleFunc(pattern, answer(q, f))
+		today.HandleFunc(pattern, answer(q, f))
 	}
 	handle := func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
 		needs(access.Publish, pattern, f)
@@ -160,7 +166,26 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		}
 		return done(rw, r, app, name+" is set.")
 	})
-	return http.NewCrossOriginProtection().Handler(mux), patterns
+	for _, route := range []struct {
+		pattern string
+		f       func(rw http.ResponseWriter, r *http.Request, u User) error
+	}{
+		{"POST /apps/{app}/start", p.startPage},
+		{"GET /apps/{app}/versions/{version}/go-back", p.goBackPage},
+		{"POST /apps/{app}/versions/{version}/go-back", p.goBackPage},
+		{"GET /apps/{app}/delete", p.deletePage},
+		{"POST /apps/{app}/delete", p.deletePage},
+	} {
+		patterns = append(patterns, route.pattern)
+		mux.HandleFunc(route.pattern, answer(access.Publish, route.f))
+	}
+	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if u, ok := userFrom(r.Header); ok && !p.hasNewConsole(u) {
+			today.ServeHTTP(rw, r)
+			return
+		}
+		mux.ServeHTTP(rw, r)
+	})), patterns
 }
 
 // isViewer is for what a page says. Someone with less doesn't get that far.
@@ -203,12 +228,7 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if err != nil {
 		return err
 	}
-	var data struct {
-		Status
-		URL    string
-		Page   *appUsePage
-		Recent []recentVersion
-	}
+	var data appPageData
 	for _, s := range all {
 		if s.Name == app {
 			data.Status = s
@@ -224,8 +244,18 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}
+	if p.hasNewConsole(u) {
+		return p.newAppPage(rw, r, u, viewer, &data)
+	}
 	p.render(rw, http.StatusOK, "app", page{User: u, Viewer: viewer, Title: app, Notice: notice(r), Data: data})
 	return nil
+}
+
+type appPageData struct {
+	Status
+	URL    string
+	Page   *appUsePage
+	Recent []recentVersion
 }
 
 type recentVersion struct {
@@ -308,6 +338,9 @@ func (p *Publisher) failPage(rw http.ResponseWriter, r *http.Request, u User, er
 		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 	}
 	if p.hasNewConsole(u) {
+		if told != nil && told.people != "" {
+			pg.Error = capital(told.people) + "."
+		}
 		p.refused(rw, r, u, status, pg, err)
 		return
 	}
