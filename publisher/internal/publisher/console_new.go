@@ -38,7 +38,7 @@ func (p *Publisher) frame(ctx context.Context, u User, title, current string) (c
 	}
 	if err == nil || noRole {
 		// Without an answer there is just no entry.
-		yes, askErr := p.access.May(ctx, u.ID, access.Operate)
+		yes, askErr := p.access.Shows(ctx, u.ID, access.Operate)
 		f.Operator = yes && askErr == nil
 	}
 	if noRole && f.Operator { // who needs no role to be here, and has nothing to connect

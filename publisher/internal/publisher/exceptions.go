@@ -206,6 +206,14 @@ func (p *Publisher) setUserLimits(ctx context.Context, by User, id string, set [
 	if err := p.reportForLimits(ctx); err != nil {
 		return false, err
 	}
+	// All of them are written, so two changes at a time would undo each other.
+	unlock, err := p.tryLock(ctx, "limits "+id)
+	if errors.Is(err, errLocked) {
+		return false, refuse("another change of their limits is under way. Try again")
+	} else if err != nil {
+		return false, err
+	}
+	defer unlock()
 	u, _, l, err := p.limitsOf(ctx, id)
 	if err != nil {
 		return false, err

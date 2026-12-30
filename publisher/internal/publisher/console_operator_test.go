@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -544,4 +545,83 @@ func TestAppsPageOfTheOperator(t *testing.T) {
 	if text := e.see("/operator/apps/todo"); strings.Contains(text, "Set by an operator") {
 		t.Fatal(text)
 	}
+}
+
+// Nothing but the audit log tells of an app that only the app server knew.
+func TestDeletingAStrangerIsRecordedFirst(t *testing.T) {
+	e, _ := operated(t)
+	e.worker.Lock()
+	e.worker.apps["orphan"] = &fakeApp{}
+	e.worker.Unlock()
+	there := func() bool { e.worker.Lock(); defer e.worker.Unlock(); return e.worker.apps["orphan"] != nil }
+	const path = "/operator/apps/orphan/delete"
+	form := url.Values{"typed": {"orphan"}}
+
+	e.p.db.Exec(`ALTER TABLE audit RENAME TO gone`)
+	if status, _, _ := e.send(olga, path, form, nil); status < 400 || !there() {
+		t.Fatalf("%d, and it is there: %v", status, there())
+	}
+	e.p.db.Exec(`ALTER TABLE gone RENAME TO audit`)
+	news := e.news()
+	if status, _, text := e.send(olga, path, form, nil); status != 303 || there() {
+		t.Fatal(status, text)
+	}
+	if got := e.news(); len(got) != len(news)+1 || !reflect.DeepEqual(e.audited("app.deleted"), []string{"id-olga: "}) {
+		t.Fatal(got, e.audited("app.deleted"))
+	}
+	// One that nobody knows leaves no trace.
+	if err := e.p.AdminDelete(t.Context(), olga.user(), "nope"); err == nil || len(e.audited("app.deleted")) != 1 {
+		t.Fatal(err, e.audited("app.deleted"))
+	}
+}
+
+func TestTwoChangesOfAPersonsLimits(t *testing.T) {
+	e, _ := operated(t)
+	e.publish(anna, "todo")
+	for i := range 8 {
+		memory, disk := int64(2100+i), int64(20000+i)
+		var both sync.WaitGroup
+		for _, set := range []string{fmt.Sprint("memory=", memory), fmt.Sprint("disk=", disk)} {
+			both.Go(func() {
+				for { // the other one is under way
+					_, err := e.p.setUserLimits(t.Context(), olga.user(), anna.id, []string{set})
+					if err == nil {
+						return
+					} else if !strings.Contains(err.Error(), "is under way") {
+						t.Error(err)
+						return
+					}
+					time.Sleep(time.Millisecond)
+				}
+			})
+		}
+		both.Wait()
+		if _, _, l, err := e.p.limitsOf(t.Context(), anna.id); err != nil || l.MemoryMB != memory || l.DiskMB != disk {
+			t.Fatalf("round %d: %+v %v", i, l, err)
+		}
+	}
+}
+
+func TestWhatNothingAndARebuildDont(t *testing.T) {
+	e, _ := operated(t)
+	e.publish(anna, "todo")
+	e.publish(anna, "poll")
+	e.role(bob, access.Viewer)
+	e.admin("POST", "/access/todo/add/id-bob")
+	e.see("/operator/people/id-bob/role", "still a guest of one app", "again with a role")
+	if text := e.see("/operator/people/id-anna/role"); strings.Contains(text, "still a guest") {
+		t.Error(text)
+	}
+	// Only what isn't stopped comes back.
+	e.admin("POST", "/stop/todo")
+	e.worker.Lock()
+	delete(e.worker.apps, "todo")
+	e.worker.Unlock()
+	if text := e.see("/operator/repairs", "A rebuild skips it until it is released."); strings.Contains(text, "A rebuild brings back") {
+		t.Error(text)
+	}
+	e.worker.Lock()
+	delete(e.worker.apps, "poll")
+	e.worker.Unlock()
+	e.see("/operator/repairs", "A rebuild brings back")
 }

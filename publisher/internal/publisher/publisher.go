@@ -526,22 +526,28 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 // remove needs the app's lock. The operator gets the message if they were told
 // that the app was published, or always.
 func (p *Publisher) remove(ctx context.Context, u User, app, message string, always bool) error {
-	// First on the worker: if the record can't be written after that, deleting
+	var recorded bool
+	if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM apps WHERE name = $1 AND deleted IS NULL)`, app).Scan(&recorded); err != nil {
+		return err
+	}
+	if !recorded {
+		// Only the audit log will tell that there was one, so it comes first: an
+		// attempt too many in it does no harm.
+		if there, err := p.worker.apps(ctx); err != nil {
+			return told(err)
+		} else if _, ok := there[app]; !ok {
+			return refuse("there is no app called %q", app)
+		}
+		if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.audit(ctx, tx, u, app, "app.deleted", "", message) }); err != nil {
+			return err
+		}
+	}
+	// Then on the worker: if the record can't be written after that, deleting
 	// again works.
-	err := p.worker.delete(ctx, app)
-	unknown := isStatus(err, http.StatusNotFound)
-	if err != nil && !unknown {
+	if err := p.worker.delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
 		return told(err)
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-		if unknown {
-			var recorded bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM apps WHERE name = $1 AND deleted IS NULL)`, app).Scan(&recorded); err != nil {
-				return err
-			} else if !recorded {
-				return refuse("there is no app called %q", app)
-			}
-		}
 		var announced bool
 		if err := tx.QueryRowContext(ctx, `SELECT announced FROM apps WHERE name = $1`, app).Scan(&announced); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
@@ -559,6 +565,9 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string, alw
 			if _, err := tx.ExecContext(ctx, q, app); err != nil {
 				return err
 			}
+		}
+		if !recorded {
+			return nil
 		}
 		return p.audit(ctx, tx, u, app, "app.deleted", "", message)
 	}); err != nil {

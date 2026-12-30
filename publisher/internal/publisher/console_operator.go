@@ -33,9 +33,14 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 		}
 		return u, true
 	}
-	// Both answers must be the same to who isn't an operator (D18).
+	// Both answers must be the same to who isn't an operator (D18), and take as
+	// long. So this one asks too.
 	mux.HandleFunc("/", func(rw http.ResponseWriter, r *http.Request) {
-		if u, ok := signedIn(rw, r); ok {
+		if u, ok := signedIn(rw, r); !ok {
+			return
+		} else if _, err := p.access.Shows(r.Context(), u.ID, access.Operate); err != nil {
+			p.failPage(rw, r, u, errCantAsk)
+		} else {
 			p.failPage(rw, r, u, p.nowhere(r.Context(), u))
 		}
 	})

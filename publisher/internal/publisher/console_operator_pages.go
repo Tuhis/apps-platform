@@ -420,6 +420,8 @@ func (p *Publisher) differences(ctx context.Context, there map[string]workerApp)
 		}
 		switch {
 		case busy:
+		case live != 0 && w.Current == 0 && stopped:
+			differs("The app server has lost it. A rebuild skips it until it is released.")
 		case live != 0 && w.Current == 0:
 			lost++
 			differs("The app server has lost it.")
@@ -712,6 +714,13 @@ func (p *Publisher) askRole(ctx context.Context, r *http.Request) (*console.Oper
 	}
 	page.Facts = append(page.Facts, mind(phrase("With nothing, they can’t download copies of their apps’ data and source either.")),
 		fact(phrase("It counts from the next request.")), notified)
+	apps, err := p.guestOf(ctx, who.ID)
+	if err != nil {
+		return nil, err
+	}
+	if len(apps) > 0 {
+		page.Facts = append(page.Facts, mind(phrase("They are still a guest of "+counted(len(apps), "app", "apps")+". With nothing they can’t open any, but could again with a role.")))
+	}
 	return page, nil
 }
 

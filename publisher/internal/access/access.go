@@ -137,6 +137,20 @@ func (c *Client) May(ctx context.Context, user string, q Question) (bool, error)
 	return ok, err
 }
 
+// Shows is May for what a page shows. A no refuses nobody anything, so it isn't
+// counted as a refusal.
+func (c *Client) Shows(ctx context.Context, user string, q Question) (bool, error) {
+	ok, err := false, errors.New("not a user's ID")
+	if UserID.MatchString(user) {
+		ok, err = c.may(ctx, user, q)
+	}
+	if err != nil && !left(ctx) {
+		c.failed.Add(1)
+	}
+	c.note(ctx, err)
+	return ok, err
+}
+
 func (c *Client) may(ctx context.Context, user string, q Question) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
