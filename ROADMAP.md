@@ -24,7 +24,7 @@ change on the private side".
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Its questions are answered, not started |
-| R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | 💡 proposed 2026-12-30 |
+| R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | 🔧 designed 2026-12-30 in [docs/08](docs/08-lightweight-vms.md), compared on paper and in a first look. gVisor in one VM stays, and the prototypes aren't started |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
@@ -203,17 +203,20 @@ of its own, such as Firecracker, instead of all of them in one full VM.
 **Why**: apps share one VM, its kernel and its fate: they are all down while it
 restarts. A VM for each would put a hardware boundary between them.
 
-**Design**: not designed yet. This is an investigation, and "keep what we have"
-is a good result. Compare isolation, start time, memory per app, and the work
-of running it, with a prototype against today's setup. Firecracker needs KVM,
-so it means either nested virtualization or running outside today's VM.
-Whatever replaces a layer in [`README.md`](README.md) must pass the same
-isolation tests.
+**Design**: [`docs/08-lightweight-vms.md`](docs/08-lightweight-vms.md). It
+compares today's setup with small VMs inside today's VM, with and without gVisor
+in them, and with four ways to run apps outside it. The first measurements are in
+it: a small VM alone is faster than gVisor at serving pages, and the combination
+is slower. gVisor in one VM stays.
 
-**Order**: Needs none of the others. Worth answering before much is built for
-R7.
+**Order**: Needs none of the others. R7 doesn't have to wait: the doc says which
+limits would change.
 
-**Status**: 💡 proposed 2026-12-30.
+**Acceptance**: [LV1 to LV3](docs/08-lightweight-vms.md#chunks).
+
+**Status**: 🔧 designed 2026-12-30, and its questions are answered. The owner
+doesn't want the prototypes (LV1, LV2) for now. Left, if it is taken up again:
+those two and the decision (LV3).
 
 ## R9 — Groups and co-authors
 
