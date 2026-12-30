@@ -133,7 +133,6 @@ The operator's commands run in the publisher's container:
 /publisher admin users           # name, ID, role, first visit, apps
 /publisher admin role <id> creator    # or viewer, or none. The ID is the login's
 /publisher admin access-init     # loads the model into OpenFGA; can be repeated
-/publisher admin access-start    # a first role for everyone in the record
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
@@ -144,7 +143,9 @@ has, one after another, and can be repeated. The apps' data and secrets were
 only on that disk: apps start empty, and it lists the secrets to set again.
 
 People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, with
-the model in `internal/access/model.json`. The commands for roles need it.
+the model in `internal/access/model.json`. Without its settings the
+publisher doesn't start. Someone new can sign in, and nothing else until the operator
+gives them a role: the notification about their first visit has the command.
 
 | | No role | Viewer | Creator |
 |---|---|---|---|
@@ -153,10 +154,8 @@ the model in `internal/access/model.json`. The commands for roles need it.
 | The console | Says why not | Can see their apps from before, and download data and source | Yes |
 
 The publisher asks at each request, so a changed role counts from the next one, and it
-refuses if OpenFGA gives no answer (`internal/publisher/may.go`). **Only with
-`ACCESS=enforce`.** With `off`, the default until R1 in [`ROADMAP.md`](ROADMAP.md) is done,
-it lets everyone who is signed in do everything. `/ready` at `METRICS_LISTEN` waits until
-it can ask.
+refuses if OpenFGA gives no answer (`internal/publisher/may.go`). `/ready` at
+`METRICS_LISTEN` waits until it can ask. For apps, the proxy asks the access check below.
 
 ```bash
 cd publisher

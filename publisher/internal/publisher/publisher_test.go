@@ -33,6 +33,8 @@ import (
 	"time"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access/accesstest"
 )
 
 // fakeWorker answers like the worker. Its behaviour for an app comes from the
@@ -269,9 +271,25 @@ type env struct {
 	url    string
 }
 
+// setup is a publisher where anna and bob are creators. No role can be changed
+// in it: see accesstest.Creators.
 func setup(t *testing.T) *env {
 	t.Helper()
 	t.Parallel() // each has a database of its own
+	return setupWith(t, accesstest.Creators(t, anna.id, bob.id))
+}
+
+// setupRoles is a publisher where nobody has a role, with its own OpenFGA store.
+func setupRoles(t *testing.T) (*env, *accesstest.Server) {
+	t.Helper()
+	t.Parallel()
+	s := accesstest.New(t)
+	s.Client(t) // loads the model
+	return setupWith(t, s), s
+}
+
+func setupWith(t *testing.T, s *accesstest.Server) *env {
+	t.Helper()
 	dir := t.TempDir()
 	certs := makeCerts(t, dir)
 	f := &fakeWorker{apps: map[string]*fakeApp{}}
@@ -284,6 +302,7 @@ func setup(t *testing.T) *env {
 		AppsDomain: "apps.example.com", DataDir: dir, WorkerURL: strings.Replace(ws.URL, "127.0.0.1", "localhost", 1),
 		DatabaseURL: testDB(t), NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
 		WorkerCert: dir + "/client.crt", WorkerKey: dir + "/client.key", WorkerCA: dir + "/ca.crt"}}
+	e.cfg.Access = s.Config
 	e.start()
 	return e
 }
@@ -1012,8 +1031,8 @@ func TestSignIn(t *testing.T) {
 	}
 	e.must(anna, "list_apps", nil)
 	e.must(anna, "list_apps", nil)
-	e.must(as{"id-3", "x\u202e\tevil"}, "list_apps", nil)
-	if got := e.events("signed in"); got != "anna signed in for the first time; x evil signed in for the first time" {
+	e.visit(as{"id-3", "x\u202e\tevil"})
+	if got := e.events("signed in"); got != "anna signed in for the first time, as a creator. ID id-anna; x evil signed in for the first time. No role yet: /publisher admin role id-3 viewer" {
 		t.Fatalf("%q", got)
 	}
 }

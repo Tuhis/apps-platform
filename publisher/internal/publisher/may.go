@@ -20,9 +20,6 @@ var errCantAsk = &userError{status: http.StatusServiceUnavailable, text: "access
 // may returns nil if the user may do that. Any other answer than a clear yes is
 // a refusal. what is for the log.
 func (p *Publisher) may(ctx context.Context, u User, q access.Question, what string) error {
-	if !p.cfg.Enforce {
-		return nil
-	}
 	ok, err := p.access.May(ctx, u.ID, q)
 	if err != nil {
 		return errCantAsk // the access package logs why
@@ -80,6 +77,6 @@ func capital(s string) string {
 	return s
 }
 
-// Ready says whether this copy can do its work: if it has to ask who may do
-// what, whether it knows how.
-func (p *Publisher) Ready() bool { return !p.cfg.Enforce || p.access.Ready() }
+// Ready says whether this copy knows how to ask who may do what. Until then it
+// refuses everyone.
+func (p *Publisher) Ready() bool { return p.access.Ready() }
