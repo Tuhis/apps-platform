@@ -156,6 +156,18 @@ func TestLogLimit(t *testing.T) {
 			kept++
 		}
 	}
+	// A refused page: the note about lines left out isn't one of them.
+	c.refuse = "x"
+	e.worker.output = map[string][]logLine{"loud": nil}
+	for i := range 1000 {
+		e.worker.output["loud"] = append(e.worker.output["loud"], logLine{Time: time.Now().UnixNano() + int64(i), Text: strings.Repeat("x", 2000)})
+	}
+	before := e.p.logsDropped.Load()
+	e.collect(false)
+	if n := e.p.logsDropped.Load() - before; n != 1000 {
+		t.Errorf("counted %d of 1000", n)
+	}
+	e.p.logsDropped.Store(before)
 	if kept != logBurst+5*logRate-1 && kept != logBurst+5*logRate || kept+left != 5000 || e.p.logsDropped.Load() != int64(left) {
 		t.Errorf("kept %d, left out %d", kept, left)
 	}
@@ -240,7 +252,7 @@ func TestLogsRecover(t *testing.T) {
 
 	// Our own clock was wrong when the position was saved.
 	e.p.db.Exec(`UPDATE log_positions SET position = ? WHERE app = 'todo'`, at(1000*time.Hour))
-	e.worker.output["todo"] = []logLine{{Time: at(2 * logsAhead), Text: "still here"}}
+	e.worker.output["todo"] = []logLine{{Time: at(0), Text: "still here"}}
 	e.collect(true)
 	if !slices.Contains(c.got["apps/todo"], "still here") {
 		t.Error(c.got["apps/todo"])

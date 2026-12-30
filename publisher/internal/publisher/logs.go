@@ -130,7 +130,10 @@ func (p *Publisher) logSources(ctx context.Context) ([]logSource, error) {
 func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, err error) {
 	now := time.Now()
 	oldest, newest := now.Add(-logsBack).UnixNano(), now.Add(logsAhead).UnixNano()
-	begin := min(max(s.after, oldest), newest)
+	begin := max(s.after, oldest)
+	if s.after > newest { // our own clock was wrong when it was saved
+		begin = oldest
+	}
 	page, err := p.worker.output(ctx, s.app, begin)
 	if s.app != "" && isStatus(err, http.StatusNotFound) {
 		return false, nil // the next deployment brings it back
@@ -180,6 +183,9 @@ func (p *Publisher) collectPage(ctx context.Context, s *logSource) (more bool, e
 			// The same again would be refused again, and hold up what comes after.
 			// So go on, but as a failure: the collector may be refusing everything.
 			refused = errors.Join(refused, err)
+			if dropped[service] > 0 {
+				n-- // the note above
+			}
 		} else if err != nil {
 			return false, err
 		}
