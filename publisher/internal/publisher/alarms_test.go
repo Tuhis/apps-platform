@@ -95,7 +95,7 @@ func (e *env) alarmMetrics() string {
 	return b.String()
 }
 
-func (e *env) open(kind string, n int) {
+func (e *env) openAlarms(kind string, n int) {
 	e.t.Helper()
 	e.waitFor(fmt.Sprintf("%d of %s", n, kind), func() bool {
 		return strings.Contains(e.alarmMetrics(), fmt.Sprintf("apps_alarm_unacknowledged{kind=%q} %d\n", kind, n))
@@ -111,9 +111,9 @@ func TestAnAlarmStaysUntilItIsAcknowledged(t *testing.T) {
 	if after := <-s.after; after != "" {
 		t.Error(after)
 	}
-	e.open("program", 0)
+	e.openAlarms("program", 0)
 	s.lines <- line("program", "/run/evil\x1b[31m\u202e", first)
-	e.open("program", 1)
+	e.openAlarms("program", 1)
 	e.waitFor("Loki", func() bool { return len(c.lines("apps-vm/apps-alarm")) == 1 })
 	if got := c.lines("apps-vm/apps-alarm")[0]; got != `alarm 1, program: /run/evil at 2023-11-14 22:13:20 UTC parent="x"` {
 		t.Errorf("%q", got)
@@ -130,7 +130,7 @@ func TestAnAlarmStaysUntilItIsAcknowledged(t *testing.T) {
 	if after := <-s.after; after != first {
 		t.Error(after)
 	}
-	e.open("program", 1)
+	e.openAlarms("program", 1)
 
 	got := e.admin("GET", "/alarms")
 	wantText(t, got, "1  "+time.Now().UTC().Format("2006-01-02 "), "  program\n\nWhat the VM says, between", "\n/run/evil\nat 2023-11-14 22:13:20 UTC parent=\"x\"\n--- ")
@@ -140,7 +140,7 @@ func TestAnAlarmStaysUntilItIsAcknowledged(t *testing.T) {
 	if got := e.admin("POST", "/alarm-ack/1"); got != "done" {
 		t.Error(got)
 	}
-	e.open("program", 0)
+	e.openAlarms("program", 0)
 	if got := e.admin("POST", "/alarm-ack/1"); !strings.Contains(got, "no open alarm 1") {
 		t.Error(got)
 	}
@@ -154,7 +154,7 @@ func TestAHostileAlarmStream(t *testing.T) {
 	<-s.after
 	first := cursor(1)
 	s.lines <- line("killed", "runsc", first)
-	e.open("killed", 1)
+	e.openAlarms("killed", 1)
 	for _, bad := range []string{"rubbish", `[1]`, `{"kind":7}`, `{"detail":"` + strings.Repeat("x", 5000) + `"}`} {
 		s.lines <- "last: " + bad
 		if after := <-s.after; after != first {
@@ -162,13 +162,13 @@ func TestAHostileAlarmStream(t *testing.T) {
 		}
 	}
 	s.lines <- line("cleared\nkilled", "", "")
-	e.open("other", 1)
+	e.openAlarms("other", 1)
 	for range 50 {
 		s.lines <- line("program", "/run/evil", cursor(9))
 	}
 	e.waitFor("the flood", func() bool { return strings.Contains(e.admin("GET", "/alarms"), "program  and 49 more") })
-	e.open("program", 1)
-	e.open("killed", 1)
+	e.openAlarms("program", 1)
+	e.openAlarms("killed", 1)
 
 	// Nor does it move the place to go on from to where nothing comes.
 	for _, bad := range []string{"--file=x", "s=1;i=1", cursorAt(3, time.Now().Add(time.Hour)), strings.Replace(cursor(3), "t=", "t=fffffff", 1)} {
@@ -184,7 +184,7 @@ func TestAHostileAlarmStream(t *testing.T) {
 	}
 	s.lines <- line("lost", "", cursor(9))
 	e.waitFor("the count", func() bool { return strings.Contains(e.admin("GET", "/alarms"), "lost  and 1 more") })
-	e.open("lost", 100)
+	e.openAlarms("lost", 100)
 	if got := e.alarmMetrics(); strings.Contains(got, "evil") || strings.Contains(got, "cleared") {
 		t.Error(got)
 	}
@@ -230,10 +230,10 @@ func TestAlarmDrill(t *testing.T) {
 	e.waitFor("the drill", func() bool {
 		return !strings.Contains(e.alarmMetrics(), "apps_alarm_last_drill_timestamp_seconds 0\n")
 	})
-	e.open("program", 0)
+	e.openAlarms("program", 0)
 	// Its name covers nothing else.
 	s.lines <- line("program", "/tmp/2/drill-"+name, cursor(2))
-	e.open("program", 1)
+	e.openAlarms("program", 1)
 	if err := e.p.drill(t.Context()); err != nil || len(s.drills) > 0 {
 		t.Error("again on the same day", err)
 	}
@@ -244,7 +244,7 @@ func TestAlarmDrill(t *testing.T) {
 	}
 	wantText(t, e.admin("POST", "/alarm-test"), "done")
 	s.lines <- line("program", "/tmp/3/drill-"+<-s.drills, cursor(3))
-	e.open("program", 1)
+	e.openAlarms("program", 1)
 }
 
 // Such as after a hostile one, or one whose journal is another's.
@@ -261,5 +261,5 @@ func TestAWorkerThatRefusesTheCursor(t *testing.T) {
 	if after := <-s.after; after != "" {
 		t.Error(after)
 	}
-	e.open("other", 1)
+	e.openAlarms("other", 1)
 }

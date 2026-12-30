@@ -36,6 +36,8 @@ type Config struct {
 	NtfyURL       string // a topic
 	NtfyTokenFile string
 
+	NewConsole string // who gets the new console: "everyone", IDs of logins with commas between, or nobody
+
 	LogsURL string // an OTLP collector for apps' logs, or empty
 
 	Access access.Config // where people's roles are

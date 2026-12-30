@@ -806,8 +806,9 @@ func TestDownloadData(t *testing.T) {
 	}
 }
 
-func TestDownloadDataInTheConsole(t *testing.T) {
-	e := setup(t)
+func TestDownloadDataInTheConsole(t *testing.T) { eachConsole(t, testDownloadDataInTheConsole) }
+
+func testDownloadDataInTheConsole(t *testing.T, e *env) {
 	e.publish(anna, "todo")
 	e.worker.apps["todo"].data = []byte("a tar")
 	if _, text := e.browse(anna, "GET", "/apps/todo", nil, nil); !strings.Contains(text, `href="/apps/todo/data"`) {

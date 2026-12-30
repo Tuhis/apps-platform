@@ -333,7 +333,7 @@ keeps its icon.
 | Under way | A build shows its step, and the page follows it |
 | Partly known | With the app server away, the list still shows the apps, without colour and with "Not known", and old numbers with their age |
 | Refused or failed | A sentence with the reason and whom to ask, then, marked, what the app server said |
-| No access | R1's text, in the same frame and without a menu |
+| No access | R1's text, in the same frame. Without a menu for someone who has no role, since its entries would refuse them too |
 
 ### Entering a secret
 

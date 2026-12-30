@@ -1,0 +1,28 @@
+{{define "top"}}<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="color-scheme" content="light dark">
+<title>{{.Title}}{{if .Brand}} · {{.Brand}}{{end}}</title>
+<link rel="preload" href="{{asset "gabarito.woff2"}}" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="{{asset "console.css"}}">
+</head>
+<body{{if .Bare}} class="bare"{{end}}>
+<a class="skip" href="#main">Skip to the content</a>
+<header class="top">
+<a class="brand" href="/">{{.Brand}}</a>
+{{if not .Bare}}<nav class="menu" aria-label="Main">
+<a href="/"{{if eq .Current "apps"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="3" width="7.5" height="7.5" rx="2"/><rect x="3" y="13.5" width="7.5" height="7.5" rx="2"/><rect x="13.5" y="13.5" width="7.5" height="7.5" rx="2"/></svg>Apps</a>
+{{if not .Viewer}}<a href="/connect"{{if eq .Current "agent"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H11l-5 4v-4H4z"/><path d="M9 10.5h6"/></svg>Your agent</a>{{end}}
+{{if .Operator}}<a href="/operator"{{if eq .Current "operator"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></svg>Operator</a>{{end}}
+</nav>{{end}}
+<details class="account"><summary aria-label="Your account">{{.Initial}}</summary>
+<div><p>Signed in as<br><b>{{template "name" .User}}</b></p><a class="button quiet" href="/oauth2/logout">Sign out</a></div></details>
+</header>
+<main id="main" tabindex="-1">
+{{end}}
+
+{{define "bottom"}}</main>
+</body>
+</html>{{end}}

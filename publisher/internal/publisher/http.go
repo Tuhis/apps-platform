@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
 //go:embed console.css
@@ -23,6 +25,7 @@ func (p *Publisher) Handler() http.Handler {
 		rw.Header().Set("Content-Type", "text/css; charset=utf-8")
 		rw.Write(css)
 	})
+	mux.HandleFunc(console.AssetPattern, console.ServeAsset)
 	mux.Handle("/", p.console())
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		h := rw.Header()
