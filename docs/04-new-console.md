@@ -65,7 +65,7 @@ Most of these take one look or one tap, and many happen on a phone.
 | OD5 | Can people do more in it than today: start a stopped app, go back to an older version, delete an app? | Not in R4. Agents already go back and delete, and will start one with R7's `start_app` (`RL3`). Each of the three here is one more thing that a hostile page could try to set off | **All three**, 2026-12-30. To delete one, its name must be typed, as recommended |
 | OD6 | Does the operator get pages in it: people, roles, limits, agents' notes? | No. The operator's commands can't be reached from outside. As web pages, a mistake in the console could give someone a role or stop everyone's apps | **Yes, all of it**, 2026-12-30, as the last part of R4, after the switch |
 | OD7 | How are the operator's pages kept apart from the rest? | An address of their own, with a login that ends after an hour. A flaw in the console, or a browser left open, then couldn't act as the operator | **The same console, without another login**, 2026-12-30. [What that means](#what-od7-accepts) |
-| OD8 | What stays a command, even so? | **Making someone an operator, and recovery and setup**: `rebuild-all`, `access-init`, and what R2 and R12 add of that kind. Then nobody who gets into the pages can stay there, and what is needed when the pages are down doesn't depend on them | To be confirmed. The design follows the recommendation |
+| OD8 | What stays a command, even so? | Making someone an operator, and recovery and setup: `rebuild-all`, `access-init`, and what R2 and R12 add of that kind | **Nothing: every operator action gets a page**, 2026-12-30. The commands stay beside the pages. Two things can't work as a page: `access-init`, since the console refuses everyone until the model is loaded, and making the first operator |
 
 ## Decisions
 
@@ -87,7 +87,7 @@ Most of these take one look or one tap, and many happen on a phone.
 | D14 | **A setting says who gets the new console**: nobody, a list of login IDs, or everyone. The same addresses then show the new page if there is one, and today's if not. Routes, access and actions are the same code for both. After the switch, today's pages and the setting are removed. | OD4. Each step can be merged and deployed without anyone else seeing it, the owner tries it with real apps, and the way back is the setting. |
 | D15 | **What can't be undone has a page of its own**, which says what will be lost. Deleting needs the app's name typed, and the server compares it. Going back needs one more tap. Starting needs none. | The page works without a script, and nothing is deleted by a tap too many. |
 | D16 | **Actions here call the same functions as the agents' tools**, with the same checks, limits and audit log. | One place decides. An app that the operator stopped can't be started from here either. |
-| D17 | **Being the operator is a relation of its own in OpenFGA**, `operator`, with the question `can_operate`. Only `publisher admin operator <who> on` or `off` writes it. It isn't a role: the operator also is a creator or a viewer, or neither. | It is asked at each request like the others, and no page can give it (OD8). |
+| D17 | **Being the operator is a relation of its own in OpenFGA**, `operator`, with the question `can_operate`. `publisher admin operator <who> on` or `off` writes it, and so does the operator's page about a person (OD8). It isn't a role: the operator also is a creator or a viewer, or neither. | It is asked at each request like the others. The command makes the first operator, and can always take the right away from anyone. |
 | D18 | **The operator's pages load no script**, as those for secrets (D9). For everyone else, their addresses answer like ones that don't exist. | They show the most text from others, and can do the most. |
 | D19 | **Every change on the operator's pages is recorded with the person who made it, and sent to the operator's phone** in the same transaction, as other notifications are. | With OD7, this is how someone else at work there is noticed. |
 | D20 | **The operator's pages show no more than the commands do**: no data, source, secrets' names or logs of other people's apps. | The operator can get at those in other ways, but one stolen session shouldn't. |
@@ -113,7 +113,8 @@ exact to the pixel, and where they differ from the text, the text counts.
 
 ![A stopped app, going back to a version and deleting an app](04-new-console/actions.png)
 
-**The operator's pages**: apps, one app, people, a role, and agents' notes.
+**The operator's pages**: apps, one app, people, a role, and agents' notes. Repairs, and
+making someone an operator, are made of the same parts and aren't drawn.
 
 ![The operator's pages at phone and computer widths, light and dark](04-new-console/operator.png)
 
@@ -203,7 +204,7 @@ What a hostile author or app could try with this change:
 | Look like the console: a name or message that reads as our words | Names of apps and secrets allow only a few characters. The rest is marked as someone else's words (D4), and never in the sentence (D3) |
 | Put numbers from the VM into the drawing | Numbers are checked when they arrive (R7), and positions are computed from them, never copied |
 | Start, go back or delete through the author's browser | The console refuses forms from other origins, can't be framed, and changes nothing when a page is only loaded. Shown for each action: refused from an app's origin, works from here |
-| Become a creator, or get higher limits, through the operator's browser | The same, and only the operator's account may ask. An app can link the operator to a page, but the change is theirs to confirm |
+| Become a creator or an operator, or get higher limits, through the operator's browser | The same, and only the operator's account may ask. An app can link the operator to a page, but the change is theirs to confirm |
 | Fool the operator with a name or a note | A role goes to the login's ID, which stands on the page beside the name. Names and notes are marked as someone else's words (D4) |
 | Break the layout with a very long word | It wraps anywhere, tested at 320 px |
 
@@ -215,9 +216,12 @@ What a hostile author or app could try with this change:
   same while the operator visits it. Two things would have to fail for that: the escaping,
   and the policy that runs only our own file.
 
-What limits it: nobody can become an operator there, or stay one after `operator <who>
-off`, which counts from the next request (D17, OD8). Every change is on the operator's
-phone within moments (D19). What the pages show is little (D20). A deleted app's data is
+- **Whoever gets in can stay**: with OD8 they can make their own account an operator, and
+  take the right from the others.
+
+What limits it: every change is on the operator's phone within moments (D19), a new
+operator first of all. `publisher admin operator <who> off` works whatever was done in the
+pages, and counts from the next request (D17). What the pages show is little (D20). A deleted app's data is
 kept for 14 days. What is left is the owner's decision, and a separate login can be added
 without a new design of the pages.
 
@@ -240,7 +244,7 @@ it.
 | `/apps/<app>/versions/<n>/go-back` | Go back to a version | New |
 | `/apps/<app>/delete` | Delete an app | New |
 | `/connect` | Connect an agent | The same |
-| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
+| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/repairs`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
 | `/assets/<hash>/<file>` | D11 | New. `/console.css` stays as long as today's pages |
@@ -363,13 +367,15 @@ After each, the browser is sent to a page that shows how things are now, from th
 |---|---|---|
 | **Apps** | Every app with its owner, state and use, and those that only the app server knows. The sentence counts what is stopped | – |
 | **One app** | Its limits, which of them are its own and since when, and what it uses | Its limits; stop and release it; delete it, with the name typed. An app that only the app server knows can only be deleted |
-| **People** | Name, ID, role, first visit, number of apps. Whoever has no role comes first, and is the sentence | Their role, and the limits for all their apps together |
+| **People** | Name, ID, role, first visit, number of apps. Whoever has no role comes first, and is the sentence | Their role, the limits for all their apps together, and whether they are an operator. That has a page of its own, which says what an operator can do, and wants their name typed |
+| **Repairs** | What the record and the app server disagree on, and how far a rebuild is | `rebuild-all`. It goes on in the background, and the page shows how far it is from the record. R2's `access-compare` and R12's `secrets-adopt` get their places here |
 | **Notes** | Agents' notes, the newest first, as someone else's words, with who, when and which app | Close and remove one |
 
 They do what the commands do, through the same functions: the limits that the worker
 refuses are refused here, and `none` warns that it takes copies away too. Someone who has a
 role but never visited is on the list with their ID alone. A new person who can't be on it
-yet, because they never visited, still needs the command. The commands all stay.
+yet, because they never visited, still needs the command. The commands all stay: the pages
+are no help while the console is down.
 
 R2's operator commands for one app's access get their place on **One app** once R2 is there.
 
@@ -446,13 +452,13 @@ stored: a relation in OpenFGA that older releases ignore.
 | **NC5** | The script | With scripts off, all earlier tests pass. With them on: a build's end shows within 10 seconds without a tap, and a page with text in a field never loads again by itself. Times are right in a zone with daylight saving. A chart can be read by finger and by keyboard. An attempt to write HTML from the script is refused by the browser |
 | **NC6** | Starting, going back and deleting. Needs `RL3` | Tests, for each of the three: the owner can; another creator, a viewer, a former creator and someone without a role can't, and the answers for an app that doesn't exist are the same. A form from an app's origin is refused, and the same from here works. Loading a page changes nothing. An app that the operator stopped can't be started. A wrong, empty or differently spelled name deletes nothing, and the right one does. All count towards the same limits as the agent's, and are in the audit log |
 | **NC7** | [The switch](#the-switch), then without today's pages | Before: every flow by hand on an iPhone and an Android phone, and with VoiceOver or NVDA, and the owner has said yes. After it: every address that the old console had still answers, for each kind of person. A week later, today's pages and the setting are gone, and so are their tests. `README.md` and the texts for agents are true again |
-| **NC8** | The operator's pages. Needs `RL6` | Tests: every address below `/operator` answers an operator, and everyone else, creators included, exactly as an address that doesn't exist. Taking the relation away counts from the next request. No page and no tool writes it. Each change does the same as its command, is recorded with the person's ID, and sends one notification. Each is refused from an app's origin and works from here. A role goes to the ID on the page, also when two people have the same name. Hostile names and notes show as text. No page holds a secret's name, a log or a link to data or source. OpenFGA failing means a refusal. In production, someone new gets a role from the owner's phone |
+| **NC8** | The operator's pages. Needs `RL6` | Tests: every address below `/operator` answers an operator, and everyone else, creators included, exactly as an address that doesn't exist. Taking the relation away counts from the next request, by command and by page, and the command works after every other operator was removed. No agent's tool writes it. A rebuild that is started from the page goes on when the browser is closed, and can be started again after the publisher stopped in the middle. Each change does the same as its command, is recorded with the person's ID, and sends one notification. Each is refused from an app's origin and works from here. A role goes to the ID on the page, also when two people have the same name. Hostile names and notes show as text. No page holds a secret's name, a log or a link to data or source. OpenFGA failing means a refusal. In production, someone new gets a role from the owner's phone |
 
 ## Out of scope
 
 - **What R2, R3 and R5 decide**: who may open what, invitations, and what an app says about
   itself.
-- **A login of its own for the operator's pages** (OD7), and what stays a command (OD8).
+- **A login of its own for the operator's pages** (OD7).
 - **Publishing from the console.** Agents do that.
 - **The login page, and the page that refuses to open an app.** The first is the private
   side's. The second is the access check's, a separate program: it can take over the colours

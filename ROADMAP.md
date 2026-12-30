@@ -20,7 +20,7 @@ change on the private side".
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). Its questions are answered, not started |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
-| R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). Its questions are answered but for OD8, not started |
+| R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). Its questions are answered, not started |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). `RL2` to `RL4` are built in the worker, the rest is under way |
@@ -144,7 +144,7 @@ operator's pages come last.
 - **NC2** to **NC4**: the list of apps, an app's page, and entering a secret.
 - **NC5** and **NC6**: the script, and starting, going back and deleting.
 - **NC7**: the switch, and today's console goes away.
-- **NC8**: the operator's pages: apps, people, limits and agents' notes.
+- **NC8**: the operator's pages: apps, people, limits, repairs and agents' notes.
 
 **Order**: After R7's part of the console (`RL8`), its `start_app` (`RL3`) and its limits for
 one app or person (`RL6`). A setting is made on the private side. Before R5, so that the
@@ -153,8 +153,8 @@ wait.
 
 **Acceptance**: [NC1 to NC8](docs/04-new-console.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. The doc's questions are answered,
-but for OD8, which waits for the owner's confirmation.
+**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to
+OD8, are answered.
 
 ## R5 — The console for viewers
 
