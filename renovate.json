@@ -8,6 +8,13 @@
   },
   "packageRules": [
     {
+      "description": "The VM's packages, gVisor among them, come only from flake.lock. Open their pull request before the others, or the limit on how many are opened at a time can keep it waiting.",
+      "matchUpdateTypes": [
+        "lockFileMaintenance"
+      ],
+      "prPriority": 10
+    },
+    {
       "description": "Follow claude-code-action's releases. The Claude workflows pin a commit newer than v1.0.298 but carry that version in the comment. Without this rule Renovate would open a digest PR moving the pin back to v1.0.298's own commit, which caps Opus 5.6 at 32,000 output tokens. New releases still get PRs. Drop this rule once the pin is a release's own commit.",
       "matchManagers": [
         "github-actions"
