@@ -26,7 +26,10 @@ type Config struct {
 	CaddyConfig  string // what Caddy starts from, kept in step with what it runs
 	ResolvConf   string // mounted in every container, see containers.nix
 	Runtime      string
-	BuilderImage string // a tag that is already loaded
+	// Which build of the runtime that is. An app that was started with another
+	// one is started again.
+	RuntimeVersion string
+	BuilderImage   string // a tag that is already loaded
 
 	FirstPort int
 	LastPort  int

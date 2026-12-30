@@ -56,6 +56,9 @@ It puts back every minute what should be running, so `docker stop` on an app
 lasts no longer than that. To stop one for good, use the worker's `stop`. To stop
 everything, stop `apps-worker` first, or the VM.
 
+An update of gVisor doesn't reach a container that already runs, so the worker
+starts every app again after one. Each is away for a few seconds.
+
 A deleted app's data stays in `/appdata/trash` for 14 days. The copies from
 before its deploys go within a minute or so, except one that an unfinished undo
 still needs. If deploys are refused because the disk is almost full, that is the

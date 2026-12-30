@@ -113,6 +113,16 @@ in
         prefixLength = 24;
       }
     ];
+    # A gVisor of another build, for the test to switch to like comin does.
+    system.switch.enable = lib.mkForce true;
+    specialisation.other.configuration.virtualisation.docker.daemon.settings.runtimes.runsc.path =
+      lib.mkForce "${
+        pkgs.runCommand "other-gvisor" { } ''
+          cp -r --no-preserve=mode ${pkgs.gvisor} $out
+          chmod -R +x $out/bin
+          sed -i "s|${pkgs.gvisor}|$out|g" $out/bin/runsc
+        ''
+      }/bin/runsc";
     # See isolation.nix for these three.
     boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
     systemd.services."serial-getty@ttyS0".enable = lib.mkForce false;
@@ -380,6 +390,25 @@ in
       with subtest("stop and start"):
           api("POST", "/apps/evil/stop")
           assert "stopped" in get("evil")
+          vm.fail("docker container inspect app-evil")
+          api("POST", "/apps/evil/start")
+          serves("evil", "v1")
+
+      with subtest("an update of gVisor reaches the apps that run"):
+          def runtime(app):
+              return vm.succeed(f"docker inspect -f '{{{{index .Config.Labels \"apps.runtime\"}}}}' app-{app}")
+          assert "other-gvisor" not in runtime("poll")
+          api("POST", "/apps/evil/stop")
+          vm.wait_for_unit("multi-user.target")
+          vm.succeed("/run/booted-system/specialisation/other/bin/switch-to-configuration test >&2")
+          vm.wait_until_succeeds("docker inspect app-poll | grep apps.runtime.*other-gvisor", timeout=60)
+          client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=60)
+          client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+          assert "newer" in inside("poll", "cat /data/note")
+          # Docker can pause it, and the old sandbox is gone.
+          client.succeed(f"{curl()}/apps/poll/data -o /tmp/poll.tar", "tar xOf /tmp/poll.tar note | grep newer")
+          sandboxes = vm.succeed("for p in $(pgrep -f ^runsc-sandbox); do readlink /proc/$p/exe; done").split()
+          assert len(sandboxes) == 1 and "other-gvisor" in sandboxes[0], sandboxes
           vm.fail("docker container inspect app-evil")
           api("POST", "/apps/evil/start")
           serves("evil", "v1")
