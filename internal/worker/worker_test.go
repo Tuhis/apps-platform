@@ -449,6 +449,7 @@ type fakeDocker struct {
 	output  []string // with times
 	state   string   // what inspect answers, if not an app that exited with code 7
 	labels  map[string]string
+	zombies int // how many times removing says that it couldn't kill the app
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -459,6 +460,9 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	switch {
 	case d.refuse != "" && strings.Contains(call, d.refuse):
 		http.Error(rw, `{"message":"no"}`, 500)
+	case strings.HasPrefix(call, "DELETE /containers/") && d.zombies > 0:
+		d.zombies--
+		http.Error(rw, `{"message":"could not kill container: PID 7 is zombie and can not be killed"}`, 500)
 	case strings.HasPrefix(call, "DELETE /containers/"):
 		d.running = ""
 	case call == "POST /containers/create":
@@ -860,6 +864,17 @@ func TestAppMovesToANewRuntime(t *testing.T) {
 				t.Errorf("the data is %q", got)
 			}
 		})
+	}
+}
+
+// What another runtime ran dies, but Docker notices only after it has answered.
+func TestAppMovesThoughDockerIsLate(t *testing.T) {
+	w, fake, _ := testWorker(t, nil)
+	w.cfg.RuntimeVersion = "new"
+	fake.running, fake.state, fake.zombies = "one", `{"State":{"Running":true}}`, 1
+	w.settleAll(t.Context())
+	if fake.running != "one" || fake.labels["apps.runtime"] != "new" {
+		t.Errorf("%q runs, with labels %v", fake.running, fake.labels)
 	}
 }
 

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // docker is the little of the Engine API the worker needs. Not the CLI: it
@@ -117,8 +118,21 @@ func (d *docker) stop(ctx context.Context, name string) error {
 	return ignore(d.call(ctx, "POST", "/containers/"+name+"/stop?t=10", nil, nil), 404)
 }
 
+// remove tries again if Docker says that it couldn't kill the container. After
+// an update of gVisor the old one is gone from the disk, so Docker kills the
+// process itself, and can answer just before it sees that this has worked.
 func (d *docker) remove(ctx context.Context, name string) error {
-	return ignore(d.call(ctx, "DELETE", "/containers/"+name+"?force=1&v=1", nil, nil), 404)
+	for try := 1; ; try++ {
+		err := ignore(d.call(ctx, "DELETE", "/containers/"+name+"?force=1&v=1", nil, nil), 404)
+		if err == nil || try == 3 || !strings.Contains(err.Error(), "could not kill container") {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (d *docker) ensureNetwork(ctx context.Context, name string) error {
