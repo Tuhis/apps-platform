@@ -24,6 +24,8 @@ type Config struct {
 	DockerSocket string
 	CaddySocket  string
 	CaddyConfig  string // what Caddy starts from, kept in step with what it runs
+	CaddyBusyLog string // what it writes about requests over MaxRequests
+	OutputCounts string // where cmd/runsc-output counts the lines it leaves out
 	ResolvConf   string // mounted in every container, see containers.nix
 	Runtime      string
 	Cgroups      string // where the kernel shows them, /sys/fs/cgroup
@@ -49,6 +51,7 @@ type Config struct {
 	BuildCPUs     float64
 	MaxLog        int64
 	MaxSecret     int64
+	MaxRequests   int // of one app, at a time
 	DefaultLimits Limits
 	MaxLimits     Limits
 	DefaultOwner  OwnerLimits

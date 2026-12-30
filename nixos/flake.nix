@@ -42,6 +42,7 @@
           ./modules/disks.nix
           ./modules/comin.nix
           ./modules/firewall.nix
+          ./modules/network-limits.nix
           ./modules/containers.nix
           ./modules/metrics.nix
           ./modules/worker.nix
@@ -80,6 +81,7 @@
         isolation = pkgs.testers.runNixOSTest ./tests/isolation.nix;
         worker = pkgs.testers.runNixOSTest ./tests/worker.nix;
         limits = pkgs.testers.runNixOSTest ./tests/limits.nix;
+        network-limits = pkgs.testers.runNixOSTest ./tests/network-limits.nix;
       };
     };
 }

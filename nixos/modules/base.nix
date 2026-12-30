@@ -89,6 +89,11 @@
         "flakes"
       ];
       trusted-users = [ "@wheel" ];
+      # comin runs as root. No service or app needs Nix.
+      allowed-users = [
+        "root"
+        "@wheel"
+      ];
       auto-optimise-store = true;
     };
     gc = {

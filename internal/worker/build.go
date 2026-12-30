@@ -130,7 +130,8 @@ func (w *Worker) buildArgs(work string) []string {
 		"--read-only", "--tmpfs", "/tmp:size=64m", "--tmpfs", "/run:size=64m",
 		"--cgroup-parent", buildsSlice, "--memory", fmt.Sprint(w.cfg.BuildMemory), "--memory-swap", fmt.Sprint(w.cfg.BuildMemory),
 		"--cpus", fmt.Sprint(w.cfg.BuildCPUs), "--pids-limit", "4096",
-		"--log-driver", "none",
+		// It writes the image to stdout. BuildKit limits what the steps print.
+		"--log-driver", "none", "--annotation", "apps.output.whole=true",
 		"--volume", w.cfg.ResolvConf + ":/etc/resolv.conf:ro",
 		"--volume", work + ":/work",
 		"--annotation", "dev.gvisor.spec.mount.work.source=" + work,

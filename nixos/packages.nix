@@ -22,6 +22,22 @@ let
     meta.mainProgram = "worker";
   };
 
+  # On its own, so that a change to the worker doesn't restart Docker.
+  runscOutput = pkgs.buildGoModule {
+    pname = "runsc-output";
+    version = "0";
+    src = lib.fileset.toSource {
+      root = ../.;
+      fileset = lib.fileset.unions [
+        ../go.mod
+        ../cmd/runsc-output
+      ];
+    };
+    vendorHash = null;
+    ldflags = [ "-X main.runsc=${pkgs.gvisor}/bin/runsc" ];
+    env.CGO_ENABLED = 0;
+  };
+
   # Runs one build (internal/worker/build.go): the source as .tar.gz on stdin,
   # the image on stdout, the log on stderr. /work is disk-backed and limited.
   buildScript = pkgs.writeTextFile {
@@ -90,5 +106,5 @@ let
   };
 in
 {
-  inherit worker builderImage;
+  inherit worker builderImage runscOutput;
 }

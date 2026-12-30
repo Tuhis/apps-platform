@@ -112,9 +112,9 @@ put to them as what happens unless they object, and they didn't.
 | D5 | **CPU is shared by weight and capped by quota.** The system's weight is the highest, then the apps', then the builds'. All persons have the same, and so do all apps of one person. | The weight decides when the CPU is short, and costs nothing when it isn't. The quota stays as well, so that an app feels the same on a quiet day as on a busy one, and its author isn't surprised later. |
 | D6 | **Disk speed is capped per app, in bytes and in operations per second, on each of the two disks**: the one with apps' data and the one with their images. Both are `io.max` on its slice, with a number for each disk. Builds get their own caps on theirs. | The kernel counts delayed writes against the group that made them, on both XFS and ext4. *(Added 2026-12-30: to begin with, an app may write 40 MB and read 100 MB a second, with 300 and 1,000 operations.)* A weight would be fairer, but works only with a certain I/O scheduler or cost model set up for the disk, and nothing would tell us that it had stopped working. |
 | D7 | **Disk space is counted with everything an app causes**: its data, the copies made before deploys, and its images. Copies: three, but together at most twice the app's data limit. Images: three versions, but together at most 3 GB. The oldest go first, and never the newest copy or the running version. The check for room asks for this app's share, not only how full the disk is. | What an app costs is all of that, and its creator should see one number for it. |
-| D8 | **The network is limited where the firewall already stands, by the app's own bridge**: bytes per second each way, and open connections to the outside. | One place knows which app a packet belongs to, and an app can't change it. Dropping what is over the rate is enough: TCP slows down. |
-| D9 | **Caddy allows each app a number of requests at a time** (`max_requests` of the upstream), and answers 503 above it. | Caddy is shared, so what waits for a slow app must not add up there. |
-| D10 | **An app's output has a budget**, like the rest of what it uses. | Whatever an app prints is work for services that all apps share. How it is done is `RL5`'s to settle, by measuring. |
+| D8 | **The network is limited where the firewall already stands, by the app's own bridge**: bytes per second each way, and open connections to the outside. | One place knows which app a packet belongs to, and an app can't change it. Dropping what is over the rate is enough: TCP slows down. *(Added 2026-12-30: the limits are in a table of their own beside the firewall's. A reload replaces the firewall's table, and the kernel would forget which connections it had counted. New connections are limited too, to 100 a second after the first 500: a closed one stays in the kernel's table for a while, and `ct count` doesn't count it, so the table couldn't be sized by open ones alone.)* |
+| D9 | **Caddy allows each app a number of requests at a time** (`max_requests` of the upstream), and answers 503 above it. | Caddy is shared, so what waits for a slow app must not add up there. *(Checked 2026-12-30 in the source of the pinned version, 2.11, and by trying: it needs no health checks, and Caddy's error is a 503, where an app that can't be reached is a 502 or 504, so the two get different pages. WebSockets and server-sent events count until they end, and a new config doesn't lose the count. Caddy has no counter for it, so it writes one line for each request it turned away, with the app's host name and nothing about the visitor, and the worker counts those. Added on the same day: it takes at most 16 KB of response headers for each.)* *(Revised 2026-12-30: 100 requests instead of 200. Caddy keeps an answer's headers until the answer is over, about 1.1 MB for 16 KB of short ones, and one person's five apps at both limits must fit into its memory, which is now 1.5 GB. WebSockets and event streams count towards the 100 for as long as they are open, so an app that keeps one for each open page has room for 100 pages.)* |
+| D10 | **An app's output has a budget**, like the rest of what it uses. | Whatever an app prints is work for services that all apps share. *(Decided 2026-12-30 after measuring, see [Output](#output): Docker's own options change what is kept, not what Docker reads.)* A process for each container stands between the sandbox and Docker, reads at most 256 KB a second, and passes on 50 lines a second after the first 3000. |
 | D11 | **Builds take turns by author.** The publisher sends the worker at most one deployment per author at a time. The others stay queued in its record, and `get_deployment` says how many are ahead. | One build runs at a time, and may take ten minutes. A person can have two deployments under way, and turns decide whose is next. Only the publisher knows people. |
 | D12 | **Limits belong to the app, not to its version.** The publisher's record holds what the operator set, and the worker applies it to the running container at once. | Today they are stored with each version, so a rollback would bring old ones back. The record is what `rebuild-all` works from. |
 | D13 | **A lowered limit never destroys anything.** A memory limit below what the app uses now is refused, with the number. A data limit below the use is allowed: the app can read and delete, and not write more. | Setting the first would end the app on the spot. |
@@ -131,6 +131,8 @@ put to them as what happens unless they object, and they didn't.
 | Idea | Why not |
 |---|---|
 | Sum of all limits must fit in the VM | See OD1. Most apps are idle most of the time. |
+| `mode=non-blocking`, or another of Docker's log drivers, for the output | They change what is kept, not what Docker reads. See [Output](#output). |
+| Docker's logging plugin for the output | It gets lines from Docker, which has read them already, and an app would hang while the plugin restarts. |
 | Swap, or compressed memory | Trades one app's death for everybody's delay, which is what this is meant to prevent. |
 | Limits through Docker's options alone | Their counters end with the container, and not every option works with gVisor. |
 | Choosing whom to end by a regular look only, as `systemd-oomd` does | An app can fill the rest between two looks. D3 has the kernel slow it down and call. |
@@ -180,10 +182,24 @@ source of the release that `flake.lock` pins, and in a VM.
 | Files on disk | 1 GB and 10,000 files plus 100 per MB | D7, and 10 % of the disk kept free | XFS project quota | Holds: the VM's file system refuses the write |
 | Data, copies and images together | D7 | 30 GB for each person, D17 | The worker, before each deploy | Not involved |
 | Network speed | 100 Mbit/s each way, `RL1` | What is outside the VM decides | nftables, on the app's bridge | Holds: outside the sandbox. Everything the sandbox sends crosses the bridge |
-| Outgoing connections | 512 open at a time | The kernel's table is sized for all apps at their limit | nftables `ct count` | As above. gVisor's stack keeps the connections, and the VM's kernel tracks each one it lets out |
-| Requests at a time | 200 | | Caddy, D9 | Not involved |
-| Output | `RL5` | | D10 | Not involved: it leaves through a pipe |
+| Outgoing connections | 512 open at a time, and 100 new ones a second | The kernel's table is sized for all apps at their limit | nftables `ct count` | As above. gVisor's stack keeps the connections, and the VM's kernel tracks each one it lets out |
+| Requests at a time | 100, each with at most 16 KB of response headers | Caddy has 1.5 GB of memory | Caddy, D9 | Not involved |
+| Output | 50 lines a second and 3000 at once, where each 256 bytes count as one more. 256 KB a second is read | | `cmd/runsc-output`, D10 | Not involved: it leaves through a pipe |
 | A build | 4 GB of memory, 4 cores, 8 GB of disk, 10 minutes, an image of 1.5 GB | One at a time, D11 | As for an app | As for an app: BuildKit runs inside one sandbox |
+
+*(Added 2026-12-30.)* 100 Mbit/s, 512 connections, 100 new ones a second, 100
+requests and the budget for output are chosen, not measured. The kernel's table for
+connections has room for 200 apps (the worker's ports) with 512 open, 500 opened
+at once and 1,000 closed in the last 10 seconds each, which is a calculation.
+What holds was measured on GitHub's runners on the same day:
+
+| | With the limit | Without it |
+|---|---|---|
+| An app sends, and receives | 12.8 and 12.7 MB/s | |
+| The quiet app's 95th percentile beside an app that sends (16 ms alone) | 31 ms | 319 ms |
+| Connections that an app has open when it tries 1500 | 512 | 1500 |
+| The quiet app's 95th percentile beside those (16 ms alone) | 18 ms | 16 ms |
+| The quiet app beside 1000 requests that stay (16 ms alone) | 16 ms | No answer |
 
 The numbers without "`RL1`" are today's or a first proposal, and `RL1` may change
 them too.
@@ -194,7 +210,10 @@ The VM's size is the private side's to choose. This side works out the ceilings
 when the VM boots, from the memory it finds:
 
 - builds: 4 GB, one build at its limit,
-- the system: 2 GB, or what `RL1` finds that it needs,
+- the system: 2.5 GB. *(Raised from 2 GB on 2026-12-30: Caddy may use 1.5 GB of it
+  instead of 1, and the others keep the 1 GB that was left for them. The apps' part
+  is 0.5 GB smaller for that, which is what four apps are promised. The tests' VMs
+  have 4 GB and set 1 GB here, as before, so their apps' part is the same.)*
 - the apps: the rest.
 
 If the apps' part is less than eight promises, the worker logs an error and
@@ -214,7 +233,7 @@ deploys nothing new, but starts what it has.
 | The person's disk space | Keeps running. The next deploy is refused | Nothing | "Your apps use 29 of 30 GB", with the largest, and a warning from 80 % |
 | Outgoing connections | New ones fail, open ones stay | Whatever the app makes of it | "Too many open connections (512)" |
 | Requests at a time | Doesn't notice | 503 above the limit | How many were turned away |
-| Output | Keeps running. Lines over the budget are left out | Nothing | How many lines were left out |
+| Output | Keeps running. Lines over the budget are left out, and beyond 256 KB a second printing waits | Nothing | How many lines were left out |
 | Ten deaths in an hour (OD4) | Stays down | A page that says that its author has to look at it | "Stopped after ten crashes in an hour", with the reasons |
 | Build | The build fails, and the old version keeps running | Nothing | The deployment's error names the limit, not only the step that failed |
 
@@ -229,7 +248,9 @@ deploys nothing new, but starts what it has.
   flag doesn't do: it is lost when Docker starts the container again.
 - **The rest**: Caddy's, nftables' and the quota's counters, on the same round.
 - The last 20 events of an app are kept with its state on disk, so that they
-  outlive the worker.
+  outlive the worker. *(Added 2026-12-30: an app at its limit of connections,
+  requests or output may be there at every look, so what comes within 10 minutes
+  of such an event is added to it, unless the app was deployed or started since.)*
 
 ### Where it shows
 
@@ -270,6 +291,54 @@ request, and writes the points. Numbers that can't be true are left out: below
 zero, not a number, from the future, or for an app that the record doesn't know.
 Deleting an app deletes its history.
 
+### Output
+
+*(Added 2026-12-30 with `RL5`.)* Docker reads all that a container prints,
+whichever log driver it has: `mode=non-blocking` and the `local` driver change what
+happens afterwards, and `none` throws it away after reading. That is from the
+source of the pinned version. An app that printed 80-byte lines as fast as it could
+for 8 seconds cost Docker's service this, on a runner on 2026-12-30:
+
+| | Cores | Written | The quiet app's 95th percentile |
+|---|---|---|---|
+| Nothing printed | 0.01 | 0 | 12 ms |
+| `json-file` | 1.08 | 2.7 MB/s | 19 ms |
+| `json-file`, non-blocking | 1.52 | 2.8 MB/s | 25 ms |
+| `local` | 1.42 | 0.8 MB/s | 26 ms |
+| `local`, non-blocking | 1.68 | 1.5 MB/s | 28 ms |
+| `none` | 0.48 | 0 | 16 ms |
+| `json-file` behind `runsc-output` | 0.01 | 0.03 MB/s | 12 ms |
+
+So the budget is kept before Docker. With a clock that is slow to read, as a VM may
+have, the last one takes 0.04 cores: `runsc-output` reads the clock once for each
+piece of up to 64 KB, not for each line.
+
+- **Where**: Docker starts `runsc-output` in place of `runsc`. When a container is
+  created it puts a process between the sandbox's stdout and stderr and Docker,
+  and becomes `runsc`. The process belongs to the container, so a restart of
+  Docker or of the worker loses what it did before, and no more.
+- **Which containers**: every one that doesn't say otherwise, so forgetting it
+  isn't possible. Only a build says otherwise, with an annotation, which an image
+  can't set: it writes its image to stdout, and BuildKit limits what its steps
+  print.
+- **The budget** counts as the publisher does for the operator's logs, so nothing
+  is cut twice.
+- **While an app starts** the budget is the same. In the 30 seconds that it has to
+  answer, about 7 MB are read. An app that prints more waits for that, and may be
+  too late.
+- **The count** is in a file for each app that the worker reads.
+- **Rights**: it reads what an app wrote, so before it does, it gives up all but its
+  open files. Each has a user of its own without capabilities, sees no process, no
+  network and an empty directory for a root, can't gain privileges, and can't write
+  a file larger than the count.
+- **If it can't start**, neither does the container, and Docker says why.
+- **Updates**: a container keeps the path of the runtime that it was started with, so
+  Docker controls it with the gVisor that it runs on until the worker replaces it.
+  That needs a path without `runtimeArgs`: for those Docker writes a script, which
+  it deletes when it starts. A fixed link to the newest one would have a new gVisor
+  control an old one's sandbox. Nix keeps the runtime for as long as the container
+  is there, by a link in the container's own directory.
+
 ### Changing one app's limits
 
 ```bash
@@ -306,6 +375,12 @@ a fixed number of milliseconds doesn't. If a case still can't tell step 2 from
 step 3 there, it checks the counter and the setting only, and the doc says so in
 a dated note.
 
+*(Added 2026-12-30.)* Outgoing connections are such a case: on a runner the quiet
+app's 95th percentile was 17 ms alone, 17 ms beside an app that opens as many as
+it can, and 15 ms without the limit. It must still keep to the first goal, and the
+control is the number: 512 open and the counter moves, against well over that
+with the rule gone.
+
 ## If R8 moves apps into VMs of their own
 
 [R8](../ROADMAP.md#r8--explore-lightweight-vms) may replace what is underneath,
@@ -335,7 +410,7 @@ other. `RL8` is best early: its history starts on the day it is deployed.
 | `RL2` | **A slice for each app and each person** (D2, D16), with today's limits, **and the report**: use, events, metrics, the MCP answers and `instructions.md` | The publisher sends the owners' numbers first, and a worker that doesn't know them yet still works. Then running apps move into their slice with one restart, and keep their data. Two persons' apps are in two groups, and no name reaches the VM. For each row of "What happens at a limit" that is enforced by then, the test drives an app into it, and the worker's answer names that limit and no other. An app that wasn't at a limit has no event. A false message printed by an app changes nothing. The events are there after a restart of the worker. The private side accepts the series |
 | `RL3` | **Memory and CPU for all**: the three groups, ceilings, promises, weights, and each person's part. Ten deaths in an hour, and `start_app` (OD4, D18) | Apps that together want more than the ceiling: only one above its promise is ended, and Docker, Caddy, the worker, SSH and a running build aren't. Without the ceiling the control fails. The quiet app keeps to the first goal beside as many busy apps as there are cores, twice over. When one person's apps want more than 2 GB, one of theirs is ended and nobody else's. Someone with one busy app gets as much CPU as someone with five. One app too many is refused with a reason. An app that goes from below its promise to its limit as fast as it can, while no other is above its promise, is the one that is ended. An app that dies ten times in an hour stays down, also after a restart of the worker and a reboot, and its visitors get the page that says so. A deploy, a rollback and `start_app` each bring it back. Nine deaths don't stop it, and `start_app` is refused for an app that the operator stopped |
 | `RL4` | **Disk**: speed, and the counting of D7 and D17 | The first goal while another app writes and syncs in `/data` as fast as it can, while it reads there, while it reads the files of its own image, and during a build. The reads go past the page cache, so that they reach the disk. A person who has filled everything they may leaves another able to deploy, and is refused with the list of their apps. Deleting an app and creating it again doesn't free the space of its data before the trash is emptied (revised 2026-12-30, see D17). A failed deploy still gets its data back, with the oldest copies gone |
-| `RL5` | **Network, requests and output** (D8 to D10) | The first goal beside an app that sends, connects, prints or answers slowly without end. The loud app is held at its number, measured from outside it. `isolation.nix` passes unchanged, and a firewall reload keeps both the limits and the connections |
+| `RL5` | *(2026-12-30: its cases are in `nixos/tests/network-limits.nix`, to keep `limits.nix` short. For output, the control compares what the same lines cost Docker, because the quiet app may not notice on a machine with cores to spare.)* **Network, requests and output** (D8 to D10) | The first goal beside an app that sends, connects, prints or answers slowly without end. The loud app is held at its number, measured from outside it. `isolation.nix` passes unchanged, and a firewall reload keeps both the limits and the connections |
 | `RL6` | **Limits for one app or person** (D12, D13, OD3) | Changed while the app runs: the same container, the new number in its cgroup and quota. It is still there after a deploy, a rollback, a reboot and `rebuild-all`. Above the maximum, or memory below the use, is refused. An app without an exception follows a new default |
 | `RL7` | **Builds take turns** (D11) | While a build runs, one author asks for two deployments and then another for one: the other's is built before the first author's second. Deployments under way when the publisher is updated finish. Agents see how many are ahead |
 | `RL8` | **Use and limits in the console** (D19, D20) | The creator sees, for an app driven into its memory limit, the bar, the line reaching the limit and the event at its time. Another person gets the same refusal as for an app that doesn't exist. A gap in the data is a gap in the line, also after the publisher changed its leader, and no point is there twice. Points older than 30 days are gone. A limit that isn't enforced yet isn't shown. The pages work without scripts, at the width of a phone, in light and dark, and with a screen reader, which gets the numbers as text. The owner has seen and accepted the look |

@@ -7,6 +7,7 @@ agents, each behind a shared login, without trusting the code they publish.
 |---|---|---|
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
 | `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use |
+| `cmd/runsc-output` | Starts gVisor for Docker, and limits what a container prints | In use |
 | `publisher/` | The part outside it that decides who may do what | In use |
 | `canary/` | An app that tells the publisher's `canary-probe` what reached it | In use |
 | `plugin/` | The Claude Code plugin: a skill, app templates and the MCP server's address | In use |
@@ -58,7 +59,7 @@ everything, stop `apps-worker` first, or the VM.
 
 **What an app may use** is limited by systemd slices around its container, one
 for each app inside one for its owner (`slices.go`, `groups.go` and `disk.go` in
-`internal/worker`). All limits are in `nixos/modules/worker.nix`, and
+`internal/worker`). Those limits are in `nixos/modules/worker.nix`, and
 [`docs/07-resource-limits.md`](docs/07-resource-limits.md) says why they are what
 they are. Apps, builds and the system share the memory. When the apps' part is
 nearly full, the worker ends the app furthest above the 128 MB that each is
@@ -72,8 +73,16 @@ systemd-cgtop apps.slice
 curl -s localhost:9101/metrics | grep apps_app_
 ```
 
-An update of gVisor doesn't reach a container that already runs, so the worker
-starts every app again after one. Each is away for a few seconds.
+Outside the slices:
+
+| | Limit for each app | Where |
+|---|---|---|
+| Network | 100 Mbit/s each way, 512 connections open to the outside, 100 new ones a second after the first 500. The same for a build | `nixos/modules/network-limits.nix`, by the app's bridge |
+| Visitors' requests | 100 at a time, then a 503 page. At most 16 KB of headers in an answer | Caddy (`internal/worker/caddy.go`) |
+| Output | 50 lines a second after the first 3000. Each 256 bytes count as one more. The rest is left out and counted | `cmd/runsc-output`, which Docker runs in place of `runsc` |
+
+An update of gVisor or of `runsc-output` doesn't reach a container that already
+runs, so the worker starts every app again after one. Each is away for a few seconds.
 
 A deleted app's data stays in `/appdata/trash` for 14 days. The copies from
 before its deploys go within a minute or so, except one that an unfinished undo
@@ -84,6 +93,7 @@ first place to look.
 go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM
 cd nixos && nix build -L .#checks.x86_64-linux.limits   # runs a quiet app beside a loud one
+cd nixos && nix build -L .#checks.x86_64-linux.network-limits   # the same for network, requests and output
 ```
 
 ## The publisher

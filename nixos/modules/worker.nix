@@ -30,10 +30,12 @@ let
     DockerSocket = "/run/docker.sock";
     CaddySocket = "/run/apps-caddy/admin.sock";
     CaddyConfig = "/var/lib/apps-caddy/config.json";
+    CaddyBusyLog = "/run/apps-caddy/busy.log";
+    OutputCounts = "/run/apps-output";
     ResolvConf = "/etc/apps/resolv.conf";
     Runtime = "runsc";
     Cgroups = "/sys/fs/cgroup";
-    RuntimeVersion = toString ([ runsc.path ] ++ runsc.runtimeArgs);
+    RuntimeVersion = runsc.path;
     BuilderImage = "apps-builder:${builderImage.imageTag}";
 
     FirstPort = 20001;
@@ -49,11 +51,13 @@ let
     BuildDisk = 8192 * mib;
     BuildMemory = 4096 * mib;
     BuildCPUs = 4;
-    # The VM's memory less this and BuildMemory is for apps.
-    SystemMemory = 2048 * mib;
+    # The VM's memory less this and BuildMemory is for apps. Caddy may use 1536 MB
+    # of it.
+    SystemMemory = 2560 * mib;
     Promise = 128 * mib;
     MaxLog = 64 * 1024;
     MaxSecret = 32 * 1024;
+    MaxRequests = 100;
     DefaultLimits = {
       memory_mb = 512;
       milli_cpu = 1000;
@@ -125,6 +129,7 @@ in
       path = [
         config.virtualisation.docker.package
         pkgs.coreutils
+        pkgs.nftables
         pkgs.xfsprogs
         config.systemd.package # systemctl, for the slices
       ];
@@ -155,6 +160,7 @@ in
           "AF_UNIX"
           "AF_INET"
           "AF_INET6"
+          "AF_NETLINK" # nft, to read what was refused to each app
         ];
       };
     };
@@ -187,7 +193,9 @@ in
         User = "apps-caddy";
         Group = "apps-caddy";
         RuntimeDirectory = "apps-caddy";
-        MemoryMax = "1G";
+        # Measured in network-limits.nix, with five apps at their limit of requests
+        # and of headers. Caddy sets GOMEMLIMIT to 90 % of it.
+        MemoryMax = "1536M";
         ProtectSystem = "strict";
         ProtectHome = true;
         PrivateTmp = true;
