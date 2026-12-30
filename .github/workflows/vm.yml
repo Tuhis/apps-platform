@@ -65,7 +65,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [cost, system, isolation, worker, limits, network-limits]
+        check: [system, isolation, worker, limits, network-limits]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -81,7 +81,7 @@ jobs:
           # A check that the matrix doesn't have would never run.
           nix eval --no-update-lock-file --raw .#checks.x86_64-linux \
             --apply 'c: builtins.concatStringsSep " " (builtins.attrNames c)' | tee /dev/stderr |
-            grep -qx 'cost isolation limits network-limits system worker'
+            grep -qx 'isolation limits network-limits system worker'
           [ "$CHECK" != system ] || nix flake check --no-build --no-update-lock-file
           nix build -L --no-link --no-update-lock-file ".#checks.x86_64-linux.$CHECK"
 
