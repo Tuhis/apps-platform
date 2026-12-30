@@ -55,25 +55,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		if err := p.readyUpload(ctx, tx, app, upload); err != nil {
 			return err
 		}
-		if ahead > a.Last+maxJump {
-			return fmt.Errorf("%w (its last version is %d, ours %d)", refuse("the app server gave an answer that makes no sense. Tell the operator"), ahead, a.Last)
-		}
-		version = max(a.Last, ahead) + 1
-		// A link, so that the upload is still there if the commit fails.
-		to := p.sourcePath(app, version)
-		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
-			return err
-		}
-		if err := os.Remove(to); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return err
-		}
-		if err := os.Link(p.uploadPath(upload), to); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO versions (app, version, upload, created, state) VALUES (?, ?, ?, ?, 'queued')`, app, version, upload, time.Now().Unix()); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `UPDATE apps SET last = ? WHERE name = ?`, version, app); err != nil {
+		if version, err = p.addVersion(ctx, tx, a, ahead, p.uploadPath(upload), upload); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, `DELETE FROM uploads WHERE id = ?`, upload); err != nil {
@@ -91,6 +73,31 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 	}
 	p.follow(app, version)
 	return version, nil
+}
+
+// addVersion records a version with a copy of the source at from. ahead is the
+// last version that the worker knows.
+func (p *Publisher) addVersion(ctx context.Context, tx *sql.Tx, a *App, ahead int, from, upload string) (version int, err error) {
+	if ahead > a.Last+maxJump {
+		return 0, fmt.Errorf("%w (its last version is %d, ours %d)", refuse("the app server gave an answer that makes no sense. Tell the operator"), ahead, a.Last)
+	}
+	version = max(a.Last, ahead) + 1
+	// A link, so that the original is still there if the commit fails.
+	to := p.sourcePath(a.Name, version)
+	if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
+		return 0, err
+	}
+	if err := os.Remove(to); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return 0, err
+	}
+	if err := os.Link(from, to); err != nil {
+		return 0, err
+	}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO versions (app, version, upload, created, state) VALUES (?, ?, ?, ?, 'queued')`, a.Name, version, upload, time.Now().Unix()); err != nil {
+		return 0, err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE apps SET last = ? WHERE name = ?`, version, a.Name)
+	return version, err
 }
 
 // Resume follows the deployments that were under way when the publisher last
