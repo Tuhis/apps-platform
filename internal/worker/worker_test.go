@@ -454,6 +454,8 @@ type fakeDocker struct {
 	labels   map[string]string
 	networks string
 	before   func(call string)
+	env      []string // of the container
+	up       bool     // what was started runs, instead of exiting at once
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -467,6 +469,7 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	switch {
 	case d.refuse != "" && strings.Contains(call, d.refuse):
 		http.Error(rw, `{"message":"no"}`, 500)
+	case strings.HasPrefix(call, "DELETE /containers/apps-build"):
 	case strings.HasPrefix(call, "DELETE /containers/") && d.dying > 0:
 		d.dying--
 		http.Error(rw, `{"message":"PID 5608 is zombie and can not be killed"}`, 500)
@@ -475,13 +478,14 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case call == "POST /containers/create":
 		var c struct {
 			Image  string
+			Env    []string
 			Labels map[string]string
 		}
 		body, _ := io.ReadAll(r.Body)
 		d.created = nil
 		json.Unmarshal(body, &d.created)
 		json.Unmarshal(body, &c)
-		d.running, d.labels = c.Image, c.Labels
+		d.running, d.env, d.labels = c.Image, append([]string{"PATH=/bin", "LANG=C"}, c.Env...), c.Labels
 	case call == "GET /events":
 		io.WriteString(rw, d.events)
 	case strings.HasSuffix(call, "/logs"):
@@ -513,9 +517,25 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			io.WriteString(rw, d.state)
 			return
 		}
-		// An app that exits at once.
-		io.WriteString(rw, `{"State":{"Running":false,"ExitCode":7}}`)
+		state := m{"Running": false, "ExitCode": 7}
+		if d.up {
+			state = m{"Running": true}
+		}
+		json.NewEncoder(rw).Encode(m{"Image": d.running, "State": state, "Config": m{"Labels": d.labels, "Env": d.env}})
+	case strings.HasPrefix(call, "GET /images/"):
+		io.WriteString(rw, `{"Config":{"Env":["PATH=/bin","LANG=C"]}}`)
 	}
+}
+
+func (d *fakeDocker) called(what string) (times int) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	for _, c := range d.calls {
+		if strings.HasSuffix(c, what) {
+			times++
+		}
+	}
+	return times
 }
 
 func (d *fakeDocker) set(refuse string) {
@@ -565,7 +585,7 @@ func testWorker(t *testing.T, change func(*App)) (*Worker, *fakeDocker, func() s
 	}
 	w, err := New(t.Context(), &Config{AppData: dir, Scratch: dir, DockerSocket: filepath.Join(dir, "docker.sock"),
 		CaddySocket: filepath.Join(dir, "none"), CaddyConfig: filepath.Join(dir, "caddy.json"),
-		KeepVersions: 3, MaxLog: 1000, DefaultLimits: Limits{512, 1000, 1024}, MaxLimits: Limits{1024, 1000, 1024},
+		KeepVersions: 3, MaxLog: 1000, MaxSecret: 1000, SecretKeys: filepath.Join(dir, "keys"), DefaultLimits: Limits{512, 1000, 1024}, MaxLimits: Limits{1024, 1000, 1024},
 		Cgroups: filepath.Join(dir, "cgroup"), Promise: 128 << 20, LookEvery: Duration{15 * time.Second}, DefaultOwner: OwnerLimits{2048, 30720}, MaxOwner: OwnerLimits{4096, 40960}},
 		slog.New(slog.DiscardHandler))
 	if err != nil {

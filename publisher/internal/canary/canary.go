@@ -1,6 +1,6 @@
 // Package canary checks the apps' login from outside, as a visitor would. It
 // asks for the canary app (../../../canary) without a login, with one, and with
-// one that has no role, and reports what the app says it received.
+// two that may not open it, and reports what the app says it received.
 package canary
 
 import (
@@ -35,7 +35,12 @@ type Config struct {
 	// Empty as long as roles aren't enforced.
 	NoRoleUser         string
 	NoRolePasswordFile string
-	Gateway            string // host:port that every connection goes to, whatever the URL says
+	// Someone who has a role but isn't a guest of the canary app, which is
+	// invite-only. Empty as long as it isn't.
+	UninvitedUser         string
+	UninvitedPasswordFile string
+
+	Gateway string // host:port that every connection goes to, whatever the URL says
 }
 
 const (
@@ -47,9 +52,10 @@ const (
 )
 
 type Probe struct {
-	cfg            Config
-	log            *slog.Logger
-	viewer, noRole *visitor
+	cfg     Config
+	log     *slog.Logger
+	viewer  *visitor // may open the canary app
+	refused []refused
 
 	mu           sync.Mutex
 	leak, bypass *bool // as of the last time that could be told
@@ -62,6 +68,13 @@ type Probe struct {
 type visitor struct {
 	user, passwordFile string
 	client             *http.Client
+}
+
+// refused is a visitor who may not open the canary app.
+type refused struct {
+	*visitor
+	who  string // for the log
+	says string // what they are told
 }
 
 func (v *visitor) signOut() { v.client.Jar, _ = cookiejar.New(nil) } // never fails
@@ -81,7 +94,14 @@ func New(cfg Config, log *slog.Logger) *Probe {
 		v.signOut()
 		return v
 	}
-	return &Probe{cfg: cfg, log: log, viewer: visitor(cfg.User, cfg.PasswordFile), noRole: visitor(cfg.NoRoleUser, cfg.NoRolePasswordFile)}
+	p := &Probe{cfg: cfg, log: log, viewer: visitor(cfg.User, cfg.PasswordFile)}
+	if cfg.NoRoleUser != "" {
+		p.refused = append(p.refused, refused{visitor(cfg.NoRoleUser, cfg.NoRolePasswordFile), "without a role", check.NoRoleText})
+	}
+	if cfg.UninvitedUser != "" {
+		p.refused = append(p.refused, refused{visitor(cfg.UninvitedUser, cfg.UninvitedPasswordFile), "without an invitation", check.NotYoursText})
+	}
+	return p
 }
 
 func (p *Probe) Run(ctx context.Context) {
@@ -102,9 +122,11 @@ func (p *Probe) Run(ctx context.Context) {
 func (p *Probe) round(ctx context.Context) error {
 	bypass, err1 := p.withoutLogin(ctx)
 	leak, forgeable, err2 := p.withLogin(ctx)
-	unasked, err3 := p.withoutRole(ctx)
-	err := errors.Join(err1, err2, err3)
-	bypass = bypass || unasked
+	err := errors.Join(err1, err2)
+	for _, r := range p.refused {
+		answered, e := p.refusedTo(ctx, r)
+		bypass, err = bypass || answered, errors.Join(err, e)
+	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -219,22 +241,19 @@ func (p *Probe) withLogin(ctx context.Context) (leak, forgeable bool, err error)
 	return leak, forgeable, err
 }
 
-// withoutRole says whether the app answered someone who may not open it.
-func (p *Probe) withoutRole(ctx context.Context) (bypass bool, err error) {
-	if p.noRole.user == "" {
-		return false, nil
-	}
-	resp, body, err := p.open(ctx, p.noRole, page())
+// refusedTo says whether the app answered someone who may not open it.
+func (p *Probe) refusedTo(ctx context.Context, r refused) (bypass bool, err error) {
+	resp, body, err := p.open(ctx, r.visitor, page())
 	if err != nil {
-		return false, fmt.Errorf("without a role: %w", err)
+		return false, fmt.Errorf("%s: %w", r.who, err)
 	}
 	if _, answered := parse(body); answered == nil || resp.StatusCode < 300 && strings.HasPrefix(resp.Request.URL.String(), p.cfg.URL+"/") {
-		return true, fmt.Errorf("THE APP ANSWERED SOMEONE WITHOUT A ROLE (%d)", resp.StatusCode)
+		return true, fmt.Errorf("THE APP ANSWERED SOMEONE %s (%d)", strings.ToUpper(r.who), resp.StatusCode)
 	}
-	// 403 also comes from elsewhere, and says nothing about roles then.
-	if resp.StatusCode != http.StatusForbidden || !strings.Contains(html.UnescapeString(string(body)), check.NoRoleText) {
-		p.noRole.signOut()
-		return false, fmt.Errorf("without a role: %s answered %d, and not that this person has no access", resp.Request.URL.Host, resp.StatusCode)
+	// 403 also comes from elsewhere, and says nothing about access then.
+	if resp.StatusCode != http.StatusForbidden || !strings.Contains(html.UnescapeString(string(body)), r.says) {
+		r.signOut()
+		return false, fmt.Errorf("%s: %s answered %d, and not that this person can't open it", r.who, resp.Request.URL.Host, resp.StatusCode)
 	}
 	return false, nil
 }

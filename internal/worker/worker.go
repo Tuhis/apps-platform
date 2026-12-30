@@ -16,6 +16,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 type Worker struct {
@@ -44,6 +45,7 @@ type Worker struct {
 
 type entry struct {
 	op     sync.Mutex // held while the app's container or data is changed
+	stale  bool       // it may run with old secrets. Guarded by op
 	app    App
 	deploy *Deployment
 	use    watched
@@ -119,6 +121,13 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
 	if err := w.cleanBuild(ctx); err != nil {
 		return nil, err
 	}
+	half, err := filepath.Glob(filepath.Join(cfg.AppData, "apps", "*", ".tmp-*")) // of writeFile
+	for _, f := range half {
+		err = errors.Join(err, os.Remove(f))
+	}
+	if err != nil {
+		return nil, err
+	}
 	apps, err := w.loadApps()
 	if err != nil {
 		return nil, err
@@ -127,7 +136,7 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
 		if a.Versions == nil {
 			a.Versions = map[int]*Version{}
 		}
-		e := &entry{app: *a}
+		e := &entry{app: *a, stale: true} // until recoverSecrets has looked
 		if err := readJSON(w.historyFile(name), &e.use.history); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Warn("an app's events are lost", "app", name, "err", err)
 			e.use.history = history{}
@@ -180,7 +189,8 @@ func (w *Worker) recoverApp(ctx context.Context, name string) error {
 	if err := w.countCopies(ctx, &a); err != nil {
 		w.log.Warn("counting copies", "app", name, "err", err)
 	}
-	return w.applyQuota(ctx, &a, a.limits(w.cfg.DefaultLimits)) // the defaults may be new
+	err = w.applyQuota(ctx, &a, a.limits(w.cfg.DefaultLimits)) // the defaults may be new
+	return errors.Join(err, w.recoverSecrets(ctx, e))
 }
 
 // measure notes how large the image of a version is.
@@ -222,21 +232,30 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 	switch {
 	case err == nil && c.Config.Labels["apps.runtime"] != w.cfg.RuntimeVersion:
 		// An update is for the apps that run already too.
+		secrets, err := w.secretValues(name)
+		if err != nil {
+			return err // it runs on as it is
+		}
 		w.log.Info("starting on the current runtime", "app", name)
 		if err := w.docker.stop(ctx, containerName(name)); err != nil {
 			w.log.Warn("stopping an app for the current runtime", "app", name, "err", err)
 		}
+		return w.startWith(ctx, a, a.Current, secrets)
 	case err == nil && c.State.Paused: // the worker died while copying its data
 		return w.docker.call(ctx, "POST", "/containers/"+containerName(name)+"/unpause", nil, nil)
 	case err == nil && c.State.Running && c.Config.Labels["apps.version"] == strconv.Itoa(a.Current):
 		// Once its owner is known, a container from before that moves, which
 		// takes a restart. Not earlier, or it would take two.
 		if a.Owner != 0 && c.HostConfig.CgroupParent != a.slice() {
+			secrets, err := w.secretValues(name)
+			if err != nil {
+				return err // it runs on where it is
+			}
 			w.log.Info("moving an app to its owner's group", "app", name, "owner", a.Owner)
 			if err := w.docker.stop(ctx, containerName(name)); err != nil {
 				return err
 			}
-			break
+			return w.startWith(ctx, a, a.Current, secrets)
 		}
 		return w.enforce(ctx, &a, c)
 	case err != nil && !isStatus(err, 404):
@@ -381,19 +400,8 @@ func (w *Worker) accept(ctx context.Context, name string, version int, asked Ask
 		return nil, nil, err
 	}
 	if e == nil {
-		if err := w.roomForOne(); err != nil {
-			return nil, nil, err
-		}
-		port, err := w.freePort()
-		if err != nil {
-			return nil, nil, err
-		}
-		project, err := w.nextProject()
-		if err != nil {
-			return nil, nil, err
-		}
-		e = &entry{app: App{Name: name, Port: port, Project: project, Owner: asked.Owner, Versions: map[int]*Version{}}}
-		if err := w.create(ctx, &e.app, asked.Limits.orDefault(w.cfg.DefaultLimits)); err != nil {
+		var err error
+		if e, err = w.newEntry(ctx, name, asked); err != nil {
 			return nil, nil, err
 		}
 	}
@@ -401,6 +409,9 @@ func (w *Worker) accept(ctx context.Context, name string, version int, asked Ask
 		return nil, nil, err
 	}
 	next := copyApp(e.app)
+	if next.Last == 0 && asked.Owner != 0 { // its secrets came first, without saying whose it is
+		next.Owner = asked.Owner
+	}
 	next.Last = version
 	if err := w.save(&next); err != nil {
 		return nil, nil, err
@@ -408,6 +419,23 @@ func (w *Worker) accept(ctx context.Context, name string, version int, asked Ask
 	e.app, e.deploy = next, d
 	w.apps[name] = e
 	return e, d, nil
+}
+
+// newEntry makes a new app's directories. The caller saves and registers it.
+func (w *Worker) newEntry(ctx context.Context, name string, asked Asked) (*entry, error) {
+	if err := w.roomForOne(); err != nil {
+		return nil, err
+	}
+	port, err := w.freePort()
+	if err != nil {
+		return nil, err
+	}
+	project, err := w.nextProject()
+	if err != nil {
+		return nil, err
+	}
+	e := &entry{app: App{Name: name, Port: port, Project: project, Owner: asked.Owner, Versions: map[int]*Version{}}}
+	return e, w.create(ctx, &e.app, asked.Limits.orDefault(w.cfg.DefaultLimits))
 }
 
 func (w *Worker) freePort() (int, error) {
@@ -532,6 +560,12 @@ func (w *Worker) setState(d *Deployment, state string) {
 // one and its data are put back, and the new one's output is returned.
 func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output string, err error) {
 	name := w.get(e).Name
+	// Without its secrets the new version can't start, and the old one couldn't
+	// either once it is stopped.
+	secrets, err := w.secretValues(name)
+	if err != nil {
+		return "", err
+	}
 	if err := w.update(e, func(a *App) { a.Pending = &Pending{Version: version} }); err != nil {
 		return "", err
 	}
@@ -558,7 +592,7 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		if err := w.applyQuota(ctx, &a, a.limitsWith(version, w.cfg.DefaultLimits)); err != nil {
 			return err
 		}
-		if err := w.start(ctx, a, version); err != nil {
+		if err := w.startWith(ctx, a, version, secrets); err != nil {
 			return err
 		}
 		return w.waitReady(ctx, w.get(e))
@@ -587,7 +621,7 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		return output, errors.Join(err, fmt.Errorf("going back to the old version: %w", undoErr))
 	}
 	if a := w.get(e); a.Current != 0 && !a.Stopped {
-		if startErr := w.start(ctx, a, a.Current); startErr != nil {
+		if startErr := w.startWith(ctx, a, a.Current, secrets); startErr != nil {
 			return output, errors.Join(err, fmt.Errorf("starting the old version again: %w", startErr))
 		}
 		// Not to hide the reason why we are here, but to hold the app's lock
@@ -603,10 +637,12 @@ func (w *Worker) undo(ctx context.Context, e *entry, p *Pending) error {
 	if p == nil {
 		return nil
 	}
-	if err := w.docker.remove(ctx, containerName(a.Name)); err != nil {
-		return err
-	}
+	// Without the copy the new version was never started, and what is there, if
+	// anything, is the old one.
 	if p.Snapshot {
+		if err := w.docker.remove(ctx, containerName(a.Name)); err != nil {
+			return err
+		}
 		if err := w.restore(ctx, &a, p.Version); err != nil {
 			return err
 		}
@@ -619,6 +655,15 @@ func containerName(app string) string { return "app-" + app }
 // start creates the container. Everything that confines it is decided here and
 // in the VM's Docker settings, nothing by the request or the image.
 func (w *Worker) start(ctx context.Context, a App, version int) error {
+	// First, so that what runs stays if they can't be opened.
+	secrets, err := w.secretValues(a.Name)
+	if err != nil {
+		return err
+	}
+	return w.startWith(ctx, a, version, secrets)
+}
+
+func (w *Worker) startWith(ctx context.Context, a App, version int, secrets map[string]string) error {
 	v := a.Versions[version]
 	if v == nil {
 		return refuse(http.StatusNotFound, "version %d is no longer here", version)
@@ -630,10 +675,6 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 	if err := w.docker.remove(ctx, name); err != nil {
 		return err
 	}
-	secrets, err := w.secrets(a.Name)
-	if err != nil {
-		return err
-	}
 	env := []string{"PORT=8080"}
 	for k, value := range secrets {
 		env = append(env, k+"="+value)
@@ -643,7 +684,7 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 		return err
 	}
 	memory := limits.memoryCeiling()
-	err = w.docker.call(ctx, "POST", "/containers/create?name="+name, m{
+	err := w.docker.call(ctx, "POST", "/containers/create?name="+name, m{
 		"Image":        v.Image,
 		"Hostname":     a.Name,
 		"Env":          env,
@@ -836,13 +877,19 @@ func (w *Worker) Start(ctx context.Context, name string) error {
 // SetSecret stores a value, or removes it if value is nil, and restarts the app
 // so that it sees the change.
 func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string) error {
-	if !secretRE.MatchString(key) || key == "PORT" {
+	if badSecretName(key) {
 		return refuse(http.StatusBadRequest, "bad secret name: capital letters, digits and _, and not PORT")
 	}
-	if value != nil && (int64(len(*value)) > w.cfg.MaxSecret || strings.ContainsRune(*value, 0)) {
-		return refuse(http.StatusBadRequest, "bad secret value: at most %d bytes, without NUL", w.cfg.MaxSecret)
+	if value != nil && (int64(len(*value)) > w.cfg.MaxSecret || strings.ContainsRune(*value, 0) || !utf8.ValidString(*value)) {
+		return refuse(http.StatusBadRequest, "bad secret value: at most %d bytes of UTF-8, without NUL", w.cfg.MaxSecret)
 	}
 	return w.locked(ctx, name, func(e *entry, a App) error {
+		// From a publisher that doesn't know of sealed secrets yet.
+		if set, err := w.sealed(name); err != nil {
+			return err
+		} else if set != nil {
+			return refuse(http.StatusConflict, "the app's secrets are sealed: try again in a few minutes")
+		}
 		secrets, err := w.secrets(name)
 		if err != nil {
 			return err
@@ -850,8 +897,8 @@ func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string)
 		if value == nil {
 			delete(secrets, key)
 		} else {
-			if _, known := secrets[key]; !known && len(secrets) >= 50 {
-				return refuse(http.StatusConflict, "an app can have 50 secrets")
+			if _, known := secrets[key]; !known && len(secrets) >= maxSecrets {
+				return refuse(http.StatusConflict, "an app can have %d secrets", maxSecrets)
 			}
 			secrets[key] = *value
 		}
@@ -861,17 +908,14 @@ func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string)
 		if a.Current == 0 || a.Stopped {
 			return nil
 		}
-		if err := w.docker.stop(ctx, containerName(name)); err != nil {
-			return err
-		}
-		if err := w.start(ctx, a, a.Current); err != nil {
+		if err := w.renewSecrets(ctx, e, secrets); err != nil {
 			return err
 		}
 		return w.waitReady(ctx, a)
 	})
 }
 
-// Delete stops an app and moves its data to the trash. Housekeeping removes the
+// Delete stops an app, removes its secrets and moves its data to the trash. Housekeeping removes the
 // copies from before deploys there, which could take a while.
 func (w *Worker) Delete(ctx context.Context, name string) error {
 	err := w.lockedAsItIs(name, func(e *entry, a App) error {
@@ -889,6 +933,9 @@ func (w *Worker) Delete(ctx context.Context, name string) error {
 		delete(w.apps, name)
 		w.mu.Unlock()
 		w.dropSlice(ctx, &a)
+		if err := dropSecrets(trash); err != nil { // housekeeping tries again
+			w.log.Error("removing a deleted app's secrets", "app", name, "err", err)
+		}
 		for n := range a.Versions {
 			if err := w.docker.removeImage(ctx, imageName(name, n)); err != nil {
 				w.log.Warn("removing an image", "app", name, "version", n, "err", err)
@@ -916,6 +963,9 @@ func (w *Worker) emptyTrash() {
 			continue
 		}
 		if time.Since(time.Unix(deleted, 0)) < w.cfg.TrashFor.Duration {
+			if err := dropSecrets(filepath.Join(dir, e.Name())); err != nil {
+				w.log.Error("removing a deleted app's secrets", "entry", e.Name(), "err", err)
+			}
 			if err := dropCopies(filepath.Join(dir, e.Name())); err != nil {
 				w.log.Error("removing a deleted app's copies", "entry", e.Name(), "err", err)
 			}
@@ -992,6 +1042,11 @@ func (w *Worker) settleAll(ctx context.Context) {
 		if current, err := w.entry(a.Name); err == nil && current == e {
 			if err := w.settle(ctx, e); err != nil {
 				w.log.Error("recovering", "app", a.Name, "err", err)
+			} else if e.stale {
+				// A missing key is in the list of apps, not here every minute.
+				if err := w.recoverSecrets(ctx, e); err != nil && !errors.As(err, new(*userError)) {
+					w.log.Error("renewing secrets", "app", a.Name, "err", err)
+				}
 			}
 		}
 		e.op.Unlock()

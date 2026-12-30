@@ -13,7 +13,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Tuhis/apps-platform/publisher/internal/access"
 	"github.com/Tuhis/apps-platform/publisher/internal/check"
 )
 
@@ -29,8 +28,9 @@ type world struct {
 	formTo     string
 	down       bool         // the app
 	roles      string       // "" refuses "nobody"; "open" doesn't; "other" refuses with another page
+	guests     string       // the same for "outsider", who has a role
 	stuck      bool         // the login page comes back after nobody's login
-	refuse     http.Handler // the real access check, for someone without a role
+	refuse     http.Handler // the real access check, for those two
 	logins     int
 	posted     []string // hosts that got the password
 }
@@ -96,6 +96,18 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			case "other":
 				http.Error(rw, "Access can't be checked right now.", http.StatusForbidden)
 			default:
+				r.Header.Set("X-Apps-User-Id", "nobody")
+				w.refuse.ServeHTTP(rw, r)
+			}
+		case err == nil && c.Value == "outsider":
+			switch w.guests {
+			case "open":
+				w.app(rw, r, "outsider")
+			case "other": // as if they had no role
+				r.Header.Set("X-Apps-User-Id", "nobody")
+				w.refuse.ServeHTTP(rw, r)
+			default:
+				r.Header.Set("X-Apps-User-Id", "outsider")
 				w.refuse.ServeHTTP(rw, r)
 			}
 		case w.open != "" && r.Header.Get(w.open) != "":
@@ -110,22 +122,25 @@ func (w *world) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	}
 }
 
-type noRole struct{}
+type noGuests struct{}
 
-func (noRole) May(context.Context, string, access.Question) (bool, error) { return false, nil }
+func (noGuests) MayOpen(_ context.Context, user, _ string) (apps, this bool, err error) {
+	return user == "outsider", false, nil
+}
 
 func setup(t *testing.T, w *world) (*Probe, *bytes.Buffer) {
-	w.refuse = check.Handler(noRole{}, slog.New(slog.DiscardHandler))
+	w.refuse = check.Handler(noGuests{}, "apps.example.com", "https://console.example.com", slog.New(slog.DiscardHandler))
 	s := httptest.NewTLSServer(w)
 	t.Cleanup(s.Close)
 	dir := t.TempDir()
-	for _, user := range []string{"canary", "nobody"} {
+	for _, user := range []string{"canary", "nobody", "outsider"} {
 		if err := os.WriteFile(dir+"/"+user, []byte(user+"-secret\n"), 0o600); err != nil {
 			t.Fatal(err)
 		}
 	}
 	var log bytes.Buffer
-	p := New(Config{URL: "https://canary.apps.example.com", Issuer: "https://login.example.com/realms/apps", User: "canary", PasswordFile: dir + "/canary", NoRoleUser: "nobody", NoRolePasswordFile: dir + "/nobody", Gateway: s.Listener.Addr().String()}, slog.New(slog.NewTextHandler(&log, nil)))
+	p := New(Config{URL: "https://canary.apps.example.com", Issuer: "https://login.example.com/realms/apps", User: "canary", PasswordFile: dir + "/canary", NoRoleUser: "nobody", NoRolePasswordFile: dir + "/nobody",
+		UninvitedUser: "outsider", UninvitedPasswordFile: dir + "/outsider", Gateway: s.Listener.Addr().String()}, slog.New(slog.NewTextHandler(&log, nil)))
 	p.viewer.client.Transport.(*http.Transport).TLSClientConfig = &tls.Config{InsecureSkipVerify: true}
 	return p, &log
 }
@@ -160,7 +175,7 @@ func TestAllWell(t *testing.T) {
 	if m := metrics(p); m != "token_leak=0 login_bypass=0 ok" {
 		t.Fatal(m)
 	}
-	if w.logins != 2 { // one for each user
+	if w.logins != 3 { // one for each user
 		t.Fatalf("signed in %d times", w.logins)
 	}
 }
@@ -178,6 +193,8 @@ func TestFindings(t *testing.T) {
 		"open with an identity":     {world{open: "X-Apps-User-Id"}, "login_bypass=1"},
 		"believes the visitor":      {world{trust: true}, "login_bypass=1"},
 		"open without a role":       {world{roles: "open"}, "login_bypass=1"},
+		"open to the uninvited":     {world{guests: "open"}, "login_bypass=1"},
+		"the wrong page for them":   {world{guests: "other"}, ""},
 		"roles can't be checked":    {world{roles: "other"}, ""},
 		"nobody can't sign in":      {world{stuck: true}, ""},
 		"cookies don't get through": {world{eat: true}, ""},
@@ -213,11 +230,14 @@ func TestFindingStaysWhileNothingIsKnown(t *testing.T) {
 	}
 }
 
-// Until roles are enforced there is no second user.
-func TestWithoutASecondUser(t *testing.T) {
-	w := &world{roles: "open"}
+// Without the settings for the other users, only the first is asked as.
+func TestWithoutOtherUsers(t *testing.T) {
+	w := &world{roles: "open", guests: "open"}
 	p, _ := setup(t, w)
-	p.noRole.user = ""
+	if p.cfg.NoRoleUser, p.cfg.UninvitedUser = "", ""; New(p.cfg, p.log).refused != nil {
+		t.Fatal("asks as someone without a name")
+	}
+	p.refused = nil
 	if err := p.round(t.Context()); err != nil || w.logins != 1 {
 		t.Fatal(err, w.logins)
 	}

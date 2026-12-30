@@ -3,11 +3,14 @@ package access_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -510,5 +513,45 @@ func TestAnOlderReleaseBesideTheOperators(t *testing.T) {
 	want := &access.Standing{Roles: map[string]access.Role{"carl": access.Viewer}, Operators: map[string]bool{"anna": true, "bob": true}}
 	if got, err := c.Standing(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
 		t.Fatal(got, err)
+	}
+}
+
+// Only one of MayOpen's two questions fails.
+func TestHalfAnAnswerOpensNothing(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := s.Client(t)
+	c.SetRole(t.Context(), "anna", access.Viewer)
+	none, _ := c.App(t.Context(), "todo")
+	if err := errors.Join(c.ChangeApp(t.Context(), "todo", none, 0, nil, nil), c.ChangeApp(t.Context(), "todo", &access.AppAccess{}, 1, []access.Grant{access.Guest("anna")}, nil)); err != nil {
+		t.Fatal(err)
+	}
+	to, _ := url.Parse(s.Config.URL)
+	proxy := httputil.NewSingleHostReverseProxy(to)
+	var fails string
+	front := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		if fails != "" && strings.Contains(string(b), fails) {
+			http.Error(rw, "x", http.StatusInternalServerError)
+			return
+		}
+		r.Body = io.NopCloser(strings.NewReader(string(b)))
+		proxy.ServeHTTP(rw, r)
+	}))
+	defer front.Close()
+	s.Config.URL = front.URL
+	c = access.New(s.Config, slog.New(slog.DiscardHandler))
+	if _, ok, err := c.MayOpen(t.Context(), "anna", "todo"); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	for _, fails = range []string{`"can_open"`, `"can_open_apps"`} {
+		if apps, this, err := c.MayOpen(t.Context(), "anna", "todo"); apps || this || err == nil {
+			t.Error(fails, apps, this, err)
+		}
+	}
+	// Someone without a role is refused whatever the other answer is.
+	fails = `"can_open"`
+	if apps, this, err := c.MayOpen(t.Context(), "bob", "todo"); apps || this || err != nil {
+		t.Error(apps, this, err)
 	}
 }
