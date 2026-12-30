@@ -24,14 +24,16 @@ in {
         m.wait_until_succeeds("curl -sf http://127.0.0.1:20001/")
     print("#### state", plain.execute("grep -c audit=1 /proc/cmdline")[1], audited.succeed("grep -c audit=1 /proc/cmdline; systemctl is-active auditd; cat /proc/$(pgrep -f ^runsc-sandbox | head -1)/status | grep Seccomp"))
     rps = {plain: [], audited: []}; lat = {plain: [], audited: []}
-    for i in range(9):
+    for i in range(31):
         for m in (both if i % 2 else both[::-1]):
             out = m.succeed("wrk -t2 -c4 -d4s http://127.0.0.1:20001/index.html")
             if i: rps[m].append(float(out.split("Requests/sec:")[1].split()[0]))
-            out = m.succeed("t=$(date +%s%N); for i in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:20001/; done; echo $((($(date +%s%N)-t)/100000))")
-            if i: lat[m].append(float(out))
-    for what, r in [("requests/s", rps), ("us per curl", lat)]:
+            out = m.succeed("curl -s -o /dev/null -w '%{time_total}\n' 'http://127.0.0.1:20001/?[1-100]'")
+            if i: lat[m].append(statistics.median(float(t) * 1e6 for t in out.split()))
+    for what, r in [("requests/s", rps), ("us per page, one at a time", lat)]:
         a, b = statistics.median(r[plain]), statistics.median(r[audited])
+        pairs = [y / x - 1 for x, y in zip(r[plain], r[audited])]
+        print(f"#### {what}: mean of pairs {100*statistics.mean(pairs):+.2f} % +- {200*statistics.stdev(pairs)/len(pairs)**.5:.2f}")
         print(f"#### {what}: plain {a:.0f} {[round(x) for x in r[plain]]} audited {b:.0f} {[round(x) for x in r[audited]]} = {100*(b/a-1):+.1f} %")
     for m in both:
         print("#### journal", m.succeed("journalctl --disk-usage; journalctl _TRANSPORT=audit -o cat --no-pager | awk '{print $1}' | sort | uniq -c | sort -rn | head -12"))

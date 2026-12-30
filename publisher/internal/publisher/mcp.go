@@ -262,7 +262,7 @@ If the command can't connect, use put_files instead. If it prints another error,
 		})
 
 	add(p, s, &mcp.Tool{Name: "get_deployment", Annotations: reads,
-		Description: "The state of one deployment, with the build's output, and what the app printed if it failed to start. Waits up to a minute if it is still running. For an app that is live, use get_logs."},
+		Description: "The state of one deployment, how many are ahead of it if it waits, with the build's output, and what the app printed if it failed to start. Waits up to a minute if it is still running. For an app that is live, use get_logs."},
 		func(ctx context.Context, u User, in versionArgs) (string, error) {
 			v, err := p.WaitFor(ctx, u, in.App, in.Version)
 			if err != nil {
@@ -364,6 +364,13 @@ func (p *Publisher) describe(app string, v *Version) string {
 			return s + untrusted("What the app printed", tail(v.Output, maxShown))
 		}
 		return s + untrusted("The end of the build's output", tail(v.Log, maxShown/4))
+	}
+	if v.Ahead > 0 {
+		are := "deployments are"
+		if v.Ahead == 1 {
+			are = "deployment is"
+		}
+		return fmt.Sprintf("Version %d of %s waits for its turn: %d %s ahead of it. Call get_deployment with this version.", v.Version, app, v.Ahead, are)
 	}
 	return fmt.Sprintf("Version %d of %s is still running (%s). Call get_deployment with this version.", v.Version, app, v.State)
 }

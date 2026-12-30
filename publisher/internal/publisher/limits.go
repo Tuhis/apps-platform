@@ -28,7 +28,7 @@ var (
 )
 
 // maxUnderWay is how many deployments one person can have at the same time.
-// The worker builds one after another, and others wait for their turn.
+// They take turns with those of others: see turn.
 const maxUnderWay = 2
 
 func mayDeploy(ctx context.Context, tx *sql.Tx, u User) error {

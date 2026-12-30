@@ -178,6 +178,16 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 			// Not there (yet, or after a request that broke off).
 			if sent == 5 {
 				d = &workerDeployment{State: "failed", Error: lastRefusal}
+			} else if mine, turnErr := p.turn(ctx, app, version); errors.Is(turnErr, errStopped) {
+				d = &workerDeployment{State: "failed", Error: errStopped.Error()}
+			} else if turnErr != nil || !mine {
+				if turnErr != nil && ctx.Err() == nil {
+					log.Error("looking whose turn it is", "err", turnErr)
+				}
+				if !pause(ctx, p.poll) {
+					return
+				}
+				continue
 			} else if brought, err = p.send(ctx, app, version); err == nil {
 				sent++
 				if !pause(ctx, p.poll) {
@@ -218,6 +228,42 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 			return
 		}
 	}
+}
+
+// turn says whether a version may go to the worker, and notes that it does. The
+// worker builds one after another, in the order that they come. So it has at
+// most one of each author, their oldest, and the others get theirs in between.
+// A version of an app that the operator has stopped never gets one.
+func (p *Publisher) turn(ctx context.Context, app string, version int) (bool, error) {
+	r, err := p.db.ExecContext(ctx, `UPDATE versions AS v SET sent = coalesce(sent, nextval('sendings')) FROM apps WHERE apps.name = v.app AND v.app = $1 AND v.version = $2 AND NOT apps.stopped
+		AND NOT EXISTS (SELECT 1 FROM versions AS o JOIN apps AS a ON a.name = o.app WHERE a.owner = apps.owner AND o.seq < v.seq AND o.state NOT IN ('live', 'failed'))`, app, version)
+	if err != nil {
+		return false, err
+	}
+	if n, err := r.RowsAffected(); err != nil || n == 1 {
+		return n == 1, err
+	}
+	var stopped bool
+	if err := p.db.QueryRowContext(ctx, `SELECT stopped FROM apps WHERE name = $1`, app).Scan(&stopped); err != nil {
+		return false, err
+	}
+	if stopped {
+		return false, errStopped
+	}
+	return false, nil
+}
+
+var errStopped = errors.New("the operator stopped the app before this version was sent to the app server. Ask them about it")
+
+// ahead counts the deployments whose turn comes before this one's, if nobody
+// asks for another: first what the worker has, then each author's next.
+func (p *Publisher) ahead(ctx context.Context, app string, version int) (n int, err error) {
+	err = p.db.QueryRowContext(ctx, `WITH waiting AS (
+			SELECT app, version, seq, row_number() OVER mine AS nth, first_value(sent) OVER mine AS first
+				FROM versions JOIN apps ON apps.name = app WHERE state NOT IN ('live', 'failed') WINDOW mine AS (PARTITION BY owner ORDER BY seq)),
+		line AS (SELECT app, version, row_number() OVER (ORDER BY nth, first NULLS LAST, seq) - 1 AS ahead FROM waiting)
+		SELECT coalesce(max(ahead), 0) FROM line WHERE app = $1 AND version = $2`, app, version).Scan(&n)
+	return n, err
 }
 
 // pause returns false if ctx ends first.
@@ -271,7 +317,7 @@ func (p *Publisher) sendChanged(ctx context.Context, app string, has orders) ord
 // finished, so that two copies can't both announce it.
 func (p *Publisher) record(ctx context.Context, app string, version int, d *workerDeployment) error {
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
-		if r, err := tx.ExecContext(ctx, `UPDATE versions SET state = $1, error = $2, log = $3, output = $4 WHERE app = $5 AND version = $6 AND state NOT IN ('live', 'failed')`,
+		if r, err := tx.ExecContext(ctx, `UPDATE versions SET state = $1, error = $2, log = $3, output = $4, sent = coalesce(sent, nextval('sendings')) WHERE app = $5 AND version = $6 AND state NOT IN ('live', 'failed')`,
 			d.State, d.Error, d.Log, d.Output, app, version); err != nil {
 			return err
 		} else if n, _ := r.RowsAffected(); n == 0 {
@@ -303,7 +349,11 @@ func (p *Publisher) Deployment(ctx context.Context, u User, app string, version 
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return nil, err
 	}
-	return getVersion(ctx, p.db, app, version)
+	v, err := getVersion(ctx, p.db, app, version)
+	if err == nil && v.State == "queued" {
+		v.Ahead, err = p.ahead(ctx, app, version)
+	}
+	return v, err
 }
 
 // WaitFor returns when the version is live or failed, or after a while.
