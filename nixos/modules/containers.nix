@@ -57,14 +57,16 @@ in
   # soon after, and stops them by it. Can go once the VM has booted without
   # runtimeArgs.
   systemd.services.docker = {
+    # Only ever adds: Docker may have emptied its directory and then not started.
+    # Without a script the worker can't stop some app, without Docker any.
     preStart = ''
-      if [ -d /data/docker/runtimes ]; then
-        rm -rf /data/docker-runtimes
-        cp -a /data/docker/runtimes /data/docker-runtimes
-      fi
+      { mkdir -p /data/docker-runtimes &&
+        { [ ! -d /data/docker/runtimes ] || cp -a --update=none /data/docker/runtimes/. /data/docker-runtimes/; }
+      } || echo "<4>Docker's scripts for its runtimes weren't saved" >&2
     '';
     postStart = ''
-      [ ! -d /data/docker-runtimes ] || cp -a --update=none /data/docker-runtimes/. /data/docker/runtimes/
+      cp -a --update=none /data/docker-runtimes/. /data/docker/runtimes/ ||
+        echo "<4>Docker's scripts for its runtimes weren't put back" >&2
     '';
   };
 

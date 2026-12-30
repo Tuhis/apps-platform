@@ -75,6 +75,10 @@ let
   other =
     (import ../packages.nix { pkgs = pkgs // { inherit gvisor; }; }).runscOutput.overrideAttrs
       { pname = "runsc-output-other-gvisor"; };
+  failOnce = pkgs.writeText "fail-once.conf" ''
+    [Service]
+    ExecStartPre=/bin/sh -c 'test -e /run/docker-failed || { touch /run/docker-failed; rm -r /data/docker/runtimes; mkdir /data/docker/runtimes; exit 1; }'
+  '';
 in
 {
   name = "worker";
@@ -300,6 +304,10 @@ in
       with subtest("an update of gVisor reaches the apps that run"):
           def runtime(app):
               return vm.succeed(f"docker inspect -f '{{{{index .Config.Labels \"apps.runtime\"}}}}' app-{app}")
+          def kept(container):
+              """What Nix keeps in the store because this container needs it."""
+              name = vm.succeed(f"docker inspect -f '{{{{.Id}}}}' {container}").strip()
+              return vm.succeed(f"nix-store --gc --print-roots | grep {name} || true").strip()
           def stopped_cleanly(since):
               """Docker's signals reached what it stopped, and nothing was left behind."""
               log = vm.succeed(f"journalctl -u docker --since @{since.strip()}")
@@ -334,9 +342,22 @@ in
               )
               vm.wait_until_succeeds("grep started /tmp/out/end", timeout=60)
               before = runtime("poll")
-              vm.succeed(f"/run/booted-system/specialisation/{config}/bin/switch-to-configuration test >&2")
+              root = kept("by-hand")
+              print(root)
+              if config == "scripted":
+                  assert "runsc-output-other-gvisor" in root, root
+                  vm.succeed(f"/run/booted-system/specialisation/{config}/bin/switch-to-configuration test >&2")
+              else:
+                  # Docker's first start with the new runtime ends after it has emptied
+                  # its directory, and systemd starts it once more.
+                  vm.succeed("ls /data/docker/runtimes/* >&2")
+                  vm.succeed("mkdir -p /run/systemd/system/docker.service.d", "cp ${failOnce} /run/systemd/system/docker.service.d/zz-fail-once.conf", "systemctl daemon-reload")
+                  vm.execute(f"/run/booted-system/specialisation/{config}/bin/switch-to-configuration test >&2")
+                  vm.wait_for_unit("docker.service", timeout=120)
+                  vm.succeed("test -e /run/docker-failed", "systemctl start apps-worker")
               vm.wait_until_succeeds(f"test \"$(docker inspect -f '{{{{index .Config.Labels \"apps.runtime\"}}}}' app-poll)\" != {before.strip()}", timeout=90)
               vm.succeed("docker pause by-hand", "docker unpause by-hand", "docker stop -t 20 by-hand", "grep stopped /tmp/out/end", "docker rm by-hand")
+              assert root == "" or root.split()[0] not in vm.succeed("nix-store --gc --print-roots")
               client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=60)
               client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
               client.succeed(f"{curl()}/apps/poll/data -o /tmp/poll.tar", "tar xOf /tmp/poll.tar note | grep newer")

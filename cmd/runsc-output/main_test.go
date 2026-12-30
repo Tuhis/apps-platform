@@ -190,3 +190,17 @@ func TestCountFile(t *testing.T) {
 		}
 	}
 }
+
+func TestKeep(t *testing.T) {
+	bundle, roots := t.TempDir(), t.TempDir()
+	for _, self := range []string{"/nix/store/old/bin/runsc-output", "/nix/store/new/bin/runsc-output"} {
+		keep(self, bundle, roots)
+		link, err := os.Readlink(filepath.Join(roots, "container-"+filepath.Base(bundle)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := os.Readlink(link); err != nil || got != self || filepath.Dir(link) != bundle {
+			t.Errorf("%s leads to %s, %v", link, got, err)
+		}
+	}
+}

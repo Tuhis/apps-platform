@@ -33,6 +33,10 @@ const (
 	appAnnotation   = "apps.output.app"
 	wholeAnnotation = "apps.output.whole"
 
+	// Links here that lead to a link into the store keep that from Nix's garbage
+	// collection. Nix removes them once they lead nowhere.
+	storeRoots = "/nix/var/nix/gcroots/auto"
+
 	limiter = "limit-output"
 	ready   = "ready"
 )
@@ -109,6 +113,7 @@ func interpose(bundle string) error {
 	if err != nil {
 		return err
 	}
+	keep(self, bundle, storeRoots)
 	outR, outW, err := os.Pipe()
 	if err != nil {
 		return err
@@ -140,6 +145,19 @@ func interpose(bundle string) error {
 		return err
 	}
 	return syscall.Dup3(int(errW.Fd()), 2, 0)
+}
+
+// keep has Nix keep this program, and with it the gVisor that it starts, for as
+// long as the container is there: Docker controls it with both. The bundle goes
+// with the container. A container is worth more than this, so it starts anyway if
+// this fails.
+func keep(self, bundle, roots string) {
+	link := filepath.Join(bundle, "runtime-in-store")
+	root := filepath.Join(roots, "container-"+filepath.Base(bundle))
+	for path, target := range map[string]string{link: self, root: link} {
+		os.Remove(path)
+		os.Symlink(target, path)
+	}
 }
 
 func countFile(app string) (*os.File, error) {
