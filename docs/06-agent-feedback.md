@@ -34,13 +34,13 @@ two agents that deployed read the log. With the new text, three of three did.
 
 ## Questions for the owner
 
-All open. The rest of this doc assumes the recommendations.
+All answered 2026-12-30.
 
-| # | Question | Recommendation |
-|---|---|---|
-| OD1 | May an agent send a note without asking the person first? | **Yes, and it says so afterwards.** If it had to ask, most notes would never be sent. The operator can already read what apps print, and the console's "Good to know" list will mention notes too. A person who doesn't want this can tell their agent |
-| OD2 | Should a note notify you? | **Yes, the first from each person in 24 hours**, naming the person and the app but quoting nothing. The rest wait in the list. The alternative is no notification, and a list that is easily forgotten |
-| OD3 | How long are notes kept? | **Until you delete them, at most 90 days.** Deleting is how a note is closed: what is worth keeping becomes a fix or a roadmap item, in your own words |
+| # | Question | Recommendation | Answer |
+|---|---|---|---|
+| OD1 | May an agent send a note without asking the person first? | **Yes, and it says so afterwards.** If it had to ask, most notes would never be sent. The operator can already read what apps print, and the console's "Good to know" list will mention notes too. A person who doesn't want this can tell their agent | As recommended |
+| OD2 | Should a note notify you? | **Yes, the first from each person in 24 hours**, naming the person and the app but quoting nothing. The rest wait in the list. The alternative is no notification, and a list that is easily forgotten | As recommended |
+| OD3 | How long are notes kept? | **Until you delete them, at most 90 days.** Deleting is how a note is closed: what is worth keeping becomes a fix or a roadmap item, in your own words | Until deleted, but **at most 365 days** |
 
 ## Decisions
 
@@ -83,7 +83,7 @@ that its author's agent reads.
 | A note gives orders to the operator's agent | Marks that the text can't end (D10), tested in FB1. **They don't make an agent immune**, so see [Reading notes](#reading-notes). FB2's trial, case 8 |
 | A note hides text, or controls the terminal | `clean` removes escapes, control and invisible characters. FB1's test |
 | A note claims to be from someone else | The name and ID come from the login and stand outside the marks. The `User-Agent` comes from the client, so it stands inside |
-| Many notes fill the database | Five of 2,000 characters per person and day, for 90 days |
+| Many notes fill the database | Five of 2,000 characters per person and day, for 365 days |
 
 ## Design
 
@@ -148,7 +148,7 @@ CREATE TABLE feedback (
 One transaction counts the person's `feedback.sent` events of the last 24 hours,
 adds the row and writes the audit event, with a message for the operator if the
 count was 0. The event has no app in its `app` column, so that one index lookup
-finds them all. `tidy` deletes rows older than 90 days.
+finds them all. `tidy` deletes rows older than 365 days.
 
 ### Reading notes
 
@@ -203,7 +203,7 @@ command prints.
 
 | Chunk | What | Acceptance |
 |---|---|---|
-| **FB1** | The tool with its description, the table, the limits, the notification, the admin commands, and the console's line. No other text mentions the tool yet | Tests: a note arrives with all that D2 lists, with and without an app; someone else's app and one that doesn't exist get the same refusal; an unknown kind, an empty text and one of 2,001 characters are refused; the sixth note in 24 hours is refused, also when sent through two copies and after a deletion; the first note notifies and the second doesn't, and the message holds nothing from the text; a key is stored as `[removed]`, and an ordinary error message and file path are unchanged; the text is in neither the audit table nor the publisher's log; a note with escapes and false marks is printed clean and can't end its marks; `feedback-delete` removes the row, and `tidy` removes one of 91 days but not one of 89. `README.md` has the commands and the rules |
+| **FB1** | The tool with its description, the table, the limits, the notification, the admin commands, and the console's line. No other text mentions the tool yet | Tests: a note arrives with all that D2 lists, with and without an app; someone else's app and one that doesn't exist get the same refusal; an unknown kind, an empty text and one of 2,001 characters are refused; the sixth note in 24 hours is refused, also when sent through two copies and after a deletion; the first note notifies and the second doesn't, and the message holds nothing from the text; a key is stored as `[removed]`, and an ordinary error message and file path are unchanged; the text is in neither the audit table nor the publisher's log; a note with escapes and false marks is printed clean and can't end its marks; `feedback-delete` removes the row, and `tidy` removes one of 366 days but not one of 364. `README.md` has the commands and the rules |
 | **FB2** | The part of the instructions and the error answer, after the trial | The trial's results are in the pull request, and every case passes. Tests: the instructions name `send_feedback` and stay within 4,096 characters; the internal error names it too, except from `send_feedback` itself |
 
 After a month of use, look at the notes. If most of them are about apps or say

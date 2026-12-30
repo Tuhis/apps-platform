@@ -22,7 +22,7 @@ change on the private side".
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
-| R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started. OD1–OD3 are open |
+| R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 💡 proposed 2026-12-30 |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | 💡 proposed 2026-12-30 |
 
@@ -163,8 +163,7 @@ Agents send a note without being asked, and tell the person.
 
 **Acceptance**: the doc's [chunks](docs/06-agent-feedback.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. The owner's answers to OD1–OD3
-are open.
+**Status**: 🔧 designed 2026-12-30, not started. Nothing is open.
 
 ## R7 — Resource limits that isolate apps
 
