@@ -196,10 +196,12 @@ func program(exe string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(name, "."), "-wrapped")
 }
 
-// isGVisor is true for runsc and for what it brings along. The program that
-// runs an app is one of those.
+// isGVisor is true for runsc, for what it brings along, and for what Docker
+// starts in its place (cmd/runsc-output). The program that runs an app is one of
+// those, and none of them starts anything else.
 func isGVisor(exe string) bool {
-	return program(exe) == "runsc" || filepath.Base(filepath.Dir(exe)) == "gvisor-bin"
+	name := program(exe)
+	return name == "runsc" || name == "runsc-output" || filepath.Base(filepath.Dir(exe)) == "gvisor-bin"
 }
 
 // Everything in a container's cgroup is gVisor, seen from here.

@@ -25,6 +25,7 @@ import (
 
 const (
 	keptEvents = 20
+	mergeFor   = 10 * time.Minute
 )
 
 // Event is a limit that an app hit, or its death.
@@ -41,7 +42,8 @@ type history struct {
 	Counts map[string]int `json:"counts"` // events by kind, for the metrics
 	Slice  string         `json:"slice"`  // whose counters these are
 	Seen   counters       `json:"seen"`
-	Full   bool           `json:"full"` // the data limit was reached and told
+	Full   bool           `json:"full"`  // the data limit was reached and told
+	Began  int64          `json:"began"` // when the worker last started the app
 }
 
 // counters of a slice only grow while it exists.
@@ -114,12 +116,13 @@ func (w *Worker) look(ctx context.Context) error {
 		w.oomSeen = ooms
 	}
 	w.mu.Unlock()
+	refused := w.refusals(ctx)
 	for _, a := range apps {
 		e, err := w.entry(a.Name)
 		if err != nil {
 			continue
 		}
-		w.score(&a, w.lookAt(e, &a, used, exits[containerName(a.Name)], now))
+		w.score(&a, w.lookAt(e, &a, used, exits[containerName(a.Name)], refused, now))
 		if w.crashing(e) {
 			w.giveUp(ctx, e)
 		}
@@ -130,7 +133,7 @@ func (w *Worker) look(ctx context.Context) error {
 	return nil
 }
 
-func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, now time.Time) (memory int64) {
+func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, refused map[string]map[string]uint64, now time.Time) (memory int64) {
 	dir := w.sliceDir(a)
 	limits := a.limits(w.cfg.DefaultLimits)
 	fresh := counters{
@@ -196,6 +199,12 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, now 
 		u.Full = false
 	}
 
+	for _, kind := range []string{"connections", "requests", "output"} {
+		if n := int64(refused[kind][a.Name]); n > 0 {
+			u.refused(now, kind, n)
+		}
+	}
+
 	if s := now.Sub(u.at).Seconds(); !u.at.IsZero() && s > 0 {
 		u.milliCPU = int64(max(0, cpu-u.cpu) / s * 1000)
 		u.looks = append(u.looks, look{memory, min(s, max(0, held-u.held)), min(s, max(0, waited-u.io))})
@@ -229,6 +238,30 @@ func (w *Worker) crashing(e *entry) bool {
 // ended notes that the kernel or the worker ended the app, and for which limit.
 // Its exit, which Docker tells of later, is then explained.
 func (u *watched) ended(now time.Time, reason string) { u.explained, u.reason = now, reason }
+
+// refused notes that a limit turned n things away. An app at such a limit is
+// often there at every look, so what follows within mergeFor belongs to the same
+// event, or it would push the others out. Not across a start of the app: whoever
+// has just deployed wants to know whether it still happens.
+func (u *watched) refused(now time.Time, kind string, n int64) {
+	for i := len(u.Events) - 1; i >= 0; i-- {
+		e := &u.Events[i]
+		if e.Kind != kind {
+			continue
+		}
+		if now.Sub(time.Unix(e.At, 0)) >= mergeFor || e.At <= u.Began {
+			break
+		}
+		if kind != "connections" { // its value is the limit
+			e.Value += n
+		}
+		return
+	}
+	if kind == "connections" {
+		n = maxConnections
+	}
+	u.add(now, kind, n)
+}
 
 func (u *watched) add(now time.Time, kind string, value int64) {
 	u.Events = append(u.Events, Event{now.Unix(), kind, value})
@@ -274,7 +307,8 @@ type report struct {
 }
 
 // enforced are the limits that hold today.
-var enforced = []string{"memory", "cpu", "pids", "data", "owner_memory", "server_memory", "crashes", "disk", "disk_speed"}
+var enforced = []string{"memory", "cpu", "pids", "data", "owner_memory", "server_memory", "crashes", "disk", "disk_speed",
+	"network", "connections", "requests", "output"}
 
 func (w *Worker) report() (*report, error) {
 	w.mu.Lock()

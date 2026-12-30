@@ -51,7 +51,7 @@ func (p fakeProcs) cgroup(pid string) string {
 }
 
 func TestAlarmRules(t *testing.T) {
-	parents := fakeProcs{"1": store + "systemd", "2": store + ".runsc-wrapped", "3": store + "containerd-shim-runc-v2", "4": store + "bash", "5": store + "gvisor-bin/gvisor_sentry", "6": "/run/evil", "52": store + ".runsc-wrapped"}
+	parents := fakeProcs{"1": store + "systemd", "2": store + ".runsc-wrapped", "3": store + "containerd-shim-runc-v2", "4": store + "bash", "5": store + "gvisor-bin/gvisor_sentry", "6": "/run/evil", "7": store + "runsc-output", "52": store + ".runsc-wrapped"}
 	for name, c := range map[string]struct {
 		e    *auditEntry
 		want string // the kind and the program
@@ -70,6 +70,11 @@ func TestAlarmRules(t *testing.T) {
 		"what gVisor brings along":            {started("9", "2", "0", `"gvisor_sentry"`, `"`+store+`gvisor-bin/gvisor_sentry"`), ""},
 		"a shell below its sandbox":           {started("9", "5", "0", `"sh"`, `"`+store+`bash"`), "program " + store + "bash"},
 		"the same from elsewhere":             {started("9", "5", "0", `"x"`, `"/tmp/gvisor-bin/x"`), "program /tmp/gvisor-bin/x"},
+		"what Docker starts as its runtime":   {started("9", "3", "0", `"runsc-output"`, `"`+store+`runsc-output"`), ""},
+		"what limits an app's output":         {started("9", "7", "0", `"runsc-output"`, `"`+store+`runsc-output"`), ""},
+		"the same, when gVisor runs":          {started("9", "2", "0", `"runsc-output"`, `"`+store+`runsc-output"`), ""},
+		"a shell below that":                  {started("9", "7", "0", `"sh"`, `"`+store+`bash"`), "program " + store + "bash"},
+		"the same from outside the store":     {started("9", "3", "0", `"runsc-output"`, `"/tmp/runsc-output"`), "program /tmp/runsc-output"},
 		"gVisor":                              {started("9", "4", "0", `"runsc"`, `"`+store+`.runsc-wrapped"`), ""},
 		"gVisor by itself":                    {started("9", "2", "0", `"exe"`, `"`+store+`.runsc-wrapped"`), ""},
 		"the shim by itself":                  {started("9", "3", "0", `"containerd-shim"`, `"`+store+`containerd-shim-runc-v2"`), ""},

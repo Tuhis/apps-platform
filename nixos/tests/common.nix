@@ -1,5 +1,5 @@
-# What worker.nix and limits.nix share: the VM's real modules, and a second
-# machine that stands for the publisher and for visitors.
+# What worker.nix, limits.nix and network-limits.nix share: the VM's real modules,
+# and a second machine that stands for the publisher and for visitors.
 { pkgs, lib }:
 let
   # Throwaway certificates, made when the test is built.
@@ -37,6 +37,7 @@ in
       ../modules/base.nix
       ../modules/disks.nix
       ../modules/firewall.nix
+      ../modules/network-limits.nix
       ../modules/containers.nix
       ../modules/metrics.nix
       ../modules/worker.nix
@@ -113,13 +114,30 @@ in
       vmAddress = nodes.vm.networking.primaryIPAddress;
     in
     ''
-      import json, shlex, time
+      import contextlib, json, shlex, time, traceback
 
       start_all()
       client.wait_for_open_port(80, timeout=120)
-      vm.wait_for_unit("apps-worker.service", timeout=180)
+      vm.wait_for_unit("apps-worker.service", timeout=300)
       vm.wait_for_unit("apps-caddy.service", timeout=180)
       client.wait_until_succeeds("nc -z ${vmAddress} 8444", timeout=60)
+
+      failures = []
+
+      @contextlib.contextmanager
+      def case(name):
+          """One case that fails doesn't hide what the others find."""
+          try:
+              with subtest(name):
+                  yield
+          except Exception as e:
+              traceback.print_exc()
+              failures.append(f"{name}: {type(e).__name__} {e}"[:1000])
+
+      def no_failures():
+          for f in failures:
+              print("FAILED", f)
+          assert not failures
 
       def curl(cert="apps-publisher"):
           identity = f"--cert ${certs}/{cert}.crt --key ${certs}/{cert}.key" if cert else ""

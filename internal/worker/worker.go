@@ -38,6 +38,8 @@ type Worker struct {
 
 	routeMu sync.Mutex
 	builds  sync.Mutex // one at a time
+
+	refused refused
 }
 
 type entry struct {
@@ -219,9 +221,11 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 	c, err := w.docker.inspect(ctx, containerName(name))
 	switch {
 	case err == nil && c.Config.Labels["apps.runtime"] != w.cfg.RuntimeVersion:
-		// Docker can't even pause what another gVisor runs, and an update is for
-		// the apps that run already too.
+		// An update is for the apps that run already too.
 		w.log.Info("starting on the current runtime", "app", name)
+		if err := w.docker.stop(ctx, containerName(name)); err != nil {
+			w.log.Warn("stopping an app for the current runtime", "app", name, "err", err)
+		}
 	case err == nil && c.State.Paused: // the worker died while copying its data
 		return w.docker.call(ctx, "POST", "/containers/"+containerName(name)+"/unpause", nil, nil)
 	case err == nil && c.State.Running && c.Config.Labels["apps.version"] == strconv.Itoa(a.Current):
@@ -647,6 +651,7 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 		"ExposedPorts": m{"8080/tcp": m{}},
 		"Healthcheck":  m{"Test": list{"NONE"}},
 		"HostConfig": m{
+			"Annotations":    m{outputAnnotation: a.Name},
 			"Runtime":        w.cfg.Runtime,
 			"ReadonlyRootfs": true,
 			"CapDrop":        list{"ALL"},
@@ -666,7 +671,16 @@ func (w *Worker) start(ctx context.Context, a App, version int) error {
 	if err != nil {
 		return err
 	}
-	return w.docker.call(ctx, "POST", "/containers/"+name+"/start", nil, nil)
+	if err := w.docker.call(ctx, "POST", "/containers/"+name+"/start", nil, nil); err != nil {
+		return err
+	}
+	if e, err := w.entry(a.Name); err == nil {
+		w.mu.Lock()
+		e.use.Began = time.Now().Unix()
+		w.mu.Unlock()
+		w.keepHistory(e)
+	}
+	return nil
 }
 
 // waitReady returns when the app answers over HTTP, whatever the answer is.

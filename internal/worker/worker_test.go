@@ -442,17 +442,18 @@ func TestExportSize(t *testing.T) {
 
 // fakeDocker answers for one container. It refuses whatever refuse matches.
 type fakeDocker struct {
-	mu      sync.Mutex
-	refuse  string
-	dying   int    // how many times Docker won't remove a container
-	running string // the image
-	calls   []string
-	output  []string // with times
-	events  string
-	created map[string]any
-	state   string // what inspect answers, if not an app that exited with code 7
-	labels  map[string]string
-	before  func(call string)
+	mu       sync.Mutex
+	refuse   string
+	dying    int    // how many times Docker won't remove a container
+	running  string // the image
+	calls    []string
+	output   []string // with times
+	events   string
+	created  map[string]any
+	state    string // what inspect answers, if not an app that exited with code 7
+	labels   map[string]string
+	networks string
+	before   func(call string)
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -501,6 +502,8 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			rw.Write(binary.BigEndian.AppendUint32([]byte{1, 0, 0, 0}, uint32(len(l))))
 			io.WriteString(rw, l)
 		}
+	case call == "GET /networks":
+		io.WriteString(rw, d.networks)
 	case strings.HasPrefix(call, "GET /containers/"):
 		if d.running == "" {
 			http.Error(rw, `{"message":"none"}`, 404)
@@ -866,6 +869,10 @@ func TestAppMovesToANewRuntime(t *testing.T) {
 			w.settleAll(t.Context())
 			if created := slices.Contains(fake.calls, "POST /containers/create"); created != c.created {
 				t.Errorf("created: %v, want %v", created, c.created)
+			}
+			stop, remove := slices.Index(fake.calls, "POST /containers/app-poll/stop"), slices.Index(fake.calls, "DELETE /containers/app-poll")
+			if c.created && (stop < 0 || stop > remove) {
+				t.Errorf("not stopped before it was removed: %q", fake.calls)
 			}
 			if c.created && fake.labels["apps.runtime"] != "new" {
 				t.Errorf("its labels: %v", fake.labels)
