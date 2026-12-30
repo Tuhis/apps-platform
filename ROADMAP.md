@@ -23,7 +23,7 @@ change on the private side".
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started |
-| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 💡 proposed 2026-12-30 |
+| R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Its questions are answered, not started |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | 💡 proposed 2026-12-30 |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
@@ -179,18 +179,21 @@ they share.
 **Why**: each app already has a limit on memory, CPU, processes and the size of
 its data, but every app gets the same defaults, and they were guesses.
 
-**Design**: not designed yet. First measure what apps use and how they affect
-each other under load. Then settle:
+**Design**: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). One table
+says what an app may use of everything it shares. Above it stands a ceiling for
+all apps together, which may be less than the sum of their limits: each app is
+promised a small part, and only the promises must fit. A person's apps also share
+limits on memory, CPU and disk space. A creator's agent can see
+which limit an app hit, and the operator can give one app other limits. It
+starts with measuring, in the tests that CI runs.
 
-- Which shared resources need a limit, or a better one.
-- Whether the limits of all apps together must fit in the VM, or may exceed it.
-- Whether the operator can give one app other limits, and whether its creator
-  sees how close it is to them.
+**Order**: Needs none of the others. Most of it stays whatever R8 finds, and the
+doc says what doesn't. The private side has to accept a few more metrics.
 
-**Order**: Needs none of the others, but R8 could change how limits are
-enforced.
+**Acceptance**: [RL1 to RL7](docs/07-resource-limits.md#chunks).
 
-**Status**: 💡 proposed 2026-12-30.
+**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD7,
+are answered.
 
 ## R8 — Explore lightweight VMs
 
