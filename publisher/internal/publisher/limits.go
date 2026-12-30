@@ -23,6 +23,7 @@ var (
 	maxCreated    = atMost{10, 24 * time.Hour, "app.created", "new apps"}
 	maxDeployed   = atMost{200, 24 * time.Hour, "deploy.started", "deployments"}
 	maxRolledBack = atMost{50, 24 * time.Hour, "rollback.started", "rollbacks"}
+	maxStarted    = atMost{50, 24 * time.Hour, "start.started", "starts"}
 	maxDownloaded = atMost{20, 24 * time.Hour, "data.downloaded", "data downloads"}
 	maxUploaded   = atMost{100, time.Hour, "upload.started", "uploads"}
 )

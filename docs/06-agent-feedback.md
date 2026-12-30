@@ -64,7 +64,7 @@ All answered 2026-12-30.
 | Open a GitHub issue for each note | This repo is public, and a note may name people, apps or a weakness. It would also need a token |
 | Put the text in the notification | A friend's app could then write to the operator's phone through a fooled agent |
 | Only write notes to the publisher's log | The cheapest, but a note couldn't be closed or removed |
-| A page in the console | The console has no operator's view. If R4 adds one, notes can move there |
+| A page in the console | The console has no operator's view. If R4 adds one, notes can move there. *It does, 2026-12-30: [`NC8`](04-new-console.md#the-operators-pages). The commands stay* |
 | Report failed tool calls automatically | The publisher logs its own errors already. Most other failures are the app's, and the unclear and the missing don't fail at all |
 | Refuse a note that seems to hold a secret | The agent would try again, perhaps with the secret spelled another way |
 | Let agents list or edit notes, or get an answer | More tools for every agent to load, for little |

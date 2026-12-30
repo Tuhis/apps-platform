@@ -50,7 +50,7 @@ var eventKinds = map[string]eventKind{
 	"requests":      {"requests", "requests at a time", "Too many requests at a time: %d were turned away", 1, math.MaxInt64, true, "Requests pile up when the app takes long to answer. Its log may say what it waits for."},
 	"output":        {"output", "output", "Printed too much: %d lines were left out", 1, math.MaxInt64, true, "An app prints too much mostly when it logs in a loop. What was left out isn't in the log."},
 	"exited":        {"", "", "Ended by itself, with exit code %d", 0, 255, false, "When an app ends by itself, its log says why. Ask your agent to read it."},
-	"crashes":       {"crashes", "crashes", "Stopped after %d crashes in an hour", 1, 1000, false, "The app is down until it is deployed or rolled back. Ask your agent to read the log and fix the cause first."},
+	"crashes":       {"crashes", "crashes", "Stopped after %d crashes in an hour", 1, 1000, false, "An app that keeps crashing is stopped. Ask your agent to read its log and fix it. If the cause was elsewhere, your agent can just start it again."},
 }
 
 func (e Event) Time() time.Time { return time.Unix(e.At, 0) }

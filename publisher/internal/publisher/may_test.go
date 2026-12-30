@@ -254,6 +254,37 @@ func TestUseInTheConsoleByRole(t *testing.T) {
 	}
 }
 
+func TestStartAndRollbackByRole(t *testing.T) {
+	e, _ := enforced(t)
+	apps := map[as]string{anna: "annas", bob: "bobs", dave: "daves"}
+	e.worker.enforced = append(today, "crashes")
+	for who, app := range apps {
+		e.role(who, access.Creator)
+		e.publish(who, app)
+		e.must(who, "deploy", args{"app": app, "upload_id": e.upload(who, app, "Dockerfile", "FROM scratch")})
+	}
+	e.role(bob, access.Viewer)
+	e.role(dave, access.None)
+	for who, app := range apps {
+		e.app(app, func(a *fakeApp) { a.stopped, a.use = true, args{"crashed": true} })
+		for tool, more := range map[string]args{"start_app": {"app": app}, "rollback": {"app": app, "version": 1}} {
+			_, code, text := e.raw(who, "tools/call", map[string]any{"name": tool, "arguments": more})
+			if refused := code == refusedCode; refused != (who != anna) {
+				t.Errorf("%s as %s: %s", tool, who.name, text)
+			}
+		}
+		e.app(app, func(a *fakeApp) {
+			if a.stopped != (who != anna) || (a.current == 1) != (who == anna) {
+				t.Errorf("%s: stopped: %v, version %d", app, a.stopped, a.current)
+			}
+		})
+	}
+	var n int
+	if err := e.p.db.QueryRow(`SELECT count(*) FROM audit WHERE event = 'start.started'`).Scan(&n); err != nil || n != 1 {
+		t.Error(n, "starts", err)
+	}
+}
+
 func TestUploadAndDownloadTokensByRole(t *testing.T) {
 	e, s := enforced(t)
 	e.publish(anna, "todo")
