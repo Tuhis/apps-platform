@@ -203,12 +203,7 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if err != nil {
 		return err
 	}
-	var data struct {
-		Status
-		URL    string
-		Page   *appUsePage
-		Recent []recentVersion
-	}
+	var data appPageData
 	for _, s := range all {
 		if s.Name == app {
 			data.Status = s
@@ -224,8 +219,18 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}
+	if p.hasNewConsole(u) {
+		return p.newAppPage(rw, r, u, viewer, &data)
+	}
 	p.render(rw, http.StatusOK, "app", page{User: u, Viewer: viewer, Title: app, Notice: notice(r), Data: data})
 	return nil
+}
+
+type appPageData struct {
+	Status
+	URL    string
+	Page   *appUsePage
+	Recent []recentVersion
 }
 
 type recentVersion struct {
