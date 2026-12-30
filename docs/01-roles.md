@@ -46,9 +46,9 @@ R1 brings it in with the smallest use there is.
 | OD3 | What is someone whose role nobody has set? | A viewer | **Nothing at all**, 2026-12-30. So every request to an app is checked from R1 on (D4) |
 | OD4 | What do today's users become? | Creators, all of them | **Creators: only those who have ever created an app**, deleted ones included, 2026-12-30. The others learn of it when they try to publish |
 | OD5 | A standalone ReBAC service, or tables in the publisher's database? | Tables, shaped so that a service could replace them | **A standalone service**, for the reasons under [Why](#why), and OpenFGA, 2026-12-30 |
-| OD6 | What happens while it is away? | Refuse everything | As recommended, 2026-12-30. With OD3 this includes opening apps from R1 on, not only from R2: **please confirm** |
-| OD7 | Is it also the authority on who owns an app? | **No: ownership stays in the publisher's database and is copied to OpenFGA when R2 needs it** ([compared below](#who-owns-an-app)) | Open: the owner asked for a comparison |
-| OD8 | What do people get who use apps today but never created one? | **Viewer.** With no role they would lose the apps they use | Open: follows from OD3 and OD4 |
+| OD6 | What happens while it is away? | Refuse everything | As recommended, 2026-12-30. With OD3 this includes opening apps from R1 on, not only from R2: confirmed the same day |
+| OD7 | Is it also the authority on who owns an app? | No: ownership stays in the publisher's database and is copied to OpenFGA when R2 needs it | As recommended, 2026-12-30, after [the comparison](#who-owns-an-app) |
+| OD8 | What do people get who use apps today but never created one? | Viewer. With no role they would lose the apps they use | As recommended, 2026-12-30 |
 
 ## Decisions
 
@@ -171,7 +171,7 @@ Taking everything away at once is still done in the login.
 
 ### Who owns an app
 
-The owner asked for both sides (OD7). Ownership is used in two ways: as a *record* (the
+Ownership is used in two ways: as a *record* (the
 limit on apps, who may reuse a name, the audit log, notifications) and as a
 *permission* (who may change the app).
 
@@ -184,7 +184,7 @@ limit on apps, who may reuse a name, the audit log, notifications) and as a
 | Co-authors and groups (R9) | Relations beside the copied one, with OpenFGA as their authority | The same |
 | Its cost | The queue, and a regular comparison | A repair in both directions |
 
-**Recommendation: the database.** What must be unique, counted or recorded together
+**Decided: the database** (OD7). What must be unique, counted or recorded together
 belongs in a transaction. OpenFGA is the authority on everything that exists only as
 access: roles now, and in R2 who may open an app.
 

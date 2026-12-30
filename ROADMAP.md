@@ -17,7 +17,7 @@ change on the private side".
 | # | Item | Status |
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
-| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 designed 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). OD6 to OD8 wait for the owner |
+| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 designed 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). Not started |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 💡 proposed 2026-12-30 |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
@@ -72,8 +72,8 @@ side: OpenFGA, and the proxy's question.
 
 **Acceptance**: [RO1 to RO5](docs/01-roles.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. OD6 to OD8 in the doc wait for the
-owner.
+**Status**: 🔧 designed 2026-12-30, not started. The owner has answered the doc's
+questions.
 
 ## R2 — Who can open an app
 
