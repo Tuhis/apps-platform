@@ -122,7 +122,9 @@ func openDB(uri string) (db, locks *sql.DB, err error) {
 	for k, v := range map[string]string{"tcp_keepalives_idle": "10", "tcp_keepalives_interval": "3", "tcp_keepalives_count": "3", "tcp_user_timeout": "15000",
 		// So that one that hangs in a transaction doesn't hold up the others.
 		"idle_in_transaction_session_timeout": "30000"} {
-		cfg.RuntimeParams[k] = v
+		if cfg.RuntimeParams[k] == "" { // the address may say otherwise
+			cfg.RuntimeParams[k] = v
+		}
 	}
 	db, locks = stdlib.OpenDB(*cfg), stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(10)

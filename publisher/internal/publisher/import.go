@@ -48,6 +48,10 @@ func Import(ctx context.Context, databaseURL, dataDir, old string, log *slog.Log
 			log.Info("nothing to import: the database is in use")
 			return nil
 		}
+		// Copying the files can take longer than openDB lets a transaction idle.
+		if _, err := tx.ExecContext(ctx, `SET LOCAL idle_in_transaction_session_timeout = 0`); err != nil {
+			return err
+		}
 		// Before the rows, which commit last and say that all of it is there.
 		files := 0
 		for _, d := range []string{"uploads", "sources"} {

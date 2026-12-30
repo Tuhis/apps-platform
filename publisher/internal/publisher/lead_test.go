@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"sync"
 	"testing"
 	"time"
@@ -163,10 +164,24 @@ func TestImport(t *testing.T) {
 	if err := Import(t.Context(), e.cfg.DatabaseURL, data, t.TempDir(), log); err == nil {
 		t.Fatal("imported from an empty directory")
 	}
-	for range 2 { // the second changes nothing
-		if err := Import(t.Context(), e.cfg.DatabaseURL, data, old, log); err != nil {
-			t.Fatal(err)
+	// A file that takes longer than a transaction may idle.
+	slow := old + "/uploads/slow"
+	if err := syscall.Mkfifo(slow, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		w, err := os.OpenFile(slow, os.O_WRONLY, 0)
+		if err == nil {
+			time.Sleep(500 * time.Millisecond)
+			w.Close()
 		}
+	}()
+	if err := Import(t.Context(), e.cfg.DatabaseURL+"?idle_in_transaction_session_timeout=100", data, old, log); err != nil {
+		t.Fatal(err)
+	}
+	os.Remove(slow)
+	if err := Import(t.Context(), e.cfg.DatabaseURL, data, old, log); err != nil { // changes nothing
+		t.Fatal(err)
 	}
 	e.start()
 	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "todo") || strings.Contains(text, "gone") {
