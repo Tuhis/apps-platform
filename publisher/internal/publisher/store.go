@@ -118,6 +118,9 @@ CREATE TABLE feedback (
 	client  text NOT NULL, -- untrusted
 	text    text NOT NULL  -- untrusted
 );
+`, `
+-- What the worker knows a person by. The numbers are never used again.
+ALTER TABLE users ADD COLUMN number bigint GENERATED ALWAYS AS IDENTITY UNIQUE;
 `}
 
 // openDB returns two pools: one for queries, and one for locks. A lock holds its

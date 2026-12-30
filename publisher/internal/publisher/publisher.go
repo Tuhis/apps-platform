@@ -61,6 +61,8 @@ type Publisher struct {
 	leading  atomic.Bool  // see Lead
 	workerUp atomic.Int32 // what the leader last found: -1 unknown, 0 or 1
 
+	corrections map[string]correction // by app, of Measure alone
+
 	logBudgets  map[[2]string]logBudget // by app and service, of CollectLogs alone
 	logsAt      atomic.Int64            // when it last got lines from every source, in Unix seconds
 	logsDropped atomic.Int64
@@ -86,7 +88,7 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 		return nil, err
 	}
 	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, worker: newWorkerClient(&cfg),
-		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
+		receiving: map[string]int{}, corrections: map[string]correction{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
 	p.workerUp.Store(-1)
 	return p, nil
 }
@@ -279,34 +281,41 @@ type Status struct {
 	Latest   *Version
 	Versions []int    // those that rollback can use
 	Secrets  []string // names
+	Use      *AppUse  // nil if the worker didn't say
 }
 
-func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, error) {
+// Apps also returns what they use together, or nil if the worker didn't say.
+func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, live, last, `+newest+` FROM apps WHERE owner = $1 AND deleted IS NULL ORDER BY name`, u.ID)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rows.Close()
 	var all []Status
 	for rows.Next() {
 		s := Status{App: App{Owner: u.ID}}
 		if err := rows.Scan(&s.Name, &s.Stopped, &s.Live, &s.Last, &s.Newest); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		all = append(all, s)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	there, workerErr := p.worker.apps(ctx)
 	if workerErr != nil {
 		p.log.Warn("asking the worker for its apps", "err", workerErr)
 	}
+	use := &usage{}
+	if workerErr == nil && len(all) > 0 {
+		use = p.usage(ctx)
+	}
 	for i := range all {
 		s := &all[i]
+		s.Use = use.Apps[s.Name]
 		if s.Newest > 0 {
 			if s.Latest, err = getVersion(ctx, p.db, s.Name, s.Newest); err != nil {
-				return nil, err
+				return nil, nil, err
 			}
 		}
 		w, ok := there[s.Name]
@@ -330,7 +339,8 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, error) {
 			s.Live = w.Current
 		}
 	}
-	return all, nil
+	t, err := p.together(ctx, u, all, use)
+	return all, t, err
 }
 
 func (p *Publisher) Logs(ctx context.Context, u User, app string, lines int) (string, error) {

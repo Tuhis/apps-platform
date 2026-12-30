@@ -110,9 +110,16 @@ send the operator 5 notes, and in an hour upload 100 times
 (`internal/publisher/limits.go`). The counts come from the audit log, so they
 hold for all copies together. Deleting an app is never refused for a limit.
 
+About once a minute the leader asks the worker what each app uses and which
+limits it hit (`internal/publisher/usage.go`). That report is a claim like the
+worker's other answers: what can't be true is left out, and whose an app is comes
+from the record only. The worker knows a person by a number, never by a name. If
+it has an app's owner or limits wrong, the publisher tells it again.
+
 What the operator wants to know (a first sign-in, a published app and its
-deletion, the first limit someone reaches in 24 hours, the first note from
-someone's agent in 24 hours) goes to an ntfy topic. It
+deletion, the first limit someone reaches in 24 hours, an app that hits its own
+limits, also once in 24 hours, the first note from someone's agent in 24 hours)
+goes to an ntfy topic. It
 is written to the database with the change itself, and sent again until ntfy
 accepts it.
 

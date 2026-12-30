@@ -71,7 +71,7 @@ func (p *Publisher) console() http.Handler {
 		if err != nil {
 			return err
 		}
-		apps, err := p.Apps(r.Context(), u)
+		apps, _, err := p.Apps(r.Context(), u)
 		if err != nil {
 			return err
 		}
@@ -194,7 +194,7 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
 		return err
 	}
-	all, err := p.Apps(r.Context(), u)
+	all, _, err := p.Apps(r.Context(), u)
 	if err != nil {
 		return err
 	}
