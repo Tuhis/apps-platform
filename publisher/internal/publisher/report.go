@@ -36,20 +36,21 @@ type eventKind struct {
 	text     string // with %d for the value, if it says anything
 	min, max int64  // of the value
 	count    bool   // of something that may have gone on for long
+	help     string // for the app's author, in the console
 }
 
 // As in the table "What happens at a limit" in docs/07-resource-limits.md.
 var eventKinds = map[string]eventKind{
-	"memory":        {"memory", "memory", "Ran out of memory (%d MB)", 1, maxLimit, false},
-	"owner_memory":  {"owner_memory", "memory of all the person's apps", "Your apps together ran out of memory (%d MB), and this one was ended", 1, maxLimit, false},
-	"server_memory": {"server_memory", "the server's memory", "The server ran out of memory while this app used more than its promised share", 0, maxLimit, false},
-	"pids":          {"pids", "processes", "Too many processes or threads (%d)", 1, maxLimit, false},
-	"data":          {"data", "data", "/data is full (%d MB)", 1, maxLimit, false},
-	"connections":   {"connections", "connections", "Too many open connections (%d)", 1, maxLimit, false},
-	"requests":      {"requests", "requests at a time", "Too many requests at a time: %d were turned away", 1, math.MaxInt64, true},
-	"output":        {"output", "output", "Printed too much: %d lines were left out", 1, math.MaxInt64, true},
-	"exited":        {"", "", "Ended by itself, with exit code %d", 0, 255, false},
-	"crashes":       {"crashes", "crashes", "Stopped after %d crashes in an hour", 1, 1000, false},
+	"memory":        {"memory", "memory", "Ran out of memory (%d MB)", 1, maxLimit, false, "Memory runs out mostly when an app keeps a whole file or a growing list in memory. Your agent can look for that."},
+	"owner_memory":  {"owner_memory", "memory of all the person's apps", "Your apps together ran out of memory (%d MB), and this one was ended", 1, maxLimit, false, "All your apps share one amount of memory. Let one of them use less, or delete one that you no longer need."},
+	"server_memory": {"server_memory", "the server's memory", "The server ran out of memory while this app used more than its promised share", 0, maxLimit, false, "The server was busy, which isn't your app's mistake. It was started again. An app that uses less is ended less often."},
+	"pids":          {"pids", "processes", "Too many processes or threads (%d)", 1, maxLimit, false, "Processes run out mostly when an app starts one for each request and they never end."},
+	"data":          {"data", "data", "/data is full (%d MB)", 1, maxLimit, false, "/data fills up mostly with uploads, logs or old rows that nothing deletes. The app keeps running, but can't save until something is deleted."},
+	"connections":   {"connections", "connections", "Too many open connections (%d)", 1, maxLimit, false, "Connections run out mostly when an app opens one for each request and doesn't close it."},
+	"requests":      {"requests", "requests at a time", "Too many requests at a time: %d were turned away", 1, math.MaxInt64, true, "Requests pile up when the app takes long to answer. Its log may say what it waits for."},
+	"output":        {"output", "output", "Printed too much: %d lines were left out", 1, math.MaxInt64, true, "An app prints too much mostly when it logs in a loop. What was left out isn't in the log."},
+	"exited":        {"", "", "Ended by itself, with exit code %d", 0, 255, false, "When an app ends by itself, its log says why. Ask your agent to read it."},
+	"crashes":       {"crashes", "crashes", "Stopped after %d crashes in an hour", 1, 1000, false, "The app is down until it is deployed or rolled back. Ask your agent to read the log and fix the cause first."},
 }
 
 func (e Event) Time() time.Time { return time.Unix(e.At, 0) }

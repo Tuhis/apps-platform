@@ -149,6 +149,7 @@ func TestConsoleByRole(t *testing.T) {
 		{"GET", "/", 200, 200, 403, "You can&#39;t change these any more, but you can download their data and source."},
 		{"GET", "/connect", 200, 200, 403, "To publish your own, ask the operator to make you a creator."},
 		{"GET", "/apps/APP", 200, 200, 403, "You can&#39;t change this app any more"},
+		{"GET", "/apps/APP?days=30", 200, 200, 403, "You can&#39;t change this app any more"},
 		{"GET", "/apps/APP/versions/1/source", 200, 200, 403, ""},
 		{"GET", "/apps/APP/data", 200, 200, 403, ""},
 		{"GET", "/apps/APP/secrets/KEY", 200, 403, 403, "Ask the operator to make you a creator."},
@@ -200,6 +201,56 @@ func TestConsoleByRole(t *testing.T) {
 	}
 	if status, _ := e.request("GET", "/.well-known/oauth-protected-resource", nil, nil); status != 200 {
 		t.Fatal(status)
+	}
+}
+
+// Use, limits and events go with the app: a viewer still sees those of their own.
+func TestUseInTheConsoleByRole(t *testing.T) {
+	e, _ := enforced(t)
+	e.role(bob, access.Creator)
+	e.role(dave, access.Creator)
+	apps := map[as]string{anna: "annas", bob: "bobs", dave: "daves"}
+	e.worker.enforced = today
+	for who, app := range apps {
+		e.publish(who, app)
+	}
+	e.olderApps()
+	for _, app := range apps {
+		e.app(app, func(a *fakeApp) { a.use = args{"events": []Event{{time.Now().Unix(), "memory", 512}}} })
+	}
+	e.measured()
+	e.role(bob, access.Viewer)
+	e.role(dave, access.None)
+	for path, shows := range map[string][]string{
+		"/":                 {"31 of 512 MB", "Hit a limit in the last day: memory", "All your apps together"},
+		"/apps/APP":         {"31 of 512 MB", "Ran out of memory (512 MB)", "<figure", "Over time"},
+		"/apps/APP?days=30": {"31 of 512 MB", "Ran out of memory (512 MB)", "<figure", "Over time"},
+	} {
+		for who, app := range apps {
+			status, text := e.browse(who, "GET", strings.ReplaceAll(path, "APP", app), nil, nil)
+			if want := map[as]int{anna: 200, bob: 200, dave: 403}[who]; status != want {
+				t.Errorf("%s as %s: %d", path, who.name, status)
+			}
+			for _, s := range shows {
+				if strings.Contains(text, s) != (who != dave) {
+					t.Errorf("%s as %s: %q in %s", path, who.name, s, text)
+				}
+			}
+			// What to do about it is only for who can.
+			if advice := strings.Contains(text, "Your agent can look for that") && strings.Contains(text, "the operator can allow it"); advice != (who == anna && path != "/") {
+				t.Errorf("%s as %s: advice: %v", path, who.name, advice)
+			}
+			for _, other := range apps {
+				if other != app && strings.Contains(text, other) {
+					t.Errorf("%s as %s shows %s", path, who.name, other)
+				}
+			}
+		}
+	}
+	for _, query := range []string{"", "?days=30"} {
+		if status, text := e.browse(bob, "GET", "/apps/annas"+query, nil, nil); status == 200 || strings.Contains(text, "MB") {
+			t.Error("a viewer sees someone else's use", status, text)
+		}
 	}
 }
 
