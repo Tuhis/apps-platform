@@ -58,10 +58,14 @@ in
   # runtimeArgs.
   systemd.services.docker = {
     # Only ever adds: Docker may have emptied its directory and then not started.
-    # Without a script the worker can't stop some app, without Docker any.
+    # Then they are put back here too, because containerd runs them before Docker
+    # is up. Without a script the worker can't stop some app, without Docker any.
     preStart = ''
       { mkdir -p /data/docker-runtimes &&
-        { [ ! -d /data/docker/runtimes ] || cp -a --update=none /data/docker/runtimes/. /data/docker-runtimes/; }
+        { [ ! -d /data/docker/runtimes ] || {
+          cp -a --update=none /data/docker/runtimes/. /data/docker-runtimes/ &&
+          cp -a --update=none /data/docker-runtimes/. /data/docker/runtimes/
+        }; }
       } || echo "<4>Docker's scripts for its runtimes weren't saved" >&2
     '';
     postStart = ''
