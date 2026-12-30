@@ -99,8 +99,8 @@ changes to the publisher.
 
 **Acceptance**: [OA1 to OA4](docs/02-app-access.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD7,
-are answered.
+**Status**: 🔧 `OA1` is built, except for its check in production: that the comparison
+finds no difference there. `OA2` to `OA4` aren't built.
 
 ## R3 — Creators invite viewers
 
