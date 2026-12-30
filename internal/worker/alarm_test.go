@@ -73,6 +73,9 @@ func TestAlarmRules(t *testing.T) {
 		"what Docker starts as its runtime":   {started("9", "3", "0", `"runsc-output"`, `"`+store+`runsc-output"`), ""},
 		"what limits an app's output":         {started("9", "7", "0", `"runsc-output"`, `"`+store+`runsc-output"`), ""},
 		"the same, when gVisor runs":          {started("9", "2", "0", `"runsc-output"`, `"`+store+`runsc-output"`), ""},
+		"its next step, gVisor's script":      {started("10", "3", "0", `"runsc"`, `"`+store+`bash"`), ""},
+		"the same, from before the worker":    {started("11", "3", "0", `"runsc"`, `"`+store+`bash"`), ""},
+		"it turns into a shell":               {started("10", "3", "0", `"sh"`, `"`+store+`bash"`), "program " + store + "bash"},
 		"a shell below that":                  {started("9", "7", "0", `"sh"`, `"`+store+`bash"`), "program " + store + "bash"},
 		"the same from outside the store":     {started("9", "3", "0", `"runsc-output"`, `"/tmp/runsc-output"`), "program /tmp/runsc-output"},
 		"gVisor":                              {started("9", "4", "0", `"runsc"`, `"`+store+`.runsc-wrapped"`), ""},
@@ -99,8 +102,11 @@ func TestAlarmRules(t *testing.T) {
 	} {
 		parents["8"] = store + ".runsc-wrapped"
 		parents["88"] = store + "gvisor-bin/gvisor_sentry"
+		parents["11"] = store + "runsc-output"
 		j := newJudge(parents)
 		delete(parents, "88")
+		parents["10"], parents["11"] = store+"bash", store+"bash"
+		j.look(started("10", "3", "0", `"runsc-output"`, `"`+store+`runsc-output"`))
 		parents["8"] = store + "bash"
 		j.look(started("77", "3", "0", `"runsc"`, `"`+store+`.runsc-wrapped"`))
 		got := ""

@@ -115,14 +115,17 @@ func (liveProcs) all() []string {
 func newJudge(proc procs) *judge {
 	j := &judge{proc: proc, gvisor: map[string]string{}}
 	for _, pid := range proc.all() {
-		if isGVisor(proc.program(pid)) {
-			j.gvisor[pid] = proc.born(pid)
+		if exe := proc.program(pid); isGVisor(exe) {
+			j.remember(pid, exe)
 		}
 	}
 	return j
 }
 
-func (j *judge) remember(pid string) {
+func (j *judge) remember(pid, exe string) {
+	if program(exe) == outputLimiter {
+		return // it turns into the script that starts gVisor
+	}
 	if len(j.gvisor) > 1000 {
 		maps.DeleteFunc(j.gvisor, func(pid, _ string) bool { return j.proc.born(pid) == "" })
 	}
@@ -156,7 +159,7 @@ func (j *judge) look(e *auditEntry) *alarmLine {
 		parent = "runsc"
 	}
 	if isGVisor(exe) && inStore(exe) {
-		j.remember(pid)
+		j.remember(pid, exe)
 		return nil
 	}
 	born := j.proc.born(pid) // the numbers are used again
@@ -196,12 +199,14 @@ func program(exe string) string {
 	return strings.TrimSuffix(strings.TrimPrefix(name, "."), "-wrapped")
 }
 
+const outputLimiter = "runsc-output"
+
 // isGVisor is true for runsc, for what it brings along, and for what Docker
 // starts in its place (cmd/runsc-output). The program that runs an app is one of
 // those, and none of them starts anything else.
 func isGVisor(exe string) bool {
 	name := program(exe)
-	return name == "runsc" || name == "runsc-output" || filepath.Base(filepath.Dir(exe)) == "gvisor-bin"
+	return name == "runsc" || name == outputLimiter || filepath.Base(filepath.Dir(exe)) == "gvisor-bin"
 }
 
 // Everything in a container's cgroup is gVisor, seen from here.
