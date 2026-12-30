@@ -394,3 +394,24 @@ func TestAModelForEveryoneIsNotOurs(t *testing.T) {
 		t.Fatal(text, err)
 	}
 }
+
+// A later release may keep other relations beside the roles.
+func TestARelationThatIsNoRoleIsNotShown(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := s.Client(t)
+	if err := c.SetRole(t.Context(), "anna", access.Viewer); err != nil {
+		t.Fatal(err)
+	}
+	store := post(t, s, "/stores?name="+s.Config.Store, "")["stores"].([]any)[0].(map[string]any)["id"].(string)
+	newer := `{"schema_version":"1.1","type_definitions":[{"type":"user"},{"type":"platform",
+		"relations":{"creator":{"this":{}},"viewer":{"this":{}},"helper":{"this":{}}},
+		"metadata":{"relations":{"creator":{"directly_related_user_types":[{"type":"user"}]},"viewer":{"directly_related_user_types":[{"type":"user"}]},"helper":{"directly_related_user_types":[{"type":"user"}]}}}}]}`
+	id := post(t, s, "/stores/"+store+"/authorization-models", newer)["authorization_model_id"]
+	for _, who := range []string{"anna", "bob"} {
+		post(t, s, "/stores/"+store+"/write", fmt.Sprintf(`{"authorization_model_id":%q,"writes":{"tuple_keys":[{"user":"user:%s","relation":"helper","object":"platform:apps"}]}}`, id, who))
+	}
+	if all, err := c.Roles(t.Context()); err != nil || !reflect.DeepEqual(all, map[string]access.Role{"anna": access.Viewer}) {
+		t.Fatal(all, err)
+	}
+}

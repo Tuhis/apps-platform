@@ -106,6 +106,10 @@ in
   config = {
     environment.etc."apps/worker.json".text = builtins.toJSON settings;
 
+    # If Docker's first start fails, systemd drops the worker's, and later starts
+    # only Docker again.
+    systemd.services.docker.postStart = "${config.systemd.package}/bin/systemctl --no-block start apps-worker.service";
+
     systemd.services.apps-worker = {
       description = "Builds and runs friends' apps";
       wantedBy = [ "multi-user.target" ];

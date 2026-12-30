@@ -1,0 +1,21 @@
+/* The list of apps, and Your agent. */
+.more { display: block; text-decoration: none; color: var(--soft); font-size: .906rem; }
+.more b { display: block; margin-top: .75rem; font: 600 1.25rem/1.15 var(--head); color: var(--ink); }
+.ghost { display: grid; place-items: center; aspect-ratio: 1; border: 2px dashed var(--edge); border-radius: 24%; }
+.ghost svg { width: 2.25rem; height: 2.25rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; }
+.card h3 { font-size: 1.25rem; margin-bottom: .3rem; }
+.shared em { font-style: normal; font-weight: 600; color: var(--warn); }
+.shared .bar { height: 14px; margin-top: .75rem; }
+.shared rect:not(.track) { stroke: var(--card); stroke-width: 1px; }
+.c0 { fill: var(--edge); }
+.c1 { fill: var(--c1); }
+.c2 { fill: var(--c2); }
+.c3 { fill: var(--c3); }
+.c4 { fill: var(--c4); }
+.c5 { fill: var(--c5); }
+.legend { display: flex; flex-wrap: wrap; gap: .35rem 1.25rem; margin-top: .8rem; font-size: .906rem; }
+.legend li { display: flex; align-items: baseline; gap: .5rem; }
+.key { flex: none; width: .75rem; height: .75rem; border-radius: 3px; }
+.unknown { margin-bottom: .75rem; }
+.card .example { color: var(--ink); font-size: 1.19rem; margin-bottom: .5rem; }
+@media (forced-colors: active) { .key { forced-color-adjust: none; } }

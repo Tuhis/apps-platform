@@ -169,7 +169,7 @@ func testConsoleByRole(t *testing.T, e *env) {
 				t.Errorf("%s %s as %s: %d", c.method, path, who.name, status)
 			}
 			viewerText := strings.ReplaceAll(c.viewerSees, "&#39;", "'")
-			if who == bob && !strings.Contains(strings.ReplaceAll(text, "&#39;", "'"), viewerText) {
+			if who == bob && !strings.Contains(strings.NewReplacer("&#39;", "'", "’", "'").Replace(text), viewerText) {
 				t.Errorf("%s: no %q in %s", path, viewerText, text)
 			}
 			if who == bob && strings.Contains(text, "<form") {
@@ -199,7 +199,7 @@ func testConsoleByRole(t *testing.T, e *env) {
 	}
 	// A viewer without apps isn't told about changing them.
 	e.role(as{"id-eve", "eve"}, access.Viewer)
-	if _, text := e.browse(as{"id-eve", "eve"}, "GET", "/", nil, nil); strings.Contains(text, "any more") || strings.Contains(text, "no apps yet") || !strings.Contains(text, "ask them for the address") {
+	if _, text := e.browse(as{"id-eve", "eve"}, "GET", "/", nil, nil); strings.Contains(text, "any more") || strings.Contains(text, "no apps yet") || !strings.Contains(text, "sk them for the address") {
 		t.Fatal(text)
 	}
 	if status, _ := e.request("GET", "/.well-known/oauth-protected-resource", nil, nil); status != 200 {
@@ -227,8 +227,12 @@ func testUseInTheConsoleByRole(t *testing.T, e *env) {
 	e.measured()
 	e.role(bob, access.Viewer)
 	e.role(dave, access.None)
+	list := []string{"31 of 512 MB", "Hit a limit in the last day: memory", "All your apps together"}
+	if e.p.cfg.NewConsole != "" {
+		list = []string{"31 MB", "ran out of memory in the last day", "All your apps together"}
+	}
 	for path, shows := range map[string][]string{
-		"/":                 {"31 of 512 MB", "Hit a limit in the last day: memory", "All your apps together"},
+		"/":                 list,
 		"/apps/APP":         {"31 of 512 MB", "Ran out of memory (512 MB)", "<figure", "Over time"},
 		"/apps/APP?days=30": {"31 of 512 MB", "Ran out of memory (512 MB)", "<figure", "Over time"},
 	} {

@@ -317,6 +317,15 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 // than that of one that the operator stopped.
 const crashed = "stopped after crashing too often"
 
+// The other states that aren't in the worker's words.
+const (
+	stoppedByOperator = "stopped by the operator"
+	neverDeployed     = "never deployed"
+	neverWorked       = "no version has worked yet"
+	notOnWorker       = "not on the app server"
+	workerAway        = "unknown: the app server doesn't answer"
+)
+
 // Status is an app as list_apps shows it.
 type Status struct {
 	App
@@ -364,17 +373,19 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 		w, ok := there[s.Name]
 		switch {
 		case s.Stopped:
-			s.State = "stopped by the operator"
+			s.State = stoppedByOperator
 		case s.Newest == 0:
-			s.State = "never deployed"
+			s.State = neverDeployed
 		case workerErr != nil:
-			s.State = "unknown: the app server doesn't answer"
+			s.State = workerAway
+		case !ok && s.Live == 0: // it first hears of an app when it gets the first version
+			s.State = neverWorked
 		case !ok:
-			s.State = "not on the app server"
+			s.State = notOnWorker
 		case s.Use != nil && s.Use.Crashed:
 			s.State = crashed
 		case w.State == "new":
-			s.State = "no version has worked yet"
+			s.State = neverWorked
 		default:
 			s.State = w.State
 		}
