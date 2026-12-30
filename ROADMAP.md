@@ -22,7 +22,7 @@ change on the private side".
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
-| R6 | [Agents send feedback](#r6--agents-send-feedback) | 💡 proposed 2026-12-30 |
+| R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started. OD1–OD3 are open |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 💡 proposed 2026-12-30 |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | 💡 proposed 2026-12-30 |
 
@@ -150,17 +150,21 @@ itself gets in its way: an error, an unclear instruction, something missing.
 **Why**: agents meet the platform's rough edges first, and the operator hears
 of them only if a person passes it on.
 
-**Design**: not designed yet. The text comes from an agent that may have read
-hostile input, so it is shown as untrusted, cut to size and limited per user.
-To settle:
+**Design**: [`docs/06-agent-feedback.md`](docs/06-agent-feedback.md). A tool
+`send_feedback` takes a kind, a short text and the app. The publisher adds who,
+when and which version, limits it to five notes a day per person, and keeps them
+in its database, where the operator reads and deletes them with admin commands.
+Agents send a note without being asked, and tell the person.
 
-- Where the operator reads it, and whether it notifies them.
-- When an agent should send it without being asked, and how the person knows
-  what was sent. It must not carry secrets, or what an app's visitors entered.
+- **FB1**: the tool, its limits, the notification and the admin commands.
+- **FB2**: the text that tells agents when to use it, tried with a real agent.
 
 **Order**: Needs none of the others.
 
-**Status**: 💡 proposed 2026-12-30.
+**Acceptance**: the doc's [chunks](docs/06-agent-feedback.md#chunks).
+
+**Status**: 🔧 designed 2026-12-30, not started. The owner's answers to OD1–OD3
+are open.
 
 ## R7 — Resource limits that isolate apps
 
