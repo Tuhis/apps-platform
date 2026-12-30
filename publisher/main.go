@@ -224,6 +224,7 @@ func run(log *slog.Logger) error {
 		Access:    access.Config{URL: env("OPENFGA_URL"), KeyFile: env("OPENFGA_KEY_FILE")},
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
+	cfg.NewConsole = os.Getenv("NEW_CONSOLE")                    // optional
 	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {

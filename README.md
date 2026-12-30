@@ -212,6 +212,40 @@ export TEST_OPENFGA_URLS=http://127.0.0.1:8181,http://127.0.0.1:8182
 go test ./...
 ```
 
+### The new console
+
+It is being built beside today's ([docs/04](docs/04-new-console.md)). `NEW_CONSOLE` says
+who gets it: IDs of logins with commas between, or `everyone`. Without it nobody does. A page
+that isn't built yet stays as it is today for them too.
+
+Its pages are in `internal/console`, which knows neither the database nor the worker. Each
+is a struct with a template, and has samples with invented data in
+`internal/console/sample`. The gallery shows them, without anything else running:
+
+```bash
+cd publisher
+go run ./gallery          # http://127.0.0.1:8090/gallery
+```
+
+The browser tests open the same pages in Chromium and WebKit. They look for what doesn't fit
+the screen, can't be read or used, or is refused by the content policy. CI keeps a picture of
+every page with the run.
+
+```bash
+cd publisher/browser
+npm ci --ignore-scripts
+npx playwright install chromium webkit
+npx playwright test
+```
+
+On a system that Playwright has no WebKit for, run one in a container of the same version,
+and set `WEBKIT=ws://127.0.0.1:3111/`:
+
+```bash
+docker run --rm --init --network host mcr.microsoft.com/playwright:v1.66.1-noble \
+  npx -y playwright@1.66.1 run-server --port 3111 --host 127.0.0.1
+```
+
 ### Agents' notes
 
 An agent can tell the operator with `send_feedback` that the platform itself got in

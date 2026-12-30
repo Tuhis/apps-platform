@@ -1,0 +1,78 @@
+/* The console (docs/04-new-console.md, "The design system"). The files of this
+   directory are served as one, in the order of their names. */
+@font-face { font-family: Gabarito; src: url(gabarito.woff2) format("woff2"); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: Figtree; src: url(figtree.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f1f2f4, #141416);
+  --card: light-dark(#ffffff, #202024);
+  --ink: light-dark(#17171a, #f4f4f5);
+  --on-ink: light-dark(#ffffff, #141416);
+  --soft: light-dark(#5f6068, #a5a6ae);
+  --line: light-dark(#e2e3e7, #33343a);
+  --edge: light-dark(#80818a, #7d7e88);
+  --warn: light-dark(#5c3b00, #ffd978);
+  --warn-bg: light-dark(#ffe7a8, #4a3608);
+  --bad: light-dark(#8a1c10, #ffb4a8);
+  --bad-bg: light-dark(#ffd9d3, #54201a);
+  --good: light-dark(#14804a, #5cd394);
+  --focus: light-dark(#2563eb, #8ab4ff);
+  /* Charts: the colours of docs/07's RL8. Words are always beside them. */
+  --c1: light-dark(#257de0, #338ced);
+  --c2: light-dark(#f47230, #e76624);
+  --c3: light-dark(#00b894, #00a888);
+  --c4: light-dark(#f2a600, #d28e05);
+  --c5: light-dark(#ee7fac, #e24d8b);
+  --high: light-dark(#d97f00, #fbb315);
+  --full: light-dark(#dc3c3d, #f0605f);
+  --head: Gabarito, system-ui, sans-serif;
+  --text: Figtree, system-ui, sans-serif;
+  --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+}
+
+*, ::before, ::after { box-sizing: border-box; min-width: 0; }
+body, h1, h2, h3, p, ul, ol, dl, dd, figure, blockquote, pre { margin: 0; padding: 0; }
+ul, ol { list-style: none; }
+a { color: inherit; }
+button, input, textarea, select { font: inherit; color: inherit; }
+svg { display: block; }
+
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { background: var(--bg); color: var(--ink); font: 1rem/1.45 var(--text); -webkit-font-smoothing: antialiased; max-width: 70rem; margin: 0 auto;
+  padding: 1rem 1rem calc(6rem + env(safe-area-inset-bottom)); overflow-wrap: break-word; }
+body.bare { padding-bottom: 2rem; }
+h1, h2, h3 { font-family: var(--head); font-weight: 600; letter-spacing: -.01em; line-height: 1.15; }
+h2 { font-size: 1.25rem; }
+small { font-size: .906rem; }
+code, .mono { font-family: var(--mono); font-size: .94em; overflow-wrap: anywhere; }
+main { outline: none; }
+:focus-visible { outline: 3px solid var(--focus); outline-offset: 3px; }
+.unseen { position: absolute; clip-path: inset(50%); width: 1px; height: 1px; overflow: hidden; white-space: nowrap; }
+.skip { position: absolute; left: 1rem; top: -10rem; z-index: 9; background: var(--card); padding: .75rem 1.25rem; border-radius: 6rem; font-weight: 600; }
+.skip:focus { top: .75rem; }
+
+/* The frame. The menu is at the bottom on a phone, and at the top elsewhere. */
+.top { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 2.75rem; margin-bottom: 1rem; }
+.brand { font: 700 1.19rem var(--head); text-decoration: none; display: flex; align-items: center; min-height: 2.75rem; }
+.menu { position: fixed; inset: auto 0 0; z-index: 5; display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; background: var(--card); border-top: 1px solid var(--line); padding-bottom: env(safe-area-inset-bottom); }
+.menu a { display: grid; justify-items: center; gap: .2rem; padding: .6rem 0 .7rem; font-weight: 600; font-size: .875rem; color: var(--soft); text-decoration: none; }
+.menu a[aria-current] { color: var(--ink); }
+.menu a:focus-visible { outline-offset: -4px; border-radius: 1rem; }
+.menu svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.menu a[aria-current] svg { fill: color-mix(in srgb, currentColor 18%, transparent); }
+.account { position: relative; }
+.account summary { width: 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--card); display: grid; place-items: center; font-weight: 700; cursor: pointer; list-style: none; }
+.account summary::-webkit-details-marker { display: none; }
+.account > div { position: absolute; right: 0; top: 3.25rem; z-index: 6; width: 15rem; max-width: calc(100vw - 2rem); background: var(--card); border: 1px solid var(--line); border-radius: 1.25rem; padding: 1.1rem; box-shadow: 0 10px 40px #0003; display: grid; gap: .9rem; }
+
+@media (min-width: 47.5em) {
+  body { padding: 1.4rem 2rem 3.5rem; }
+  .top { margin-bottom: 1.6rem; }
+  .menu { position: absolute; inset: 0; margin: auto; width: max-content; height: max-content; border: 0; background: none; padding: 0; gap: .25rem; }
+  .menu a { padding: .7rem 1.15rem; border-radius: 6rem; font-size: 1rem; }
+  .menu a[aria-current] { background: var(--card); }
+  .menu svg { display: none; }
+}
+
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }

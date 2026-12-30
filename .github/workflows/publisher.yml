@@ -47,8 +47,40 @@ jobs:
       - run: go test -race ./...
       - run: go mod tidy -diff
 
+  # The console's pages, in real browsers. Its packages come from npm, so it can
+  # publish nothing and has no secrets, and the image has nothing of it.
+  publisher-browser:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: publisher/go.mod
+          cache: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: publisher/browser
+      - run: npx playwright install --with-deps chromium webkit
+        working-directory: publisher/browser
+      - run: npx playwright test
+        working-directory: publisher/browser
+      # With a picture of every page, for whoever reviews a change.
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: console-pages
+          path: publisher/browser/report
+          retention-days: 14
+          if-no-files-found: ignore
+
   publisher-image:
-    needs: publisher-test
+    needs: [publisher-test, publisher-browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
