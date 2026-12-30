@@ -161,12 +161,19 @@ func (j *judge) look(e *auditEntry) *alarmLine {
 	}
 	born := j.proc.born(pid) // the numbers are used again
 	was := born != "" && j.gvisor[pid] == born
-	delete(j.gvisor, pid)
+	contained := containerRE.MatchString(j.proc.cgroup(pid))
+	// The script that starts gVisor turns into it, and then moves to the
+	// container. That can happen before the script's record gets here. So this
+	// comes after the two above.
+	if isGVisor(j.proc.program(pid)) {
+		was, contained = false, false
+	} else {
+		delete(j.gvisor, pid)
+	}
 	builder := nixBuilder.MatchString(f["uid"])
 	switch {
 	// If the process is gone too, only the others are left.
-	case containerRE.MatchString(j.proc.cgroup(pid)):
-	case was, isGVisor(parent):
+	case contained, was, isGVisor(parent):
 	case !inStore(exe) && !builder:
 	case parent != "" && !inStore(parent) && !builder:
 	// It starts gVisor by a script, which is what bash runs then. Docker copies it
