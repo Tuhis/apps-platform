@@ -10,6 +10,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/binary"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -20,10 +21,13 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
@@ -428,6 +432,7 @@ type fakeDocker struct {
 	refuse  string
 	running string // the image
 	calls   []string
+	output  []string // with times
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -444,6 +449,22 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		var c struct{ Image string }
 		json.NewDecoder(r.Body).Decode(&c)
 		d.running = c.Image
+	case strings.HasSuffix(call, "/logs"):
+		if d.running == "" {
+			http.Error(rw, `{"message":"none"}`, 404)
+			return
+		}
+		sec, nano, _ := strings.Cut(r.URL.Query().Get("since"), ".")
+		s, _ := strconv.ParseInt(sec, 10, 64)
+		n, _ := strconv.ParseInt(nano, 10, 64)
+		for _, l := range d.output {
+			stamp, _, _ := strings.Cut(l, " ")
+			if at, _ := time.Parse(time.RFC3339Nano, stamp); at.Before(time.Unix(s, n)) {
+				continue
+			}
+			rw.Write(binary.BigEndian.AppendUint32([]byte{1, 0, 0, 0}, uint32(len(l))))
+			io.WriteString(rw, l)
+		}
 	case strings.HasPrefix(call, "GET /containers/"):
 		if d.running == "" {
 			http.Error(rw, `{"message":"none"}`, 404)
@@ -515,6 +536,116 @@ func note(t *testing.T, w *Worker) string {
 		t.Error(err)
 	}
 	return string(b)
+}
+
+func ask(t *testing.T, w *Worker, path string, status int, answer any) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	w.Handler().ServeHTTP(rec, httptest.NewRequest("GET", path, nil))
+	if rec.Code != status {
+		t.Fatalf("%s: %d %s", path, rec.Code, rec.Body)
+	}
+	if answer != nil {
+		if err := json.Unmarshal(rec.Body.Bytes(), answer); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+
+type outputAnswer struct {
+	Lines  []Line
+	Cursor string
+	More   bool
+}
+
+func TestOutputIsCollectedOnce(t *testing.T) {
+	w, fake, _ := testWorker(t, nil)
+	stamp := func(n int64) string { return time.Unix(1700000000, n).UTC().Format(time.RFC3339Nano) }
+	fake.output = []string{stamp(1) + " one\n", stamp(2) + " two  spaces\r\n", stamp(1e8) + " \xff\n", stamp(2e8) + " \n"}
+	fake.running = "apps/poll:1"
+	var a outputAnswer
+	ask(t, w, "/v1/apps/poll/output", 200, &a)
+	var text []string
+	for _, l := range a.Lines {
+		text = append(text, l.Text)
+	}
+	if got := strings.Join(text, "|"); got != "one|two  spaces|\uFFFD|" || a.More {
+		t.Fatalf("%q %v", got, a.More)
+	}
+	ask(t, w, fmt.Sprintf("/v1/apps/poll/output?after=%d", a.Lines[1].Time), 200, &a)
+	if len(a.Lines) != 2 || a.Lines[0].Time != 1700000000*1e9+1e8 {
+		t.Fatalf("%+v", a)
+	}
+
+	// More than fits: every line comes once, in order, and answers stay small
+	// although each byte takes six in JSON.
+	fake.output = nil
+	for i := range 100 {
+		fake.output = append(fake.output, stamp(int64(i))+" "+strings.Repeat("\x01", maxLine)+"\n")
+	}
+	var after int64
+	seen := 0
+	for more := true; more; {
+		a = outputAnswer{}
+		rec := httptest.NewRecorder()
+		w.Handler().ServeHTTP(rec, httptest.NewRequest("GET", fmt.Sprintf("/v1/apps/poll/output?after=%d", after), nil))
+		if rec.Body.Len() > maxOutput+1000 {
+			t.Fatalf("an answer of %d bytes", rec.Body.Len())
+		}
+		json.Unmarshal(rec.Body.Bytes(), &a)
+		if len(a.Lines) == 0 {
+			t.Fatal("stuck")
+		}
+		for _, l := range a.Lines {
+			if l.Time != 1700000000*1e9+int64(seen) {
+				t.Fatalf("line %d has time %d", seen, l.Time)
+			}
+			seen++
+			after = l.Time
+		}
+		more = a.More
+	}
+	if seen != 100 {
+		t.Fatal(seen)
+	}
+
+	ask(t, w, "/v1/apps/poll/output?after=-1", 400, nil)
+	ask(t, w, "/v1/apps/nope/output", 404, nil)
+	fake.running = ""
+	ask(t, w, "/v1/apps/poll/output", 200, &a)
+	if len(a.Lines) != 0 {
+		t.Error("lines without a container")
+	}
+}
+
+func TestJournal(t *testing.T) {
+	w, _, _ := testWorker(t, nil)
+	bin := os.Getenv("PATH")
+	script := `#!/bin/sh
+echo "$@" >> ` + bin + `/args
+echo '{"__CURSOR":"s=1;i=2","__REALTIME_TIMESTAMP":"1700000000000001","_SYSTEMD_UNIT":"sshd.service","MESSAGE":"Accepted publickey"}'
+echo '{"__CURSOR":"s=1;i=3","__REALTIME_TIMESTAMP":"1700000000000002","_SYSTEMD_UNIT":"init.scope","UNIT":"comin.service","MESSAGE":[104,105,255]}'
+echo '{"__CURSOR":"s=1;i=4","__REALTIME_TIMESTAMP":"1700000000000003","_SYSTEMD_UNIT":"docker.service","MESSAGE":null}'
+`
+	os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script), 0o755)
+	var a outputAnswer
+	ask(t, w, "/v1/journal?after="+url.QueryEscape("s=1;i=1"), 200, &a)
+	want := []Line{{1700000000000001000, "sshd", "Accepted publickey"}, {1700000000000002000, "comin", "hi\uFFFD"}, {1700000000000003000, "docker", ""}}
+	if !slices.Equal(a.Lines, want) || a.Cursor != "s=1;i=4" || a.More {
+		t.Errorf("%+v", a)
+	}
+	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--after-cursor=s=1;i=1") {
+		t.Errorf("%s", args)
+	}
+	ask(t, w, "/v1/journal?after="+url.QueryEscape("x --file=/etc/shadow"), 400, nil)
+	os.WriteFile(filepath.Join(bin, "journalctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
+	ask(t, w, "/v1/journal", 500, nil)
+	// What doesn't fit comes later, and journalctl isn't waited for.
+	os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script+"while :; do echo '{}'; done\n"), 0o755)
+	lines, cursor, more, err := journal(t.Context(), "", 150)
+	if len(lines) != 2 || cursor != "s=1;i=3" || !more || err != nil {
+		t.Errorf("%v %q %v %v", lines, cursor, more, err)
+	}
 }
 
 // Version 2 doesn't start, and then Docker refuses to remove it. Until that

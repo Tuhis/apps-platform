@@ -166,7 +166,7 @@ in
       '';
     in
     ''
-      import json, re, shlex, time
+      import json, re, shlex, time, urllib.parse
 
       start_all()
       client.wait_for_open_port(80, timeout=120)
@@ -339,6 +339,17 @@ in
       with subtest("logs"):
           vm.wait_until_succeeds("docker exec app-poll sh -c 'echo hello from inside > /proc/1/fd/1'", timeout=30)
           assert "hello from inside" in api("GET", "/apps/poll/logs?lines=20")["log"]
+          lines = api("GET", "/apps/poll/output")["lines"]
+          assert lines[-1]["text"] == "hello from inside", lines[-5:]
+          # Docker finds the line by its time, and the next answer starts after it.
+          assert api("GET", f"/apps/poll/output?after={lines[-1]['time'] - 1}")["lines"] == lines[-1:]
+          assert api("GET", f"/apps/poll/output?after={lines[-1]['time']}")["lines"] == []
+          journal = api("GET", "/journal")
+          assert any(l["unit"] == "apps-worker" for l in journal["lines"]), journal["lines"][:5]
+          vm.succeed("systemctl restart apps-caddy")
+          cursor = urllib.parse.quote(journal["cursor"])
+          vm.wait_until_succeeds("systemctl is-active apps-caddy")
+          assert any(l["unit"] == "apps-caddy" for l in api("GET", f"/journal?after={cursor}")["lines"])
 
       with subtest("downloaded data is the app's own, links and all"):
           vm.wait_until_succeeds("docker start app-evil; docker exec app-evil ls /data", timeout=60)
