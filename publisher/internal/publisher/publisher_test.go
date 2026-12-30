@@ -125,7 +125,7 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			} else if a.stopped {
 				state = "stopped"
 			}
-			all = append(all, map[string]any{"name": name, "state": state, "current": a.current, "last": a.last, "secrets": slices.Collect(maps.Keys(a.secrets))})
+			all = append(all, map[string]any{"name": name, "state": state, "current": a.current, "last": a.last, "versions": a.versions(), "secrets": slices.Collect(maps.Keys(a.secrets))})
 		}
 		json.NewEncoder(rw).Encode(map[string]any{"apps": all})
 		return
@@ -233,7 +233,8 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			fail(404, "no longer here")
 			return
 		}
-		a.current = version
+		a.current, a.stopped = version, false
+		delete(a.use, "crashed")
 	case "GET logs":
 		json.NewEncoder(rw).Encode(map[string]string{"log": f.logs})
 	case "GET output":
@@ -279,6 +280,18 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		fail(500, "what is "+what)
 	}
+}
+
+// versions are those that it can still run.
+func (a *fakeApp) versions() []int {
+	all := []int{}
+	for v, state := range a.states {
+		if state == "live" {
+			all = append(all, v)
+		}
+	}
+	slices.Sort(all)
+	return all
 }
 
 func (f *fakeWorker) usage(rw http.ResponseWriter) {
@@ -838,7 +851,11 @@ func testDownloadDataInTheConsole(t *testing.T, e *env) {
 	}
 	// So the agent's link, which is clicked on another site, goes to the page.
 	link := find(t, `https://console\.example\.com(/apps/\S*)`, e.must(anna, "download_data", args{"app": "todo"}))
-	if status, text := e.browse(anna, "GET", link, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); status != 200 || !strings.Contains(text, "Download a copy") {
+	button := "Download a copy"
+	if e.p.cfg.NewConsole != "" {
+		button = `href="/apps/todo/data">Download data`
+	}
+	if status, text := e.browse(anna, "GET", link, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); status != 200 || !strings.Contains(text, button) {
 		t.Error(link, status, text)
 	}
 }

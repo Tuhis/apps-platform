@@ -49,8 +49,31 @@ let
     CMD ["/bin/httpd", "-f", "-p", "8080"]
   '';
 
+  # Values that are sealed for the app todo, with the key that opens them.
+  vectors = lib.importJSON ../../internal/worker/testdata/sealed-v1.json;
+  sealedFor =
+    app: revision:
+    pkgs.writeText "set.json" (
+      builtins.toJSON {
+        inherit revision;
+        secrets = lib.listToAttrs (
+          map (
+            v:
+            lib.nameValuePair v.name {
+              key = vectors.key_id;
+              inherit (v) sealed;
+            }
+          ) (lib.filter (v: v.app == app) vectors.values)
+        );
+      }
+    );
+
   sources = {
     v1 = source { };
+    needy = source {
+      dockerfile = runs "";
+      start = "[ \"$API_KEY\" = s3cret ] || { echo no key, no app; exit 1; }; exec httpd -f -p 8080 -h /www";
+    };
     v2 = source { index = "v2"; };
     broken = source { dockerfile = steps "echo this step fails; exit 3"; };
     nodockerfile = pkgs.runCommand "source.tar.gz" { } "mkdir a; touch a/README; tar czf $out -C a .";
@@ -167,6 +190,14 @@ in
         path = lib.mkForce "${pkgs.gvisor}/bin/runsc";
         runtimeArgs = [ "--platform=systrap" ];
       };
+      # Stands for the share with the key, as a test has no virtiofs. The key is
+      # the Go tests', which is public.
+      systemd.services.test-keys = {
+        wantedBy = [ "multi-user.target" ];
+        before = [ "apps-worker.service" ];
+        serviceConfig.Type = "oneshot";
+        script = "install -D -m 0600 ${pkgs.writeText "key" vectors.private_key} /run/apps-secret-keys/current";
+      };
     };
     inherit client;
   };
@@ -188,7 +219,7 @@ in
 
       ${prelude nodes}
       with subtest("only the publisher's certificate gets in"):
-          assert api("GET", "/apps") == {"apps": []}
+          assert api("GET", "/apps")["apps"] == []
           client.fail(f"{curl(None)}/apps")
           client.fail(f"{curl('someone-else')}/apps")
 
@@ -360,6 +391,44 @@ in
           api("DELETE", "/apps/poll/secrets/DOCKER_HOST")
           assert "evil" not in inside("poll", "echo $DOCKER_HOST")
 
+      with subtest("sealed secrets are there before the first deploy, and only for their app"):
+          assert api("GET", "/apps")["secret_keys"] == ["${vectors.key_id}"]
+          vm.succeed("apps-check-key ${vectors.public_key}")
+          deploy("needy", 1, "${sources.needy}", state="failed")
+          assert api("PUT", "/apps/todo/secrets", "@${sealedFor "todo" 2}") == {"revision": 2, "started": True}
+          deploy("todo", 1, "${sources.needy}")
+          assert "s3cret" in inside("todo", "echo $API_KEY")
+          api("PUT", "/apps/needy/secrets", "@${sealedFor "todo" 3}", expect=400)
+          api("PUT", "/apps/todo/secrets", "@${sealedFor "todo" 1}", expect=409)
+          api("PUT", "/apps/todo/secrets/API_KEY", "other", expect=409)
+          # poll's aren't sealed yet, and must not get lost.
+          api("PUT", "/apps/poll/secrets", "@${pkgs.writeText "none.json" ''{"revision": 1, "secrets": {}}''}", expect=409)
+          assert "s3cret" not in vm.succeed("cat /appdata/apps/todo/*.json")
+          assert "s3cret" not in vm.succeed("journalctl -u apps-worker") + json.dumps(api("GET", "/apps"))
+          api("DELETE", "/apps/needy")
+
+      with subtest("without the key, what runs stays up and nothing starts without its secrets"):
+          # Setting the same again and restarting the worker replace no container.
+          before = vm.succeed("docker inspect -f '{{.Id}}' app-poll app-todo")
+          api("PUT", "/apps/todo/secrets", "@${sealedFor "todo" 2}")
+          vm.succeed("systemctl restart apps-worker")
+          client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+          assert before == vm.succeed("docker inspect -f '{{.Id}}' app-poll app-todo")
+          vm.succeed("mv /run/apps-secret-keys /run/away", "systemctl restart apps-worker")
+          client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+          serves("todo", "v1")
+          assert before == vm.succeed("docker inspect -f '{{.Id}}' app-poll app-todo")
+          assert "no key" in [a for a in api("GET", "/apps")["apps"] if a["name"] == "todo"][0]["secrets_error"]
+          assert "no key" in api("POST", "/apps/todo/start", expect=412)["error"]
+          serves("todo", "v1")
+          vm.succeed("docker rm -f app-todo app-evil")
+          # evil, which has no secrets, shows that the worker has been there.
+          vm.wait_until_succeeds("docker container inspect app-evil", timeout=120)
+          vm.wait_until_succeeds("journalctl -u apps-worker | grep 'app=todo.*no key'", timeout=30)
+          vm.fail("docker container inspect app-todo")
+          vm.succeed("mv /run/away /run/apps-secret-keys")
+          client.wait_until_succeeds("curl -sf -H 'Host: todo.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=120)
+
       with subtest("logs"):
           vm.wait_until_succeeds("docker exec app-poll sh -c 'echo hello from inside > /proc/1/fd/1'", timeout=30)
           assert "hello from inside" in api("GET", "/apps/poll/logs?lines=20")["log"]
@@ -387,9 +456,11 @@ in
 
       with subtest("downloaded data is the app's own, links and all"):
           vm.wait_until_succeeds("docker start app-evil; docker exec app-evil ls /data", timeout=60)
-          inside("evil", "ln -s /appdata/apps/poll/data /data/dir; ln -s /appdata/apps/poll/secrets.json /data/file; echo mine > /data/own")
+          inside("evil", "ln -s /appdata/apps/poll/data /data/dir; ln -s /appdata/apps/poll/secrets.json /data/file; ln -s /run/apps-secret-keys /data/keys; ln -s /run/apps-secret-keys/current /data/key; echo mine > /data/own")
+          vm.succeed("grep -q '${vectors.private_key}' /run/apps-secret-keys/current")
+          assert "nothing" in inside("evil", "cat /data/key /data/keys/current /run/apps-secret-keys/current || echo nothing")
           client.succeed(f"{curl()}/apps/evil/data -o /tmp/evil.tar", "tar tvf /tmp/evil.tar >&2", "tar xOf /tmp/evil.tar own | grep mine")
-          client.fail("grep -aE 'precious|s3cret' /tmp/evil.tar")
+          client.fail("grep -aE 'precious|s3cret' /tmp/evil.tar", "grep -aF '${vectors.private_key}' /tmp/evil.tar")
           client.succeed(f"{curl()}/apps/poll/data -o /tmp/poll.tar", "tar xOf /tmp/poll.tar note | grep precious")
           serves("poll", "v2")
 
@@ -430,7 +501,7 @@ in
           # Docker can pause it, and the old sandbox is gone.
           client.succeed(f"{curl()}/apps/poll/data -o /tmp/poll.tar", "tar xOf /tmp/poll.tar note | grep newer")
           sandboxes = vm.succeed("for p in $(pgrep -f ^runsc-sandbox); do readlink /proc/$p/exe; done").split()
-          assert len(sandboxes) == 1 and "other-gvisor" in sandboxes[0], sandboxes
+          assert len(sandboxes) == 2 and all("other-gvisor" in s for s in sandboxes), sandboxes  # poll and todo
           vm.fail("docker container inspect app-evil")
           stopped_cleanly(since)
           api("POST", "/apps/evil/start")
@@ -477,6 +548,11 @@ in
           vm.start()
           client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=240)
           assert "newer" in inside("poll", "cat /data/note")
+          # Nobody has talked to the worker since. A new container needs the key.
+          vm.wait_until_succeeds("systemctl is-active apps-worker", timeout=120)
+          vm.succeed("docker rm -f app-todo")
+          client.wait_until_succeeds("curl -sf -H 'Host: todo.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=120)
+          assert "s3cret" in inside("todo", "echo $API_KEY")
 
       with subtest("a deleted app is gone, and its data is kept for a while"):
           client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
@@ -487,6 +563,10 @@ in
           vm.wait_until_fails("ls -d /appdata/trash/evil-*/snapshots/*", timeout=120)
           vm.succeed("ls /appdata/trash/evil-*/data/own")
           vm.fail("docker container inspect app-evil")
+          vm.succeed("ls /appdata/apps/todo/sealed.json /appdata/apps/poll/secrets.json")
+          api("DELETE", "/apps/todo")
+          vm.succeed("ls -d /appdata/trash/todo-*/data")
+          vm.fail("find /appdata/trash -name '*secrets.json' -o -name 'sealed.json' -o -name '.tmp-*' | grep .")
           assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["poll"]
           assert 'apps_worker_apps{state="running"} 1' in client.succeed("curl -s http://${vm}:9101/metrics")
 

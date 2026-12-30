@@ -18,9 +18,9 @@ change on the private side".
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
-| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` is built, `OA2` to `OA4` are not |
+| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA3` are built, `OA4` is not. Left: checks in production |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). Its questions are answered, not started |
-| R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` and `NC2` are built, the rest is under way |
+| R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` are built, the rest is under way |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Built. What is left to check is in its status |
@@ -28,7 +28,7 @@ change on the private side".
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
-| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 designed 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). Its questions are answered, not started |
+| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 being built since 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). SK1, the worker, is done. The publisher doesn't use it yet |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -99,8 +99,10 @@ changes to the publisher.
 
 **Acceptance**: [OA1 to OA4](docs/02-app-access.md#chunks).
 
-**Status**: 🔧 `OA1` is built, except for its check in production: that the comparison
-finds no difference there. `OA2` to `OA4` aren't built.
+**Status**: 🔧 `OA1` is done: the comparison found no difference in production on 2026-12-31.
+`OA2` is built, and `OA3`'s limit is in the proxy. Left of them, in production: the canary's
+third visitor is refused and that alert has gone off once on purpose, and a WebSocket ends
+after an hour. `OA4` isn't built.
 
 ## R3 — Creators invite viewers
 
@@ -153,9 +155,13 @@ wait.
 
 **Acceptance**: [NC1 to NC8](docs/04-new-console.md#chunks).
 
-**Status**: 🔧 under way. `NC1` and `NC2` are built: the ground, the refusals, the list of
-apps and Your agent. Nobody sees them until the setting names them. Left of `NC2`: following
-its steps for Claude Code, Claude Desktop and claude.ai with a real account.
+**Status**: 🔧 under way. `NC1` to `NC6` are built: everything that today's
+console does, and starting, going back and deleting. Nobody sees it until the setting names
+them. Left:
+
+- `NC2`: following its steps for Claude Code, Claude Desktop and claude.ai with a real account.
+- `NC3`: the owner's look at the charts, and a screen reader on them, as for `RL8`.
+- `NC4`: the whole flow on a real phone, from an agent's link, after signing in too.
 
 ## R5 — The console for viewers
 
@@ -314,5 +320,7 @@ publisher.
 
 **Acceptance**: [SK1 to SK5](docs/12-durable-secrets.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD5,
-are answered.
+**Status**: 🔧 being built since 2026-12-30. SK1 is done: the worker takes sealed sets
+and opens them. Left: SK2 (the key, on the private side), SK3 (the publisher), SK4
+(rebuilds, and no more plaintext) and SK5 (replacing the key). Nothing changes for apps
+before SK3 and the key are there.

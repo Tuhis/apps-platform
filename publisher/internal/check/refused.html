@@ -6,4 +6,7 @@
 <style>body{font:1.1rem/1.5 system-ui,sans-serif;max-width:32rem;margin:15vh auto;padding:0 1rem}h1{font-size:1.4rem}</style>
 <h1>{{.Title}}</h1>
 <p>{{.Text}}</p>
+{{- with .Console}}
+<p>If someone wants to share it with you, <a href="{{.}}">open the console</a> once, so that they can find you.</p>
+{{- end}}
 </html>

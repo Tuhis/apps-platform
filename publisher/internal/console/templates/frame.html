@@ -7,6 +7,8 @@
 <title>{{.Title}}{{if .Brand}} · {{.Brand}}{{end}}</title>
 <link rel="preload" href="{{asset "gabarito.woff2"}}" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{asset "console.css"}}">
+{{- if .Scripts}}
+<script type="module" src="{{asset "console.js"}}"></script>{{end}}
 </head>
 <body{{if .Bare}} class="bare"{{end}}>
 <a class="skip" href="#main">Skip to the content</a>
@@ -20,7 +22,7 @@
 <details class="account"><summary aria-label="Your account">{{.Initial}}</summary>
 <div><p>Signed in as<br><b>{{template "name" .User}}</b></p><a class="button quiet" href="/oauth2/logout">Sign out</a></div></details>
 </header>
-<main id="main" tabindex="-1">
+<main id="main" tabindex="-1"{{if .Scripts}}{{with .Follow}}{{if .Address}} data-follow="{{.Address}}" data-state="{{.State}}"{{if .Busy}} data-busy{{end}}{{end}}{{end}}{{end}}>
 {{end}}
 
 {{define "bottom"}}</main>

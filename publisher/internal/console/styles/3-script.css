@@ -1,0 +1,8 @@
+/* What the script adds (scripts/console.js). */
+.copy { width: max-content; min-height: 2.75rem; margin-top: .6rem; font-size: .94rem; }
+/* The finger moves along the chart, and still scrolls the page up and down. */
+svg[data-chart] { touch-action: pan-y; }
+svg[data-chart] rect.chosen { fill: var(--ink); fill-opacity: .16; }
+.reading { min-height: 1.45em; margin-top: .4rem; font-size: .906rem; font-weight: 600; }
+.reading:empty::before { content: "\a0" / ""; }
+@media (forced-colors: active) { svg[data-chart] rect.chosen { fill: Highlight; fill-opacity: .5; } }

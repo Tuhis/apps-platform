@@ -2,9 +2,14 @@ package publisher
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
+	"slices"
 	"strings"
+	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
@@ -56,4 +61,55 @@ func (p *Publisher) refused(rw http.ResponseWriter, r *http.Request, u User, sta
 	}
 	p.show(rw, status, &console.Refused{Frame: f, Heading: strings.ReplaceAll(old.Title, "'", "’"), Reason: old.Error,
 		Output: console.Words{From: "The app server says", Text: old.Output}})
+}
+
+// following is what a page that shows these apps puts into its Frame, so that the
+// script loads it again when it would look different. address is the one of
+// newState that answers for the same apps.
+func (p *Publisher) following(ctx context.Context, address string, apps []Status) (console.Follow, error) {
+	f := console.Follow{Address: address}
+	h := sha256.New()
+	// Nothing that changes all the time, such as what an app uses.
+	for _, s := range apps {
+		hits, err := p.hitsSince(ctx, s.Name, time.Now().Add(-24*time.Hour).Unix())
+		if err != nil {
+			return f, err
+		}
+		fmt.Fprintf(h, "%q %q %t %t %d %d %d %q\n", s.Name, s.State, s.Stopped, s.Away, s.Live, s.Newest,
+			slices.Sorted(slices.Values(s.Versions)), slices.Sorted(slices.Values(s.Secrets)))
+		if v := s.Latest; v != nil {
+			fmt.Fprintf(h, "%d %q %q\n", v.Version, v.State, v.Error)
+		}
+		for _, e := range hits {
+			fmt.Fprintf(h, "%d %q\n", e.At, e.Kind)
+		}
+		f.Busy = f.Busy || s.shown().Kind == "building"
+	}
+	f.State = hex.EncodeToString(h.Sum(nil))[:16]
+	return f, nil
+}
+
+// newState answers the script: for all of one's apps, or for the one in the
+// address.
+func (p *Publisher) newState(rw http.ResponseWriter, r *http.Request, u User) error {
+	app := r.PathValue("app")
+	if app != "" {
+		if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
+			return err
+		}
+	}
+	apps, _, err := p.Apps(r.Context(), u)
+	if err != nil {
+		return err
+	}
+	if app != "" {
+		apps = slices.DeleteFunc(apps, func(s Status) bool { return s.Name != app })
+	}
+	f, err := p.following(r.Context(), r.URL.Path, apps)
+	if err != nil {
+		return err
+	}
+	rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	fmt.Fprint(rw, f.State)
+	return nil
 }

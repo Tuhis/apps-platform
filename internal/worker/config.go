@@ -15,6 +15,7 @@ type Config struct {
 	KeyFile    string
 	CAFile     string
 	ClientName string // the one DNS name a client certificate must carry
+	SecretKeys string // a directory with the private keys that open apps' secrets
 
 	Metrics string // plain HTTP, for Prometheus
 

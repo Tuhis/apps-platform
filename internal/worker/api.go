@@ -8,8 +8,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -34,7 +36,11 @@ func (w *Worker) Handler() http.Handler {
 	ok := m{"ok": true}
 
 	handle("GET /v1/apps", func(http.ResponseWriter, *http.Request) (any, error) {
-		return m{"apps": w.list()}, nil
+		keys, err := w.secretKeys()
+		if err != nil {
+			w.log.Error("reading the keys for secrets", "err", err)
+		}
+		return m{"apps": w.list(), "secret_keys": append([]string{}, slices.Sorted(maps.Keys(keys))...)}, nil
 	})
 	// The body is the source, a .tar.gz.
 	handle("PUT /v1/apps/{app}/deployments/{version}", func(rw http.ResponseWriter, r *http.Request) (any, error) {
@@ -100,6 +106,37 @@ func (w *Worker) Handler() http.Handler {
 	})
 	handle("DELETE /v1/apps/{app}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return ok, w.Delete(detached(r), r.PathValue("app"))
+	})
+	// The body is a sealedSet.
+	handle("PUT /v1/apps/{app}/secrets", func(rw http.ResponseWriter, r *http.Request) (any, error) {
+		set := &sealedSet{}
+		limit := maxSecrets*(w.cfg.MaxSecret+sealOverhead)*4/3 + 64<<10
+		if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, limit)).Decode(set); err != nil {
+			return nil, refuse(http.StatusBadRequest, "not a set of sealed secrets")
+		}
+		problem, err := w.SetSecrets(detached(r), r.PathValue("app"), set)
+		if err != nil {
+			return nil, err
+		}
+		answer := m{"revision": set.Revision, "started": problem == nil}
+		if problem != nil {
+			answer["error"] = problem.Error()
+		}
+		return answer, nil
+	})
+	handle("POST /v1/apps/{app}/secrets/seal", func(rw http.ResponseWriter, r *http.Request) (any, error) {
+		var order struct {
+			Key      string
+			Revision int64
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, 4<<10)).Decode(&order); err != nil {
+			return nil, refuse(http.StatusBadRequest, "not an order to seal secrets")
+		}
+		set, err := w.Seal(r.PathValue("app"), order.Key, order.Revision)
+		if err != nil {
+			return nil, err
+		}
+		return set, nil
 	})
 	// The body is the value.
 	handle("PUT /v1/apps/{app}/secrets/{name}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
@@ -192,23 +229,25 @@ type appStatus struct {
 	Last     int      `json:"last"`
 	Versions []int    `json:"versions"`
 	Limits   Limits   `json:"limits"`
-	Secrets  []string `json:"secrets"`
+	Secrets  []string `json:"secrets"` // their names
+	// Of the sealed set, 0 without one.
+	SecretsRevision int64  `json:"secrets_revision"`
+	SecretsError    string `json:"secrets_error,omitempty"`
+	// There is a file from before secrets were sealed, which stays until the
+	// publisher has shown that it has what is in it.
+	SecretsPlaintext bool `json:"secrets_plaintext,omitempty"`
 }
 
 func (w *Worker) list() []appStatus {
 	all := []appStatus{}
+	keys, _ := w.secretKeys()
 	for _, a := range w.appStates() {
 		s := appStatus{Name: a.Name, State: state(a), Current: a.Current, Last: a.Last, Limits: a.limits(w.cfg.DefaultLimits), Versions: []int{}, Secrets: []string{}}
 		for n := range a.Versions {
 			s.Versions = append(s.Versions, n)
 		}
-		if secrets, err := w.secrets(a.Name); err == nil {
-			for name := range secrets {
-				s.Secrets = append(s.Secrets, name)
-			}
-		}
+		w.describeSecrets(&s, keys)
 		sort.Ints(s.Versions)
-		sort.Strings(s.Secrets)
 		all = append(all, s)
 	}
 	sort.Slice(all, func(i, j int) bool { return all[i].Name < all[j].Name })

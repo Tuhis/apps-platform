@@ -8,7 +8,7 @@
 {{/* The sentence is the page's heading. Where a name is, use "say-below". */}}
 {{define "say"}}<section class="say {{.Level}}"><h1>{{template "phrases" .Text}}</h1>{{range .Help}}<p>{{.}}</p>{{end}}</section>{{end}}
 
-{{define "say-below"}}<section class="say below {{.Level}}"><h2>{{template "phrases" .Text}}</h2>{{range .Help}}<p>{{.}}</p>{{end}}</section>{{end}}
+{{define "say-below"}}<section class="say below {{.Level}}"><h2>{{template "phrases" .Text}}</h2>{{range .Help}}<p>{{.}}</p>{{end}}{{if .Send}}<form method="post" action="{{.Send}}"><button class="button">{{.Do}}</button></form>{{end}}</section>{{end}}
 
 {{define "also"}}{{if .App}}<a class="also" href="/apps/{{.App}}">{{template "icon" .App}}<span>{{template "name" .App}}{{.Text}}</span></a>{{else}}<a class="also" href="#together"><span>{{.Text}}</span></a>{{end}}{{end}}
 

@@ -96,6 +96,17 @@ before its deploys go within a minute or so, except one that an unfinished undo
 still needs. If deploys are refused because the disk is almost full, that is the
 first place to look.
 
+An app's secrets are sealed for a key that only the worker has
+([`docs/12`](docs/12-durable-secrets.md)). The VM copies the private key from a share to
+memory, and the worker opens an app's secrets to start it or to check them. Without the key, what
+runs stays up, but an app that has sealed secrets can't be started. The publisher doesn't
+use this yet. For the operator:
+
+```bash
+worker new-key | <what encrypts it>   # makes a pair. The private key goes to a pipe only: there is no other copy
+apps-check-key <public key>           # in the VM: whether what is sealed for that key opens there
+```
+
 ```bash
 go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM
@@ -157,7 +168,8 @@ it has an app's owner or limits wrong, the publisher tells it again.
 The leader keeps what it hears for 30 days, a point for each app and ten minutes
 (`history.go`). The console shows it to the app's creator beside the limits, in
 SVG charts that the publisher draws (`charts.go`). The pages have no scripts and
-no inline styles, and their content policy allows neither.
+no inline styles, and their content policy allows neither. The new console has one
+script: see below.
 
 What the operator wants to know (a first sign-in, a published app and its
 deletion, the first limit someone reaches in 24 hours, an app that hits its own
@@ -224,7 +236,7 @@ gives them a role: the notification about their first visit has the command.
 
 | | No role | Viewer | Creator |
 |---|---|---|---|
-| Open apps | No | Every app | Every app |
+| Open apps | No | Those open to all viewers, and those they are a guest of | The same, and their own |
 | `/mcp`, uploads, setting secrets | No | No | Yes |
 | The console | Says why not | Can see their apps from before, and download data and source | Yes |
 
@@ -233,9 +245,10 @@ refuses if OpenFGA gives no answer (`internal/publisher/may.go`). `/ready` at
 `METRICS_LISTEN` waits until it can ask. For apps, the proxy asks the access check below.
 
 The database has the record of who can open which app, and OpenFGA gets a copy of it
-([`docs/02-app-access.md`](docs/02-app-access.md)). **The access check doesn't ask for that
-yet**, so for now every viewer can open every app, whatever `admin access` says. The leading
-publisher copies what waits every few seconds, and compares everything once a minute. It takes
+([`docs/02-app-access.md`](docs/02-app-access.md)), which the access check asks. An app is open
+to everyone with a role, or invite-only: then only its author and the guests on its list get
+in. For now every app starts as open, and only the operator can change that. The leading publisher
+copies what waits every few seconds, and compares everything once a minute. It takes
 away what OpenFGA has too much, and never adds what could come from a restored backup: that
 is for the operator to decide with `access-compare`. Two metrics need an alert:
 `apps_publisher_access_copies_waiting`, if it stays above 0 for some minutes, and
@@ -283,6 +296,9 @@ The browser tests open the same pages in Chromium and WebKit. They look for what
 the screen, can't be read or used, or is refused by the content policy. CI keeps a picture of
 every page with the run.
 
+Every page works without its script, `internal/console/scripts/console.js`. The pages where one
+types a secret don't load it, and neither do refusals.
+
 ```bash
 cd publisher/browser
 npm ci --ignore-scripts
@@ -318,9 +334,12 @@ agent that sorts notes for them:
 `/publisher access-check` is a separate program in the same image, so that opening
 apps doesn't depend on the publisher. The proxy asks it before each request to an app,
 after the login, with the request's own method, host and path and `X-Apps-User-Id`. It
-answers 200 if OpenFGA says that this person may open apps, and otherwise 403 with what
-to show them. Without a clear answer from OpenFGA within two seconds it refuses too, and
-says to try again later. `X-Apps-User-Id` must come from the proxy alone.
+answers 200 if OpenFGA says that this person may open apps and may open this one, and
+otherwise 403 with what to show them. That is the same for an app that isn't shared with
+them and for one that doesn't exist. Without a clear answer from OpenFGA within two seconds
+it refuses too, and says to try again later. `X-Apps-User-Id` must come from the proxy alone.
+It takes the app's name from the host, which must be `<app>.` and `APPS_DOMAIN`; `PUBLIC_URL`
+is the console's address, for the page.
 
 At `METRICS_LISTEN` are `/ready`, which waits for OpenFGA and the model, `/alive` and:
 
@@ -359,12 +378,13 @@ At `METRICS_LISTEN` are `/ready`, which waits until the login gives it a token, 
 minutes it asks for the app in `canary/` like a visitor would, without a login,
 with forged ones and signed in as a user of its own. With `CANARY_NO_ROLE_USER` and
 `CANARY_NO_ROLE_PASSWORD_FILE`, it also asks as someone who can sign in but has no
-role. It serves what it found as metrics:
+role, and with `CANARY_UNINVITED_USER` and `CANARY_UNINVITED_PASSWORD_FILE` as a viewer who
+isn't a guest of it; the app must be invite-only then. It serves what it found as metrics:
 
 | Metric | Is |
 |---|---|
 | `apps_canary_token_leak` | 1 if the app received any cookie but the probe's own, or an `Authorization` header |
-| `apps_canary_login_bypass` | 1 if the app answered without a login, answered someone without a role, or believed forged identity headers |
+| `apps_canary_login_bypass` | 1 if the app answered without a login, answered someone who may not open it, or believed forged identity headers |
 | `apps_canary_last_success_timestamp_seconds` | When everything was last as it should be. Alert on its age too: the other two keep their last known value |
 
 `/publisher import <directory>` moves the record and the files of a publisher

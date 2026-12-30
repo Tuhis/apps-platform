@@ -114,6 +114,7 @@ func (p *Publisher) Close() error { return errors.Join(p.inner.Close(), p.locks.
 // caller learns only that it happened.
 type userError struct {
 	text   string
+	people string // the same for someone in the new console, if text names an agent's tool
 	output string // from the worker: untrusted
 	limit  string // which limit it is, if it is one: see noted
 	status int    // of HTTP, 400 if 0
@@ -123,6 +124,11 @@ type userError struct {
 func (e *userError) Error() string { return e.text }
 
 func refuse(format string, args ...any) error { return &userError{text: fmt.Sprintf(format, args...)} }
+
+// refuseBoth is for what an agent and a person do about it differently.
+func refuseBoth(why, agent, person string) error {
+	return &userError{text: why + agent, people: why + person}
+}
 
 // told turns what went wrong with the worker into something for the caller.
 func told(err error) error {
@@ -186,7 +192,7 @@ func changeable(ctx context.Context, q querier, u User, name string) (*App, erro
 	if n, err := unfinished(ctx, q, name); err != nil {
 		return nil, err
 	} else if n != 0 {
-		return nil, refuse("version %d of %s is still being deployed. Follow it with get_deployment", n, name)
+		return nil, refuseBoth(fmt.Sprintf("version %d of %s is still being deployed. ", n, name), "Follow it with get_deployment", "Try again when that is done")
 	}
 	return a, nil
 }
@@ -334,6 +340,7 @@ type Status struct {
 	Versions []int    // those that rollback can use
 	Secrets  []string // names
 	Use      *AppUse  // nil if the worker didn't say
+	Away     bool     // the worker didn't answer, so Versions and Secrets aren't known
 }
 
 // Apps also returns what they use together, or nil if the worker didn't say.
@@ -364,7 +371,7 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 	}
 	for i := range all {
 		s := &all[i]
-		s.Use = use.Apps[s.Name]
+		s.Use, s.Away = use.Apps[s.Name], workerErr != nil
 		if s.Newest > 0 {
 			if s.Latest, err = getVersion(ctx, p.db, s.Name, s.Newest); err != nil {
 				return nil, nil, err
@@ -437,7 +444,7 @@ func (p *Publisher) Rollback(ctx context.Context, u User, app string, version in
 		return p.noted(ctx, u, app, err)
 	}
 	if err := p.worker.rollback(ctx, app, version); isStatus(err, http.StatusNotFound) {
-		return refuse("the app server no longer has version %d. To build it again, call put_files with base_version %d and no files, then deploy", version, version)
+		return refuseBoth(fmt.Sprintf("the app server no longer has version %d. ", version), fmt.Sprintf("To build it again, call put_files with base_version %d and no files, then deploy", version), "Your agent can build it again from its source, if that is still kept")
 	} else if err != nil {
 		return told(err)
 	}
@@ -468,7 +475,7 @@ func (p *Publisher) StartApp(ctx context.Context, u User, app string) error {
 		return told(err)
 	}
 	if use == nil || use.Apps[app] == nil || !use.Apps[app].Crashed {
-		return refuse("%s wasn't stopped after crashing, so there is nothing to start. list_apps shows its state", app)
+		return refuseBoth(app+" wasn't stopped after crashing, so there is nothing to start. ", "list_apps shows its state", "Its page shows how it is now")
 	}
 	ctx = context.WithoutCancel(ctx)
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {

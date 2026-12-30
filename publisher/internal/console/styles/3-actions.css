@@ -1,0 +1,6 @@
+/* Going back and deleting. */
+.card.delete > .button { margin: .9rem 0 1.6rem; }
+.card.delete > p { color: var(--ink); }
+.card.delete > form { margin-top: 1.4rem; }
+.card.delete .wrong { margin-bottom: .6rem; color: var(--bad); font-weight: 600; }
+.delete-app { margin-top: 1rem; }

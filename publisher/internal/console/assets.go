@@ -11,7 +11,7 @@ import (
 	"strings"
 )
 
-//go:embed styles/*.css fonts/*.woff2
+//go:embed styles/*.css scripts/*.js fonts/*.woff2
 var assetFiles embed.FS
 
 var types = map[string]string{".css": "text/css; charset=utf-8", ".js": "text/javascript; charset=utf-8", ".woff2": "font/woff2"}
@@ -20,7 +20,7 @@ var types = map[string]string{".css": "text/css; charset=utf-8", ".js": "text/ja
 // the order of their names.
 var assets = func() map[string][]byte {
 	all := map[string][]byte{}
-	for _, dir := range []string{"styles", "fonts"} {
+	for _, dir := range []string{"styles", "scripts", "fonts"} {
 		files, err := fs.ReadDir(assetFiles, dir) // sorted
 		if err != nil {
 			panic(err)

@@ -10,6 +10,8 @@ import (
 	"html"
 	"log"
 	"net/http"
+	"net/url"
+	"sync"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 	"github.com/Tuhis/apps-platform/publisher/internal/console/sample"
@@ -39,16 +41,40 @@ func handler() http.Handler {
 			fmt.Fprintf(rw, "<li><a href='/gallery/%[1]s'>%[1]s</a>\n", html.EscapeString(s.Name))
 		}
 	})
+	// What the script asks for, which a test can change. Each test has one of
+	// its own, by the page's query: /gallery/script?of=mine.
+	var states sync.Map
+	stateOf := func(r *http.Request) string {
+		s, _ := states.Load(r.URL.Query().Get("of"))
+		text, _ := s.(string)
+		return text
+	}
+	mux.HandleFunc("GET /gallery/state", func(rw http.ResponseWriter, r *http.Request) {
+		if stateOf(r) == "broken" {
+			http.Error(rw, "broken", http.StatusInternalServerError)
+			return
+		}
+		fmt.Fprint(rw, stateOf(r))
+	})
+	mux.HandleFunc("POST /gallery/state", func(_ http.ResponseWriter, r *http.Request) {
+		states.Store(r.URL.Query().Get("of"), r.URL.Query().Get("is"))
+	})
 	for _, s := range sample.All() {
 		// A form in a sample sends to its real address, so that shows nothing.
-		mux.HandleFunc("GET /gallery/"+s.Name, func(rw http.ResponseWriter, _ *http.Request) {
-			b, err := console.Render(s.Page)
+		mux.HandleFunc("GET /gallery/"+s.Name, func(rw http.ResponseWriter, r *http.Request) {
+			page := s.Page
+			if try, ok := page.(*console.Tryout); ok && r.URL.RawQuery != "" {
+				mine := *try
+				mine.Follow = console.Follow{Address: "/gallery/state?of=" + url.QueryEscape(r.URL.Query().Get("of")), State: stateOf(r), Busy: r.URL.Query().Has("busy")}
+				page = &mine
+			}
+			b, err := console.Render(page)
 			if err != nil {
 				http.Error(rw, err.Error(), http.StatusInternalServerError)
 				return
 			}
 			rw.Header().Set("Content-Type", "text/html; charset=utf-8")
-			rw.Header().Set("Content-Security-Policy", console.Policy(s.Page))
+			rw.Header().Set("Content-Security-Policy", console.Policy(page))
 			rw.Write(b)
 		})
 	}

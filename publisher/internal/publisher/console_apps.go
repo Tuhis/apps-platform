@@ -23,6 +23,9 @@ func (p *Publisher) newApps(rw http.ResponseWriter, r *http.Request, u User) err
 	if err != nil {
 		return err
 	}
+	if f.Follow, err = p.following(r.Context(), "/state", apps); err != nil {
+		return err
+	}
 	if len(apps) == 0 && !f.Viewer {
 		p.show(rw, http.StatusOK, &console.Connect{Frame: f})
 		return nil
@@ -110,7 +113,8 @@ func inWords(n int) string {
 	return fmt.Sprint(n)
 }
 
-// curly has the apostrophes that the pages use.
+// curly has the apostrophes that the pages use. Agents get some of our
+// sentences too, with plain ones.
 func curly(s string) string { return strings.ReplaceAll(s, "'", "’") }
 
 // The ranks of the table "The sentence" that aren't about one app.
