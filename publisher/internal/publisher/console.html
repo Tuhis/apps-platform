@@ -107,8 +107,8 @@
 {{else}}<p class="soft">None yet.</p>{{end}}
 </main></html>{{end}}
 
-{{define "who"}}{{if .Everyone}}<p><b>Everyone who has access here</b>, now or later.{{if .Guests}} If you close it, still these guests: {{range $i, $g := .Guests}}{{if $i}}, {{end}}{{$g.Called}}{{end}}.{{end}}</p>
-{{else if .Guests}}<p>Its author and these guests: {{range $i, $g := .Guests}}{{if $i}}, {{end}}{{$g.Called}}{{end}}.</p>
+{{define "who"}}{{if .Everyone}}<p><b>Everyone who has access here</b>, now or later.{{if .Guests}} If you close it, still these guests: {{range $i, $g := .Guests}}{{if $i}}, {{end}}{{$g.Called}}{{end}}, as long as they have access here.{{end}}</p>
+{{else if .Guests}}<p>Its author and these guests: {{range $i, $g := .Guests}}{{if $i}}, {{end}}{{$g.Called}}{{end}}, as long as they have access here.</p>
 {{else}}<p>Only its author.</p>{{end}}
 {{if .Unknown}}<p class="soft">Whether the last change is in force can't be told right now.</p>
 {{else if not .InForce}}<p class="error" role="alert">The last change is saved, but <b>not in force yet</b>. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds: reload the page to see.</p>{{end}}

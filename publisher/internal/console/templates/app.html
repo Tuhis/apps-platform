@@ -7,6 +7,14 @@
 {{with .Panel}}{{template "say-below" .}}{{end}}
 <div class="cards">
 {{template "app-use" .}}
+<section class="card"><h2>Who can open it</h2>
+{{if .Everyone}}<p>Everyone who has access here.</p>
+{{else if .Guests}}<p>{{if .Former}}Its author{{else}}You{{end}} and these guests, as long as they have access here:</p>
+<ul class="rows">{{range .Guests}}<li>{{template "name" .}}</li>
+{{end}}</ul>
+{{else}}<p>Only {{if .Former}}its author{{else}}you{{end}}.</p>{{end}}
+{{with .NotYet}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{if not .Former}}<p class="help"><a class="link" href="/apps/{{$app}}/sharing">Change who can open it</a></p>{{end}}</section>
 {{if .Events}}<section class="card{{if not .Former}} three{{end}}"><h2>What happened</h2>
 <ul class="rows">{{range .Events}}<li><span>{{.Text}}<small>{{template "time" .Time}}</small></span></li>
 {{end}}</ul>

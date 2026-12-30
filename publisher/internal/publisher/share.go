@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"slices"
@@ -103,16 +104,12 @@ func (p *Publisher) Shared(ctx context.Context, u User, app string) (*Shared, er
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return nil, err
 	}
-	all, err := getSharing(ctx, p.db, app)
+	record, have, haveErr, err := p.readBoth(ctx, app)
 	if err != nil {
 		return nil, err
 	}
-	if all[app] == nil {
-		return nil, refuse("you have no app called %q", app)
-	}
-	s := &Shared{sharing: *all[app]}
-	have, err := p.access.App(ctx, app)
-	if err != nil {
+	s := &Shared{sharing: *record}
+	if haveErr != nil {
 		s.Unknown = true
 		return s, nil
 	}
@@ -139,23 +136,21 @@ func (g guest) Called() string {
 	return g.Name
 }
 
-func (s *sharing) names() []string {
-	var all []string
-	for _, g := range s.Guests {
-		all = append(all, g.Called())
-	}
-	return all
-}
-
 // String is for agents, who pass it on.
 func (s *sharing) String() string {
+	var names []string
+	for _, g := range s.Guests {
+		names = append(names, g.Called())
+	}
+	// It doesn't say who of them has no role now: that is the operator's to tell.
+	guests := strings.Join(names, ", ") + ", as long as they have access here"
 	switch {
 	case s.Everyone && len(s.Guests) > 0:
-		return "everyone who has access to this platform. If it is closed again, still these guests: " + strings.Join(s.names(), ", ")
+		return "everyone who has access to this platform. If it is closed again, still these guests: " + guests
 	case s.Everyone:
 		return "everyone who has access to this platform"
 	case len(s.Guests) > 0:
-		return "the person, and these guests: " + strings.Join(s.names(), ", ")
+		return "the person, and these guests: " + guests
 	}
 	return "only the person themself"
 }
@@ -175,12 +170,14 @@ func (s *Shared) describe() string {
 	return text
 }
 
+const whoIsntKnown = "Who can open it isn't known right now. list_apps says it later."
+
 // openTo is for the answer to a deployment. It must not fail that.
 func (p *Publisher) openTo(ctx context.Context, u User, app string) string {
 	s, err := p.Shared(ctx, u, app)
 	if err != nil {
 		p.log.Warn("saying who can open an app", "app", app, "err", err)
-		return ""
+		return "\n" + whoIsntKnown
 	}
 	text := "\n" + s.describe()
 	if !s.Everyone && s.Guests == nil {
@@ -219,18 +216,24 @@ func (p *Publisher) shareByName(ctx context.Context, u User, in shareArgs) (stri
 		if err != nil {
 			return "", err
 		}
-		can = slices.DeleteFunc(can, func(c person) bool { return c.name != strings.TrimSpace(in.Person) })
-		if len(can) != 1 {
+		named, err := p.people(ctx)
+		if err != nil {
+			return "", err
+		}
+		name := strings.TrimSpace(in.Person)
+		named = slices.DeleteFunc(named, func(c person) bool { return c.name != name })
+		if name == noName || len(named) != 1 || !slices.ContainsFunc(can, func(c person) bool { return c.id == named[0].id }) {
 			// The same for a name that nobody has, for someone without a role
-			// and for one that two people have.
+			// and for one that two people have, also if one of them has no role.
 			return "", refuse("nobody with this username can be added. Your person can choose from a list in the console: %s", p.sharePage(in.App))
 		}
-		id = can[0].id
+		id = named[0].id
 	}
-	if _, err := p.Share(ctx, u, in.App, in.Everyone, id, byAgent); err != nil {
+	inForce, err := p.Share(ctx, u, in.App, in.Everyone, id, byAgent)
+	if err != nil {
 		return "", err
 	}
-	return p.nowShared(ctx, u, in.App)
+	return p.nowShared(ctx, u, in.App, inForce)
 }
 
 func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs) (string, error) {
@@ -246,6 +249,9 @@ func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs)
 		who := slices.DeleteFunc(slices.Clone(s.Guests), func(g guest) bool { return g.Called() != strings.TrimSpace(in.Person) })
 		switch len(who) {
 		case 0:
+			if s.Everyone {
+				return "", refuse("%s has no guest with this username. It is open to everyone who has access here, so they can open it like everyone else. Only invite_only changes that", in.App)
+			}
 			return "", refuse("%s has no guest with this username", in.App)
 		case 1:
 			id = who[0].ID
@@ -253,17 +259,20 @@ func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs)
 			return "", refuse("%s has more than one guest with this username. Your person can tell them apart in the console: %s", in.App, p.sharePage(in.App))
 		}
 	}
-	if _, err := p.Restrict(ctx, u, in.App, in.InviteOnly, id, byAgent); err != nil {
+	inForce, err := p.Restrict(ctx, u, in.App, in.InviteOnly, id, byAgent)
+	if err != nil {
 		return "", err
 	}
-	return p.nowShared(ctx, u, in.App)
+	return p.nowShared(ctx, u, in.App, inForce)
 }
 
-func (p *Publisher) nowShared(ctx context.Context, u User, app string) (string, error) {
+// nowShared answers a change, with whether that was in force at once.
+func (p *Publisher) nowShared(ctx context.Context, u User, app string, inForce bool) (string, error) {
 	s, err := p.Shared(ctx, u, app)
 	if err != nil {
 		return "", err
 	}
+	s.Unknown = s.Unknown && inForce // or it is known that it wasn't
 	return s.describe(), nil
 }
 
@@ -271,6 +280,7 @@ func (p *Publisher) nowShared(ctx context.Context, u User, app string) (string, 
 
 type sharingPage struct {
 	*Shared
+	Guests []guest // with names that tell them apart
 	CanAdd []addable
 	Max    int // guests
 }
@@ -295,17 +305,28 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 		for _, c := range can {
 			names[c.name]++
 		}
+		for _, g := range s.Guests {
+			if g.Name != "" && !slices.ContainsFunc(can, func(c person) bool { return c.id == g.ID }) {
+				names[g.Name]++
+			}
+		}
+		apart := func(name string, firstSeen time.Time) string {
+			if names[name] > 1 {
+				return fmt.Sprintf("%s, here since %s", name, firstSeen.UTC().Format(timeFormat))
+			}
+			return name
+		}
+		for _, g := range s.Guests {
+			g.Name = apart(g.Name, time.Unix(g.seen, 0))
+			pg.Guests = append(pg.Guests, g)
+		}
 		for _, c := range can {
 			if c.id == u.ID || slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id }) {
 				continue
 			}
-			name := c.name
-			if names[name] > 1 {
-				name = fmt.Sprintf("%s, here since %s", name, c.firstSeen.Format(timeFormat))
-			}
-			pg.CanAdd = append(pg.CanAdd, addable{c.id, name})
+			pg.CanAdd = append(pg.CanAdd, addable{c.id, apart(c.name, c.firstSeen)})
 		}
-		p.render(rw, http.StatusOK, "sharing", page{User: u, Title: "Who can open " + app, Notice: notice(r), Data: pg})
+		p.render(rw, http.StatusOK, "sharing", page{User: u, Title: "Who can open " + app, Notice: notice(rw, r, app), Data: pg})
 		return nil
 	})
 	handle("GET /apps/{app}/sharing/everyone", func(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -322,31 +343,48 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 			return refuse("the form didn't arrive whole")
 		}
 		app, who := r.PathValue("app"), r.PostForm.Get("who")
+		var inForce bool
 		var err error
 		switch r.PostForm.Get("change") {
 		case "everyone":
-			_, err = p.Share(r.Context(), u, app, true, "", byConsole)
+			inForce, err = p.Share(r.Context(), u, app, true, "", byConsole)
 		case "add":
-			_, err = p.Share(r.Context(), u, app, false, who, byConsole)
+			inForce, err = p.Share(r.Context(), u, app, false, who, byConsole)
 		case "invited":
-			_, err = p.Restrict(r.Context(), u, app, true, "", byConsole)
+			inForce, err = p.Restrict(r.Context(), u, app, true, "", byConsole)
 		case "remove":
-			_, err = p.Restrict(r.Context(), u, app, false, who, byConsole)
+			inForce, err = p.Restrict(r.Context(), u, app, false, who, byConsole)
 		default:
 			err = refuse("the form is wrong")
 		}
 		if err != nil {
 			return err
 		}
-		// The page says whether it is in force.
-		http.Redirect(rw, r, "/apps/"+url.PathEscape(app)+"/sharing?done="+url.QueryEscape(sharingChanged), http.StatusSeeOther)
-		return nil
+		// The page says whether it is in force now, if it can tell.
+		text := sharingChanged
+		if !inForce {
+			text += " That wasn't in force at once."
+		}
+		return done(rw, r, app, "/sharing", text)
 	})
 }
 
+// closedWithAll is what the audit log says about an app that adminCloseAll closed.
+const closedWithAll = "invited with all"
+
 // adminCloseAll makes every app invite-only that nobody has set, once authors can
-// share them (D13). It can be repeated.
+// share them (D13). It can be repeated, and lists what it closed before.
 func (p *Publisher) adminCloseAll(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
+	// Not as it comes: the status has to say whether something failed.
+	var b strings.Builder
+	if err := p.closeAll(ctx, &b); err != nil {
+		return fmt.Errorf("%s%w", b.String(), err)
+	}
+	_, err := io.WriteString(rw, b.String())
+	return err
+}
+
+func (p *Publisher) closeAll(ctx context.Context, w io.Writer) error {
 	roles, err := p.access.Roles(ctx)
 	if err != nil {
 		return err
@@ -355,58 +393,98 @@ func (p *Publisher) adminCloseAll(ctx context.Context, rw http.ResponseWriter, _
 	if err != nil {
 		return err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT name, owner FROM apps WHERE deleted IS NULL AND everyone AND NOT access_set ORDER BY name`)
+	type app struct {
+		name, owner string
+		gone, set   bool
+	}
+	list := func(query string, args ...any) (all []app, err error) {
+		rows, err := p.db.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var a app
+			if err := rows.Scan(&a.name, &a.owner, &a.gone, &a.set); err != nil {
+				return nil, err
+			}
+			all = append(all, a)
+		}
+		return all, rows.Err()
+	}
+	open, err := list(`SELECT name, owner, false, false FROM apps WHERE deleted IS NULL AND everyone AND NOT access_set ORDER BY name`)
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
-	type app struct{ name, owner string }
-	var all []app
-	for rows.Next() {
-		var a app
-		if err := rows.Scan(&a.name, &a.owner); err != nil {
-			return err
-		}
-		all = append(all, a)
+	if open == nil {
+		fmt.Fprintln(w, "nothing to close")
 	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
-	}
-	var failed error
-	for _, a := range all {
+	const waits = ", but that isn't in force yet. It is tried again every few seconds"
+	errLeft := errors.New("it isn't as it was")
+	closed, failed := map[string]bool{}, false
+	for _, a := range open {
 		who := called(names, a.owner)
 		if roles[a.owner] != access.Creator {
-			fmt.Fprintf(rw, "%s: SKIPPED, as its author %s can't publish any more. Settle it with `admin access %s everyone` or `invited`\n", a.name, who, a.name)
+			fmt.Fprintf(w, "%s: SKIPPED, as its author %s can't publish any more. Settle it with `admin access %s everyone` or `invited`\n", a.name, who, a.name)
 			continue
 		}
-		errSet := errors.New("somebody has set it meanwhile")
 		err := p.changeSharing(ctx, operator, a.name, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
 			// Not setEveryone, as nobody chose this for the app.
-			r, err := tx.ExecContext(ctx, `UPDATE apps SET everyone = false WHERE name = $1 AND everyone AND NOT access_set`, a.name)
+			r, err := tx.ExecContext(ctx, `UPDATE apps SET everyone = false WHERE name = $1 AND deleted IS NULL AND everyone AND NOT access_set`, a.name)
 			if err != nil {
 				return "", err
 			}
 			if n, _ := r.RowsAffected(); n == 0 {
-				return "", errSet
+				return "", errLeft
 			}
-			return "invited with all", nil
+			return closedWithAll, nil
 		})
-		switch {
-		case errors.Is(err, errSet):
-			fmt.Fprintf(rw, "%s: left as it is, as %v\n", a.name, err)
-		case errors.Is(err, errNotCopied):
-			fmt.Fprintf(rw, "%s: closed, but %v (%s)\n", a.name, err, who)
-		case err != nil:
-			failed = errors.Join(failed, fmt.Errorf("%s: %w", a.name, err))
-		default:
-			fmt.Fprintf(rw, "%s: closed (%s)\n", a.name, who)
+		if err == nil || errors.Is(err, errNotCopied) {
+			closed[a.name] = true
+			text := ""
+			if err != nil {
+				text = waits
+			}
+			fmt.Fprintf(w, "%s: closed (%s)%s\n", a.name, who, text)
+			continue
 		}
+		var gone, set bool
+		why := p.db.QueryRowContext(ctx, `SELECT deleted IS NOT NULL, access_set FROM apps WHERE name = $1`, a.name).Scan(&gone, &set)
+		switch {
+		case gone:
+			fmt.Fprintf(w, "%s: deleted meanwhile\n", a.name)
+		case why != nil || !errors.Is(err, errLeft):
+			failed = true
+			fmt.Fprintf(w, "%s: NOT CLOSED: %v\n", a.name, errors.Join(err, why))
+		case set:
+			fmt.Fprintf(w, "%s: left as it is, as somebody has set it meanwhile\n", a.name)
+		} // or another run has closed it, and it is on the next list
 	}
-	if len(all) == 0 {
-		fmt.Fprintln(rw, "nothing to close")
+
+	// For undoing it, also if the answer of an earlier run was lost.
+	before, err := list(`SELECT name, owner, deleted IS NOT NULL OR created > at, access_set
+		FROM apps JOIN (SELECT app, max(time) AS at FROM audit WHERE event = $1 AND detail = $2 GROUP BY app) ON app = name ORDER BY name`, accessChanged, closedWithAll)
+	if err != nil {
+		return fmt.Errorf("what was closed earlier isn't known: %w", err)
 	}
-	if failed != nil {
-		return fmt.Errorf("run it again: %w", failed)
+	for _, a := range before {
+		if closed[a.name] {
+			continue
+		}
+		text := ""
+		if a.gone {
+			text = ", and deleted since"
+		} else if a.set {
+			text = ", and set by somebody since"
+		} else if s, have, haveErr, err := p.readBoth(ctx, a.name); err != nil || haveErr != nil {
+			text = fmt.Sprintf(", but whether that is in force isn't known: %v", errors.Join(err, haveErr))
+		} else if d := compareAccess(a.name, s, have); !d.same() {
+			text = waits
+		}
+		fmt.Fprintf(w, "%s: closed earlier (%s)%s\n", a.name, called(names, a.owner), text)
+	}
+	if failed {
+		return errors.New("not all of it worked. Run it again")
 	}
 	return nil
 }

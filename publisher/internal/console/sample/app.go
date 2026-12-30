@@ -82,7 +82,7 @@ func appWith(points int, name, kind, state string) *console.App {
 	a := &console.App{Frame: frame(name, "apps"), Name: name, Open: "https://" + name + ".example.com", State: console.State{Kind: kind, Text: state}, Age: "less than a minute old", Data: true,
 		Meters: []console.Meter{{Name: "Memory", Value: "238", Of: "of 512 MB", Limited: true, Percent: 46}, {Name: "CPU", Value: "0.1", Of: "of 1 core", Limited: true, Percent: 10},
 			{Name: "Data", Value: "212", Of: "of 1024 MB", Limited: true, Percent: 20}, {Name: "Held back by CPU", Value: "2\u00a0%", Of: "of the last hour", Limited: true, Percent: 2}},
-		Secrets: []string{"MAIL_PASSWORD", "WEATHER_API_KEY"},
+		Secrets: []string{"MAIL_PASSWORD", "WEATHER_API_KEY"}, Guests: []string{"ben", "kaarina-from-next-door"},
 		Versions: []console.Version{{Number: 12, State: "running", Time: daysAgo(2), Source: true}, {Number: 11, Time: daysAgo(3), Source: true, Back: true},
 			{Number: 10, State: "didn’t work", Time: daysAgo(4), Source: true, Failed: console.Words{From: "What went wrong", Text: "the app didn't answer on port 8080 within 30 seconds"}},
 			{Number: 9, Time: daysAgo(9), Back: true}}}
