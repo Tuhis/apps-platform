@@ -6,7 +6,9 @@ not here. How things work today is in the main [`README.md`](../README.md).
 
 | Doc | Item |
 |---|---|
-| None yet | The first version was designed in the private repo |
+| [06-agent-feedback](06-agent-feedback.md) | R6: Agents send feedback |
+
+The first version was designed in the private repo.
 
 ## What a doc contains
 
