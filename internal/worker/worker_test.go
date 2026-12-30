@@ -698,7 +698,7 @@ echo '{"__REALTIME_TIMESTAMP":"1700000000000003","_SYSTEMD_UNIT":"docker.service
 	if !slices.Equal(a.Lines, want) || a.More {
 		t.Errorf("%+v", a)
 	}
-	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--since=@1700000000.000000 ") || !strings.Contains(string(args), "--all") {
+	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--since=@1700000000.000000 ") || !strings.Contains(string(args), "--all") || !strings.Contains(string(args), "-u comin-prune ") {
 		t.Errorf("%s", args)
 	}
 	ask(t, w, "/v1/journal?after=--file=/etc/shadow", 400, nil)

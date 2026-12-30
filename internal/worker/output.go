@@ -101,7 +101,7 @@ func line(s string) string {
 
 // What of the VM is worth keeping: who logged in, what was deployed to it, and
 // the services around the apps.
-var journalUnits = []string{"apps-worker", "apps-caddy", "apps-tls", "comin", "docker", "sshd*"}
+var journalUnits = []string{"apps-worker", "apps-caddy", "apps-tls", "comin", "comin-prune", "docker", "sshd*"}
 
 // journal is output for the VM's own services. It takes a time too, and not the
 // journal's cursor: the caller can tell a time that makes no sense. Entries often
