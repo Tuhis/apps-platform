@@ -61,7 +61,11 @@ func TestGuard(t *testing.T) {
 			if err := app.Start(); err != nil {
 				t.Fatal(err)
 			}
-			defer app.Process.Kill()
+			ended := make(chan struct{})
+			defer func() { // before its directory goes
+				app.Process.Kill()
+				<-ended
+			}()
 			stat := "active_file " + files + "\ninactive_file 0\n"
 			kernel(t, w, map[string]string{"memory.current": "1000000000\n", "memory.stat": stat})
 			a := w.appStates()[0]
@@ -76,13 +80,14 @@ func TestGuard(t *testing.T) {
 			os.Mkdir(scope, 0o700)
 			os.WriteFile(filepath.Join(scope, "cgroup.procs"), []byte(fmt.Sprintln(app.Process.Pid)), 0o600)
 			go func() { // its memory comes back
+				defer close(ended)
 				app.Wait()
 				os.WriteFile(filepath.Join(w.sliceDir(&a), "memory.current"), []byte("0\n"), 0o600)
 			}()
 			w.guard(t.Context())
-			ended := syscall.Kill(app.Process.Pid, 0) != nil
-			if ended != (test.want != "") {
-				t.Errorf("ended: %v", ended)
+			gone := syscall.Kill(app.Process.Pid, 0) != nil
+			if gone != (test.want != "") {
+				t.Errorf("ended: %v", gone)
 			}
 			if got := strings.Join(kinds(w), ","); got != test.want {
 				t.Errorf("events are %q", got)

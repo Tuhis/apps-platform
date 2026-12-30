@@ -84,6 +84,13 @@ Outside the slices:
 An update of gVisor or of `runsc-output` doesn't reach a container that already
 runs, so the worker starts every app again after one. Each is away for a few seconds.
 
+The kernel records which programs start in the VM and which processes it kills for a
+forbidden system call (`nixos/modules/audit.nix`). An app's own programs run on
+gVisor's kernel and cause no record. The worker compares the records with a few rules
+(`internal/worker/alarm.go`), and streams what has no business there to the publisher
+as an alarm. After a change to what runs in the VM, the `worker` test says whether
+ordinary use still raises none.
+
 A deleted app's data stays in `/appdata/trash` for 14 days. The copies from
 before its deploys go within a minute or so, except one that an unfinished undo
 still needs. If deploys are refused because the disk is almost full, that is the
@@ -130,7 +137,7 @@ request before it sets its own, and nothing else may be able to connect.
 **Run as many copies as you like.** They share a Postgres database and a
 directory for uploads and sources (`internal/publisher/lead.go`). Each answers
 requests. One of them leads: it follows deployments, sends notifications,
-collects logs and cleans up. If it stops, another takes over, with the
+collects logs, listens for alarms and cleans up. If it stops, another takes over, with the
 deployments under way. During an update two releases run side by side, so a
 migration must leave the release before it working.
 
@@ -203,6 +210,10 @@ The operator's commands run in the publisher's container:
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
 
+/publisher admin alarms           # from the VM: the open ones, then those acknowledged lately
+/publisher admin alarm-ack <id>   # closes one
+/publisher admin alarm-test       # raises one, to try the whole way to the operator
+
 /publisher admin limits <app>                       # shows them, and the use
 /publisher admin limits <app> memory=1024 data=5120 # in MB; also cpu=, in thousandths of a core
 /publisher admin limits <app> default
@@ -253,6 +264,20 @@ export TEST_KEYCLOAK_URL=http://127.0.0.1:8183   # takes a minute or two to star
 go test ./...
 ```
 
+### Alarms
+
+The worker's stream of alarms is held open by the publisher that leads. An alarm is
+stored at once, and stays open until the operator acknowledges it: nothing in the VM
+can take it back. Its details are the VM's claims. They go to the log collector as
+the service `apps-alarm`, and are never in a metric. Once a day a drill starts a
+harmless program in the VM that must raise an alarm.
+
+| Metric | Is |
+|---|---|
+| `apps_alarm_unacknowledged` | Open alarms by `kind`: `program` (one started that has no business in the VM), `killed` (a process made a forbidden system call), `lost` (the kernel dropped records) or `other`. Alert on any |
+| `apps_alarm_stream_last_heartbeat_timestamp_seconds` | When the stream last gave a sign of life. It should every 5 seconds. From the leader only |
+| `apps_alarm_last_drill_timestamp_seconds` | When a drill last raised its alarm, or 0 |
+
 ### The new console
 
 It replaces the one from before ([docs/04](docs/04-new-console.md)), whose pages stay for a
@@ -273,9 +298,9 @@ the screen, can't be read or used, or is refused by the content policy. CI keeps
 every page with the run.
 
 Operators have pages of their own there, below `/operator`: every app, people with their roles
-and limits, repairs, and agents' notes. They do what the commands above do, except `access-init`
-and those about who can open an app (`access` and the other `access-` ones), which have no page
-yet. For anyone else these addresses don't exist. The first operator is made with
+and limits, repairs, and agents' notes. They do what the commands above do, except `access-init`,
+those about who can open an app (`access` and the other `access-` ones) and those about alarms,
+which have no page yet. For anyone else these addresses don't exist. The first operator is made with
 `admin operator`.
 
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one

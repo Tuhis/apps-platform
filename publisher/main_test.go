@@ -13,6 +13,9 @@ func TestAdminCommands(t *testing.T) {
 		"admin feedback":      "GET /feedback",
 		"admin operator a on": "POST /operator/a/on",
 		"admin operator a":    "",
+		"admin alarms":        "GET /alarms",
+		"admin alarm-ack 7":   "POST /alarm-ack/7",
+		"admin alarm-test":    "POST /alarm-test",
 
 		"admin limits todo":                              "POST /limits?app=todo",
 		"admin limits todo memory=1024 data=5120":        "POST /limits?app=todo&set=memory%3D1024&set=data%3D5120",
