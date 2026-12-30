@@ -191,6 +191,10 @@ func (p *Publisher) MetricsHandler() http.Handler {
 		if p.workerUp.Load() {
 			up = 1
 		}
+		behind := int64(0)
+		if p.cfg.LogsURL != "" {
+			behind = time.Now().Unix() - p.logsAt.Load()
+		}
 		for _, m := range []struct {
 			name, kind, help string
 			value            int64
@@ -200,6 +204,8 @@ func (p *Publisher) MetricsHandler() http.Handler {
 			{"apps", "gauge", "Apps that aren't deleted.", apps},
 			{"notifications_unsent", "gauge", "Notifications ntfy hasn't accepted yet.", unsent},
 			{"notifications_oldest_seconds", "gauge", "Age of the oldest unsent notification.", oldest},
+			{"logs_behind_seconds", "gauge", "Time since collecting logs last worked for every app. One that writes too much may still be behind.", behind},
+			{"logs_dropped_total", "counter", "Log lines left out: an app or one of the VM's services wrote too many, or the collector refused them.", p.logsDropped.Load()},
 			{"deployments_live_total", "counter", "Deployments that went live.", live},
 			{"deployments_failed_total", "counter", "Deployments that failed.", failed},
 			{"disk_free_bytes", "gauge", "Free space for sources and the database.", int64(disk.Bavail) * disk.Bsize},

@@ -36,6 +36,8 @@ type Config struct {
 	NtfyURL       string // a topic
 	NtfyTokenFile string
 
+	LogsURL string // an OTLP collector for apps' logs, or empty
+
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
 }
@@ -57,7 +59,12 @@ type Publisher struct {
 	receiving map[string]int // uploads at the same time, by user
 	running   sync.WaitGroup // deployments being followed
 	workerUp  atomic.Bool
-	poll      time.Duration
+
+	logBudgets  map[[2]string]logBudget // by app and service, of CollectLogs alone
+	logsAt      atomic.Int64            // when it last got lines from every source, in Unix seconds
+	logsDropped atomic.Int64
+
+	poll time.Duration
 	// How often to look for a notification to send. Failures slow it down.
 	notifyEvery time.Duration
 	wait        time.Duration // how long the deploy tool waits
@@ -73,8 +80,10 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Publisher{cfg: cfg, log: log, db: db, worker: newWorkerClient(&cfg), busy: map[string]bool{},
-		receiving: map[string]int{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second}, nil
+	p := &Publisher{cfg: cfg, log: log, db: db, worker: newWorkerClient(&cfg), busy: map[string]bool{},
+		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second}
+	p.logsAt.Store(time.Now().Unix())
+	return p, nil
 }
 
 func (p *Publisher) Close() error { return p.db.Close() }

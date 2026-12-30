@@ -88,6 +88,12 @@ CREATE TABLE outbox (
 	sent      INTEGER
 ) STRICT;
 CREATE INDEX outbox_unsent ON outbox(id) WHERE sent IS NULL;
+`, `
+-- How far the log collector has what an app wrote.
+CREATE TABLE log_positions (
+	app      TEXT PRIMARY KEY, -- '' for the VM's own services
+	position INTEGER NOT NULL  -- in nanoseconds
+) STRICT;
 `}
 
 func openDB(dir string) (*sql.DB, error) {

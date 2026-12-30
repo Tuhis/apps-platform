@@ -46,6 +46,7 @@ type fakeWorker struct {
 	conflict bool
 	busy     bool // every source gets a 409
 	logs     string
+	output   map[string][]logLine // "" is the journal
 }
 
 type fakeApp struct {
@@ -66,6 +67,13 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	fail := func(status int, text string) {
 		rw.WriteHeader(status)
 		json.NewEncoder(rw).Encode(map[string]string{"error": text})
+	}
+	if r.URL.Path == "/v1/journal" {
+		var after int64
+		fmt.Sscan(r.URL.Query().Get("after"), &after)
+		lines, more := f.page("", after)
+		json.NewEncoder(rw).Encode(map[string]any{"lines": lines, "more": more})
+		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/apps"), "/")
 	if len(parts) == 1 {
@@ -152,6 +160,11 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		a.current = version
 	case "GET logs":
 		json.NewEncoder(rw).Encode(map[string]string{"log": f.logs})
+	case "GET output":
+		var after int64
+		fmt.Sscan(r.URL.Query().Get("after"), &after)
+		lines, more := f.page(name, after)
+		json.NewEncoder(rw).Encode(map[string]any{"lines": lines, "more": more})
 	case "GET data":
 		if f.logs == "too large" {
 			fail(409, "the files add up to more than 10 MB, holes included")
@@ -187,6 +200,21 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		fail(500, "what is "+what)
 	}
+}
+
+// page is at most 1000 lines of what comes after a time.
+func (f *fakeWorker) page(name string, after int64) (lines []logLine, more bool) {
+	lines = []logLine{}
+	for _, l := range f.output[name] {
+		if l.Time <= after {
+			continue
+		}
+		if len(lines) == 1000 {
+			return lines, true
+		}
+		lines = append(lines, l)
+	}
+	return lines, false
 }
 
 func untar(r io.Reader) map[string]string {
