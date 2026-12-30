@@ -154,7 +154,7 @@ func (p *Publisher) addTools(s *mcp.Server) {
 	adds := &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no}
 
 	add(p, s, &mcp.Tool{Name: "list_apps", Annotations: reads,
-		Description: "Lists the person's apps: address, state, versions and the names of their secrets."},
+		Description: "Lists the person's apps: address, state, versions and the names of their secrets. Start here when they mention an app that you didn't publish in this conversation."},
 		func(ctx context.Context, u User, _ noArgs) (string, error) {
 			all, err := p.Apps(ctx, u)
 			if err != nil {
@@ -224,7 +224,7 @@ If the command can't connect, use put_files instead. If it prints another error,
 		})
 
 	add(p, s, &mcp.Tool{Name: "deploy", Annotations: &mcp.ToolAnnotations{DestructiveHint: &no, IdempotentHint: true, OpenWorldHint: &no},
-		Description: "Builds an upload and puts it live. Waits up to a minute and returns the address, what went wrong, or that it is still running. If the new version doesn't start, the old one stays."},
+		Description: "Builds an upload and puts it live. Waits up to a minute and returns the address, what went wrong, or that it is still running. If the new version doesn't start, the old one stays. Live means only that it answered one request: call get_logs next."},
 		func(ctx context.Context, u User, in deployArgs) (string, error) {
 			version, err := p.Deploy(ctx, u, in.App, in.UploadID)
 			if err != nil {
@@ -238,7 +238,7 @@ If the command can't connect, use put_files instead. If it prints another error,
 		})
 
 	add(p, s, &mcp.Tool{Name: "get_deployment", Annotations: reads,
-		Description: "The state of one deployment, with the build's output. Waits up to a minute if it is still running."},
+		Description: "The state of one deployment, with the build's output, and what the app printed if it failed to start. Waits up to a minute if it is still running. For an app that is live, use get_logs."},
 		func(ctx context.Context, u User, in versionArgs) (string, error) {
 			v, err := p.WaitFor(ctx, u, in.App, in.Version)
 			if err != nil {
@@ -248,20 +248,20 @@ If the command can't connect, use put_files instead. If it prints another error,
 		})
 
 	add(p, s, &mcp.Tool{Name: "get_logs", Annotations: reads,
-		Description: "The last lines that the running app printed."},
+		Description: "What the running app printed since it was last deployed or restarted: errors, stack traces, and whatever else it logs. Call it after each deployment, and first of all when the person says that the app doesn't work. For a version that failed to start, use get_deployment."},
 		func(ctx context.Context, u User, in logArgs) (string, error) {
 			out, err := p.Logs(ctx, u, in.App, in.Lines)
 			if err != nil {
 				return "", err
 			}
 			if strings.TrimSpace(out) == "" {
-				return in.App + " has printed nothing.", nil
+				return in.App + " has printed nothing since it was last deployed or restarted. If something is wrong with it, make it print its errors.", nil
 			}
 			return "Log of " + in.App + "." + untrusted("What it printed", tail(out, maxShown)), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "rollback", Annotations: &mcp.ToolAnnotations{IdempotentHint: true, OpenWorldHint: &no},
-		Description: "Runs an earlier version again. Only the code changes: the app keeps the data it has now. list_apps shows which versions are left."},
+		Description: "Runs an earlier version again, for example when a new one turns out to be broken. Read get_logs first: this starts a new log. Only the code changes: the app keeps the data it has now. list_apps shows which versions are left."},
 		func(ctx context.Context, u User, in versionArgs) (string, error) {
 			if err := p.Rollback(ctx, u, in.App, in.Version); err != nil {
 				return "", err
@@ -280,7 +280,7 @@ If the command can't connect, use put_files instead. If it prints another error,
 		})
 
 	add(p, s, &mcp.Tool{Name: "download_source", Annotations: adds,
-		Description: "Returns a shell command that downloads a version's source as it was uploaded. It works once, within 10 minutes."},
+		Description: "Returns a shell command that downloads a version's source as it was uploaded, for changing an app whose source isn't here. It works once, within 10 minutes."},
 		func(ctx context.Context, u User, in versionArgs) (string, error) {
 			id, token, err := p.PrepareDownload(ctx, u, in.App, in.Version)
 			if err != nil {
@@ -317,7 +317,7 @@ const maxShown = 24 << 10 // of a log, in one answer
 func (p *Publisher) describe(app string, v *Version) string {
 	switch v.State {
 	case "live":
-		return fmt.Sprintf("Version %d of %s was deployed: %s", v.Version, app, p.appURL(app))
+		return fmt.Sprintf("Version %d of %s was deployed: %s\nIt answered one request, which doesn't show that it works. Call get_logs now, and again when the person has tried it or says that something is wrong.", v.Version, app, p.appURL(app))
 	case "failed":
 		s := fmt.Sprintf("Version %d of %s failed. The version before it, if there is one, is back with its data.", v.Version, app)
 		s += untrusted("Why", v.Error)

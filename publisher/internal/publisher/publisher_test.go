@@ -848,6 +848,23 @@ func TestFailuresAreExplained(t *testing.T) {
 	}
 }
 
+// Agents used to read an app's log only when somebody told them to.
+func TestAgentsAreToldToReadLogs(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "Call get_logs") {
+		t.Fatal(text)
+	}
+	text := strings.ReplaceAll(instructions, "{{DOMAIN}}", "apps.example.com")
+	if !strings.Contains(text, "call get_logs") {
+		t.Error("the instructions don't mention get_logs, and tools' descriptions may not be loaded")
+	}
+	// Claude Code cuts off what is longer.
+	if len(text) > 4096 {
+		t.Errorf("the instructions have %d characters", len(text))
+	}
+}
+
 func TestLogsCantPretend(t *testing.T) {
 	e := setup(t)
 	e.must(anna, "create_app", args{"name": "todo"})
