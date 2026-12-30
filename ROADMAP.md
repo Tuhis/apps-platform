@@ -22,7 +22,7 @@ change on the private side".
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
-| R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 designed 2026-12-30 in [docs/06](docs/06-agent-feedback.md), not started |
+| R6 | [Agents send feedback](#r6--agents-send-feedback) | 🔧 being built since 2026-12-30, from [docs/06](docs/06-agent-feedback.md) |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | 🔧 designed 2026-12-30: [`docs/07-resource-limits.md`](docs/07-resource-limits.md). Its questions are answered, not started |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | ✅ done 2026-12-30: keep what we have, gVisor in one VM. Compared on paper and in a first look, without the prototypes: [docs/08](docs/08-lightweight-vms.md) |
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
@@ -171,7 +171,8 @@ Agents send a note without being asked, and tell the person.
 
 **Acceptance**: the doc's [chunks](docs/06-agent-feedback.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. Nothing is open.
+**Status**: 🔧 being built since 2026-12-30. FB1 is there: the tool and the
+commands. Left is FB2, so agents aren't told yet when to use the tool.
 
 ## R7 — Resource limits that isolate apps
 

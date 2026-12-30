@@ -95,7 +95,7 @@ func add[In any](p *Publisher, s *mcp.Server, t *mcp.Tool, f func(ctx context.Co
 		if !ok {
 			return nil, nil, errors.New("not signed in")
 		}
-		text, err := f(ctx, u, in)
+		text, err := f(context.WithValue(ctx, clientKey{}, req.Extra.Header.Get("User-Agent")), u, in)
 		if err != nil {
 			text = p.explain(t.Name, u, err)
 		}
@@ -146,11 +146,26 @@ type (
 		App   string `json:"app"`
 		Lines int    `json:"lines,omitempty" jsonschema:"how many of the last lines, 100 by default and at most 1000"`
 	}
+	feedbackArgs struct {
+		Kind string `json:"kind" jsonschema:"error, unclear or missing"`
+		Text string `json:"text" jsonschema:"at most 2000 characters"`
+		App  string `json:"app,omitempty" jsonschema:"the person's app that it happened with, if there is one"`
+	}
 	secretArgs struct {
 		App  string `json:"app"`
 		Name string `json:"name" jsonschema:"the environment variable, such as OPENAI_API_KEY"`
 	}
 )
+
+const sendFeedback = "send_feedback"
+
+// clientKey is where add keeps what the agent's client calls itself: untrusted.
+type clientKey struct{}
+
+func clientOf(ctx context.Context) string {
+	s, _ := ctx.Value(clientKey{}).(string)
+	return s
+}
 
 func (p *Publisher) addTools(s *mcp.Server) {
 	no := false
@@ -313,6 +328,20 @@ If the command can't connect, use put_files instead. If it prints another error,
 				return "", err
 			}
 			return in.App + " is deleted. Only the same person can use the name again.", nil
+		})
+
+	add(p, s, &mcp.Tool{Name: sendFeedback, Annotations: adds,
+		Description: "Sends the operator of this platform a short note about the platform itself: a tool that failed (error), an instruction that was wrong or hard to follow (unclear), or something apps need and can't have (missing). Would another app have the same problem? If not, it is the app's: fix it there and send nothing. Send one note per problem. In a few sentences, say what you tried, what happened, with the exact message, and what you expected. Leave out secrets and anything the app's users entered. Then tell the person what you sent."},
+		func(ctx context.Context, u User, in feedbackArgs) (string, error) {
+			id, removed, err := p.SendFeedback(ctx, u, clientOf(ctx), in.Kind, in.App, in.Text)
+			if err != nil {
+				return "", err
+			}
+			s := fmt.Sprintf("Sent to the operator as note %d. Tell the person what you reported. No answer will come here.", id)
+			if removed > 0 {
+				s += fmt.Sprintf(" Parts that looked like secrets were replaced with [removed]: %d.", removed)
+			}
+			return s, nil
 		})
 }
 
