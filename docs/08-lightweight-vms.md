@@ -19,18 +19,17 @@ stop at "keep what we have".*
 ## Where this stands
 
 **gVisor in one VM stays.** The owner doesn't want the prototypes now (2026-12-30), so
-LV1 and LV2 aren't started, and what follows rests on reading and the
-[first look](#experiments) alone. What is known so far:
+what follows rests on reading and the [first look](#experiments) alone. What is known so far:
 
 | | Isolation | Speed, in a [first look](#experiments) | Work |
 |---|---|---|---|
 | **gVisor in one VM** (today) | gVisor, then the VM | Starts fastest. Slowest at serving pages, apart from the combination | None new |
-| **A small VM for each app, inside today's VM** | A small VM in place of gVisor, then the VM | Starts in 1.3-2.5 s, and serves 3 to 4.5 times as many pages as gVisor | Much: what Docker does for us now |
+| **A small VM for each app, inside today's VM** | A small VM in place of gVisor, then the VM | Starts in 1.3-3.2 s, and serves 3 to 4.5 times as many pages as gVisor | Much: what Docker does for us now |
 | **The same, with gVisor inside** | One wall more than any other | Starts in 5.5-9 s, and serves about 0.6 times as many pages as today | The most |
-| **Outside today's VM** | One VM boundary, and nothing shared between apps | Not measured. Without nesting, small VMs should do better than here | Much, most of it on the private side |
+| **Outside today's VM** | One VM boundary around each app, and nothing shared between apps. [Several copies of today's VM](#outside-todays-vm) differ: as today, for each group of apps | Not measured. Without nesting, small VMs should do better than here | Much, most of it on the private side |
 
-So speed speaks for a small VM alone, and isolation for the combination. None of
-them is better at both.
+So serving pages speaks for a small VM alone, starting for gVisor, and isolation for
+the combination. None of them is best at everything.
 
 ## Why
 
@@ -88,19 +87,20 @@ patched.
 gVisor and a small VM fail in different ways, which is why combining them is worth
 more than exchanging one for the other.
 
-| Attack | Today | Small VM instead of gVisor | gVisor in a small VM |
+| Attack | gVisor alone | Small VM instead of gVisor | gVisor in a small VM |
 |---|---|---|---|
 | A bug in Linux's system calls, used directly by the app | **Stopped**: the app talks to gVisor's kernel | Takes over the app's own guest kernel, and nothing else yet | **Stopped** |
 | A bug in gVisor itself | Leads to the VM's kernel, through gVisor's own seccomp filter | Doesn't apply | **Contained** in that app's small VM |
 | A bug in the VMM or its virtual devices | Doesn't apply | Leads to the VM, inside the jailer | Needs a break out of gVisor first |
 | A bug in KVM | Doesn't apply in the VM: nothing there runs guests | Reachable once the app has its guest's kernel | Needs a break out of gVisor first |
 | Forged packets: another app's address, ARP | The app gets no raw access to the network | **Possible**: whoever has the guest's kernel sends what they like | Needs a break out of gVisor first |
-| CPU side channels between apps | Not stopped. [gVisor leaves them to the host](https://gvisor.dev/docs/architecture_guide/security/) | Not stopped by itself. Firecracker's guide [asks for hyper-threading off](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md) | The same |
+| CPU side channels between apps | [gVisor leaves them to the host](https://gvisor.dev/docs/architecture_guide/security/) | Left to the host too. Firecracker's guide [asks for hyper-threading off](https://github.com/firecracker-microvm/firecracker/blob/main/docs/prod-host-setup.md) | The same |
 | Abuse of what is allowed, such as web requests | Not stopped | Not stopped | Not stopped |
 
 An app has to take over its guest's kernel before it can attack the VMM or KVM
 seriously. Without gVisor in front, all of Linux's system calls are there to try.
-Apps run without root, but Linux gets fixes for that kind of bug all the time.
+A hostile app can be root in its container, though without capabilities, and Linux
+gets fixes for that kind of bug all the time.
 
 ### The price of nesting
 
@@ -123,7 +123,10 @@ on its hosts.
 
 ## The two places to run them
 
-| | Inside today's VM | Outside it |
+The outside here is a small VM for each app on the private side (O1 and O2
+[below](#outside-todays-vm)). O3 and O4 differ, as the text after the tables says.
+
+| | Inside today's VM | Outside it (O1, O2) |
 |---|---|---|
 | Needs | `/dev/kvm` in the VM, so nested virtualization from the hypervisor beneath | KVM on the machines outside, and something there that creates VMs on request |
 | Changes on the private side | One setting | The network policy, disks, routing, metrics, and who may create VMs |
@@ -134,7 +137,7 @@ on its hosts.
 
 ### What happens to each layer
 
-| Layer | Inside, gVisor replaced | Inside, combined | Outside |
+| Layer | Inside, gVisor replaced | Inside, combined | Outside (O1, O2) |
 |---|---|---|---|
 | 1. gVisor | **Gone.** A guest kernel, a VMM and KVM stand in its place | Kept, with a small VM around it | Gone or kept, as inside |
 | 2. The firewall in the VM | Kept: `firewall.nix` refuses every interface that isn't the uplink, so also a small VM's. **Weaker** until each interface also has its address pinned, because a guest can forge packets | Kept. The addresses should be pinned here too | **Gone.** There is no VM around the apps to hold it. Its rules, and "no app reaches another", must be written again on the private side |
@@ -142,8 +145,16 @@ on its hosts.
 | 4. The network policy outside | The policy is unchanged. An escape through the hypervisor goes around it, as it would today, so it is **as weak as layer 3** | The same | Kept, but it must cover each app's VM from its first packet |
 | Builds in a container of their own | Unchanged at first. BuildKit could move to a small VM later | Unchanged | They need a place too: a VM for builds |
 
-Both places weaken something. Inside, combined, is the only one that adds walls in
-front of the app and removes none.
+**O3**, a machine only for apps, still has the worker and `firewall.nix`, so layer 2 is
+kept, with the addresses pinned. Layer 3 is gone as a second wall, as in O1 and O2, and
+layer 4 has to be enforced outside the machine. All apps are down while it restarts.
+
+**O4**, several copies of today's VM, keeps all four layers as they are. Hardware stands
+between the groups of apps, not between the apps of one group, and one group at a time is
+down.
+
+Every small VM weakens something, wherever it runs. Inside, combined, is the only way
+that adds walls in front of the app and removes none.
 
 ## Outside today's VM
 
@@ -158,8 +169,9 @@ Four ways, all without nesting:
 
 **What they have in common**
 
-- **Hardware between apps, and no shared fate.** Taking over one app's VM gives
-  nothing of another app's. In O4 that holds between the groups only.
+- **Hardware between apps.** Taking over one app's VM gives nothing of another app's.
+  In O4 that holds between the groups only. No shared fate either, except in O3, and
+  within a group in O4.
 - **One wall less before the machine** in O1 to O3. Today an app must get through
   gVisor and the VM's kernel, and then the hypervisor. There it is its own guest's
   kernel, which is no real obstacle, and then the hypervisor. What it lands on is a
@@ -169,11 +181,12 @@ Four ways, all without nesting:
   on the trusted side and gives the worker its orders. A small service beside it could
   take the same orders and create VMs of one fixed shape. It would be the only one with
   that right, and only for that one place.
-- **Building stays in today's VM.** The publisher fetches the image from the worker, as
+- **In O1 and O2, building stays in today's VM.** The publisher fetches the image from the worker, as
   it does with logs and data, and puts it in a registry outside. The VM still connects
-  to nothing private. What unpacks the image outside must treat it as hostile.
-- **The rules of `firewall.nix` have to hold for each app's VM from outside**, from its
-  first packet: public web ports and two DNS servers, no other app, nothing private.
+  to nothing private. What unpacks the image outside must treat it as hostile. In O3 builds
+  need a small VM of their own, and in O4 each copy builds for its own apps.
+- **In O1 and O2, the rules of `firewall.nix` have to hold for each app's VM from
+  outside**, from its first packet: public web ports and two DNS servers, no other app, nothing private.
   The isolation test can't reach that, so the private side needs one of its own that
   tries the same things.
 
@@ -253,15 +266,17 @@ had the boot flags that it uses by default, which made it no faster.
   the same: there the disk decides.
 - **The combination pays for both walls**: about 0.6 times as many pages as gVisor and
   half as many writes.
-- **Memory is no argument either way** for idle apps. With six, gVisor shares its own
-  program between them, which one app alone doesn't show.
+- **Memory is no argument for or against a small VM alone**, with idle apps. With six,
+  gVisor shares its own program between them, which one app alone doesn't show. The
+  combination needed 1.5 times as much as gVisor.
 - What a guest's file cache adds after a while was not measured.
 
 **CI is a risk of its own.** The isolation test boots the platform's VM on a CI
 machine that is a VM too, so a small VM in it is the third level. We tried that: a
 VM from the NixOS test driver on this machine, with Firecracker in it. It works, but
 a guest that does nothing except print a line needed 43 s to get that far, more than
-the 30 s that the worker gives an app to answer. GitHub's machines have other
+the 30 s that the worker gives an app to answer, and the 20 s that it gives in
+`worker.nix`. GitHub's machines have other
 CPUs and may do better, so LV1 begins there.
 
 ## Decisions
@@ -272,7 +287,7 @@ CPUs and may do better, so LV1 begins there.
 | D2 | **A small VM instead of gVisor is measured, but isn't equal to it.** It removes layer 1, so it can only win by the owner's choice, not by speed alone. *(2026-12-30: was ruled out.)* | Each stops what the other doesn't, and a change must not take away a layer because another would still hold. |
 | D3 | **Nothing in today's VM gets rights on the private side.** For O1 and O2, a trusted part outside creates the VMs. | Today the VM holds nothing that is of use outside it. Whoever took over a worker with such rights could create VMs there. |
 | D4 | **Against shared fate alone, O4 comes first.** | The same modules, tests and updates, and all four layers for each half. |
-| D5 | **Both Firecracker and Cloud Hypervisor are prototyped inside.** *(2026-12-30: was Firecracker, with the other beside it.)* | Firecracker has the fewest devices to attack, Cloud Hypervisor was faster in every round. |
+| D5 | **Both Firecracker and Cloud Hypervisor are prototyped inside.** *(2026-12-30: was Firecracker, with the other beside it.)* | Firecracker has the fewest devices to attack, Cloud Hypervisor started faster in both rounds, and served more pages in the one that measured them. Firecracker wrote more to SQLite there. |
 | D6 | **Prototypes never run on the platform's VM.** They are branches, tried on a development machine. | Every merge to `main` deploys. |
 
 ## The prototypes
@@ -280,7 +295,7 @@ CPUs and may do better, so LV1 begins there.
 ### Inside today's VM (LV1)
 
 **First, CI**: a small VM in the isolation test on GitHub's machines. If an app in it
-can't answer within 30 s there, T2 has failed. The owner then decides whether another way
+can't answer there within the 20 s that `worker.nix` allows, T2 has failed. The owner then decides whether another way
 to test is good enough, before more is built.
 
 **Then**: a branch where the worker starts an app in two ways, `micro` (a small VM) and
@@ -329,8 +344,9 @@ numbers. T3 to T5 were written during the first look and before its second round
 | T6 | At most 800 more lines of Go for us, without tests |
 | T7 | Updates of the VMM and the guest's kernel come as pull requests by themselves, and the tests are enough to merge them |
 
-In the first look, a small VM alone met T3's median and T5, or came close. The combination
-missed both.
+In the first look, a small VM alone met T3's median and T5. The combination missed both,
+and with six idle apps it was over T4's 1.25 times too. T4 is for 25 apps, so that is a
+hint and not a result.
 
 **The verdict** (LV3)
 
@@ -347,16 +363,23 @@ Docker's words for them, so what is underneath can change.
 
 If small VMs came, these would change:
 
-| Limit | Today | In a small VM |
+| Limit | With R7 | In a small VM |
 |---|---|---|
-| Memory | A cgroup. What an app frees goes back to the others | Fixed when it starts. The guest fills it with its file cache and [gives it back only if it cooperates](https://github.com/firecracker-microvm/firecracker/blob/main/docs/ballooning.md), so plan for every app using all of its limit. The cgroup stays, around the VMM, and must be larger than the guest |
+| Memory | A cgroup. What an app frees goes back to the others | Fixed when it starts. The guest fills it with its file cache and [gives it back only if it cooperates](https://github.com/firecracker-microvm/firecracker/blob/main/docs/ballooning.md), so what R7 promises each app would have to be larger, and at worst its whole limit. The cgroup stays, around the VMM, and must be larger than the guest |
 | Running out | The kernel kills the container and Docker says so | It happens inside the guest, and the worker doesn't hear of it |
 | CPU | A cgroup's share | The same, around the VMM, and a whole number of virtual CPUs |
 | Processes | A cgroup | Inside the guest, where they hurt only that app |
 | Disk space | A project quota | The size of the disk |
-| Disk and network speed | A cgroup, or traffic control | Firecracker's own [rate limiters](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md), for each disk and interface |
+| Disk and network speed | A cgroup for the disk, the firewall for the network | Firecracker's own [rate limiters](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md), for each disk and interface |
 
-R7's numbers for memory would have to be measured again.
+R7's numbers for memory would have to be measured again, its promises first. The larger
+they are, the fewer apps fit, and the less is left of letting the limits add up to more
+than the VM has (R7's OD1). LV1's memory after reading files would show how much larger.
+
+**Stopping unused apps and starting them on a visit**, which R7 leaves to this
+comparison: gVisor suits it best, because it started fastest, in 0.7 to 1.5 s without
+Docker. A small VM took 1.3 to 3.2 s, and the combination 5.5 to 9 s. So it needs no
+small VMs, and is no reason for them.
 
 ## Considered and rejected
 
@@ -367,7 +390,7 @@ R7's numbers for memory would have to be measured again.
 | One full NixOS VM for each app | A whole system to update and pay memory for, per app. O1 is the same without the system |
 | gVisor pods outside, without a VM | The only wall between an app and the machine would be gVisor |
 | `/data` over virtiofs | One more program outside the guest that reads what the app sends it. Kata's escape above was there |
-| Starting apps from a memory snapshot | Fast, but every copy wakes up with the same random state, and starting isn't the problem |
+| Starting apps from a memory snapshot | Fast, but every copy wakes up with the same random state, and what it would gain is small: a small VM alone starts within a few seconds |
 
 ## Containment
 
@@ -385,8 +408,7 @@ is what a hostile app could try, beyond what the tests try today:
 
 ## Chunks
 
-LV1 and LV2 don't need each other. Neither is started: the owner said no to both for
-now (2026-12-30).
+LV1 and LV2 don't need each other. The owner said no to both for now (2026-12-30).
 
 | # | What | Accepted when |
 |---|---|---|
