@@ -131,7 +131,7 @@ The operator's commands run in the publisher's container:
 /publisher admin rebuild-all     # after losing the VM's disk
 
 /publisher admin users           # name, ID, role, first visit, apps
-/publisher admin role <id> creator    # or viewer, or none. The ID is the login's
+/publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
 /publisher admin access-init     # loads the model into OpenFGA; can be repeated
 
 /publisher admin feedback               # agents' notes about the platform, the newest first

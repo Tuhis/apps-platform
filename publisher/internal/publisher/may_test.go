@@ -23,6 +23,7 @@ var dave = as{"id-dave", "dave"}
 
 func (e *env) role(who as, r access.Role) {
 	e.t.Helper()
+	e.visit(who) // or it isn't known whose ID that is
 	wantText(e.t, e.admin("POST", "/role/"+who.id+"/"+string(r)), ": "+string(r)+", was")
 }
 

@@ -217,7 +217,7 @@ on the owner.
 
 ```bash
 /publisher admin users                      # name, ID, role, first visit, apps
-/publisher admin role <id> creator          # or viewer, or none
+/publisher admin role <who> creator         # or viewer, or none
 /publisher admin access-init                # loads the model; can be repeated
 /publisher admin access-start               # until RO5: a role for everyone in the record
 ```
@@ -234,6 +234,11 @@ on the owner.
   that someone was given a role that OpenFGA doesn't have, a write failed halfway, and it
   writes that role again. It refuses to run once the publisher enforces, and went away in
   RO5.
+- *Added 2026-12-30:* `role` also takes a username, if exactly one person in the
+  publisher's record has it. Roles are still kept by ID, as a username can change or be
+  given to someone else. Something shaped like the login's IDs is always taken as an ID, so
+  nobody can choose a username that gets them another's role. Someone who never visited
+  needs the ID, as the publisher doesn't know their name.
 - `users` also lists IDs that have a role but no visit, and people without a role.
 - The notification of a first sign-in to the console or the MCP server gains the ID and
   the role, ready to paste.
