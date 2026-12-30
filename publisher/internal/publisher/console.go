@@ -181,6 +181,9 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		return done(rw, r, app, "", name+notice)
 	})
 	p.sharingPages(handle)
+	p.invitePages(handle)
+	p.joiningRoutes(mux)
+	p.joiningRoutes(today)
 	// The new console's own.
 	newer := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
 		patterns = append(patterns, pattern)
@@ -410,6 +413,10 @@ func (p *Publisher) failure(r *http.Request, u User, err error) (status int, pg 
 }
 
 func (p *Publisher) render(rw http.ResponseWriter, status int, name string, pg page) {
+	p.renderAs(rw, status, name, pg, "same-origin")
+}
+
+func (p *Publisher) renderAs(rw http.ResponseWriter, status int, name string, pg page, referrer string) {
 	var b strings.Builder
 	if err := pages.ExecuteTemplate(&b, name, pg); err != nil {
 		p.log.Error("rendering", "page", name, "err", err)
@@ -419,7 +426,7 @@ func (p *Publisher) render(rw http.ResponseWriter, status int, name string, pg p
 	h := rw.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Referrer-Policy", referrer)
 	rw.WriteHeader(status)
 	rw.Write([]byte(b.String()))
 }

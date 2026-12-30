@@ -49,7 +49,7 @@ func (p *Publisher) Share(ctx context.Context, u User, app string, everyone bool
 		if everyone {
 			return setEveryone(ctx, tx, app, true, rev)
 		}
-		return addGuest(ctx, tx, s, who, rev)
+		return addGuest(ctx, tx, s, who, rev, false)
 	})
 }
 
@@ -259,11 +259,19 @@ func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs)
 			return "", refuse("%s has more than one guest with this username. Your person can tell them apart in the console: %s", in.App, p.sharePage(in.App))
 		}
 	}
+	before, err := p.Invitation(ctx, u, in.App)
+	if err != nil {
+		return "", err
+	}
 	inForce, err := p.Restrict(ctx, u, in.App, in.InviteOnly, id, byAgent)
 	if err != nil {
 		return "", err
 	}
-	return p.nowShared(ctx, u, in.App, inForce)
+	text, err := p.nowShared(ctx, u, in.App, inForce)
+	if i, e := p.Invitation(ctx, u, in.App); before.URL != "" && err == nil && e == nil && i.Why != "" {
+		text += " Its invite link has ended, " + i.Why + "."
+	}
+	return text, err
 }
 
 // nowShared answers a change, with whether that was in force at once.
@@ -283,6 +291,8 @@ type sharingPage struct {
 	Guests []guest // with names that tell them apart
 	CanAdd []addable
 	Max    int // guests
+	Link   *Invitation
+	Joined map[string]time.Time // the guests who came through a link
 }
 
 type addable struct{ ID, Name string }
@@ -297,6 +307,12 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 			return err
 		}
 		pg := sharingPage{Shared: s, Max: maxGuests}
+		if pg.Link, err = p.Invitation(r.Context(), u, app); err != nil {
+			return err
+		}
+		if pg.Joined, err = p.joinedAt(r.Context(), app); err != nil {
+			return err
+		}
 		can, err := p.canBeAdded(r.Context())
 		if err != nil {
 			return err

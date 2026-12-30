@@ -263,6 +263,61 @@ CREATE FUNCTION forget_secrets() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 END $$;
 CREATE TRIGGER forget_secrets BEFORE UPDATE OF deleted ON apps
 	FOR EACH ROW WHEN (OLD.deleted IS NULL AND NEW.deleted IS NOT NULL) EXECUTE FUNCTION forget_secrets();
+`, `
+-- An app's link: see invites.go. A row is the newest one, also after it ended.
+CREATE TABLE invites (
+	app    text COLLATE "C" PRIMARY KEY REFERENCES apps(name),
+	number text NOT NULL UNIQUE, -- random. The link is computed from it
+	key    text NOT NULL,        -- which key it belongs to
+	made   bigint NOT NULL,
+	ended  bigint,
+	why    text NOT NULL DEFAULT '' -- if its author didn't end it
+);
+
+-- Who joined through a link: see join.go.
+CREATE TABLE joins (
+	id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	app      text COLLATE "C" NOT NULL REFERENCES apps(name),
+	number   text NOT NULL, -- of the link, and its key
+	key      text NOT NULL,
+	user_id  text NOT NULL DEFAULT '', -- '' until there is an account
+	name     text NOT NULL,
+	form     text NOT NULL DEFAULT '', -- the hash of a new person's form, '' for those who had an account
+	taken    bigint NOT NULL,          -- when the place was
+	at       bigint,                   -- when they became a guest
+	state    text NOT NULL,            -- ordered, recorded, done, closed, lost
+	role_set bigint NOT NULL DEFAULT 0 -- the change of role in the audit log, 0 if they had one
+);
+CREATE UNIQUE INDEX joins_form ON joins(form) WHERE form <> '';
+CREATE INDEX joins_app ON joins(app, user_id);
+CREATE INDEX joins_user ON joins(user_id);
+
+-- However a guest is removed, they could come back through the link.
+CREATE FUNCTION guests_removed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	UPDATE invites SET ended = unixepoch(), why = 'removed' WHERE app = OLD.app AND ended IS NULL;
+	RETURN NULL;
+END $$;
+CREATE TRIGGER guests_removed AFTER DELETE ON guests FOR EACH ROW EXECUTE FUNCTION guests_removed();
+
+-- Nor may someone who lost their role come back with a new account. invites.go does
+-- this first, and tells: this is for a release from before there were links.
+CREATE FUNCTION audit_role_none() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	UPDATE invites SET ended = unixepoch(), why = 'role' WHERE ended IS NULL
+		AND app IN (SELECT app FROM guests WHERE user_id = split_part(NEW.detail, ' ', 1));
+	RETURN NULL;
+END $$;
+CREATE TRIGGER audit_role_none AFTER INSERT ON audit FOR EACH ROW
+	WHEN (NEW.event = 'role.changed' AND split_part(NEW.detail, ' ', 2) = 'none') EXECUTE FUNCTION audit_role_none();
+
+CREATE FUNCTION apps_invites() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	DELETE FROM invites WHERE app = NEW.name;
+	RETURN NULL;
+END $$;
+CREATE TRIGGER apps_invites AFTER UPDATE ON apps FOR EACH ROW
+	WHEN ((OLD.deleted IS NULL) <> (NEW.deleted IS NULL)) EXECUTE FUNCTION apps_invites();
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

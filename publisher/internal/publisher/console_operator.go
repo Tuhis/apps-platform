@@ -135,7 +135,7 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 		if !r.PostForm.Has("role") {
 			return "", retry("Choose one of the three.")
 		}
-		_, err = p.setRole(ctx, u, id, name, access.Role(r.PostForm.Get("role")))
+		_, _, err = p.setRole(ctx, u, id, name, access.Role(r.PostForm.Get("role")))
 		return operatorPerson(id), err
 	})
 	change("/operator/people/{id}/operator", p.askOperator, func(ctx context.Context, r *http.Request, u User) (string, error) {
