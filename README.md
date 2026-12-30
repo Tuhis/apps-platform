@@ -225,7 +225,7 @@ gives them a role: the notification about their first visit has the command.
 
 | | No role | Viewer | Creator |
 |---|---|---|---|
-| Open apps | No | Every app | Every app |
+| Open apps | No | Those open to all viewers, and those they are a guest of | The same, and their own |
 | `/mcp`, uploads, setting secrets | No | No | Yes |
 | The console | Says why not | Can see their apps from before, and download data and source | Yes |
 
@@ -234,9 +234,10 @@ refuses if OpenFGA gives no answer (`internal/publisher/may.go`). `/ready` at
 `METRICS_LISTEN` waits until it can ask. For apps, the proxy asks the access check below.
 
 The database has the record of who can open which app, and OpenFGA gets a copy of it
-([`docs/02-app-access.md`](docs/02-app-access.md)). **The access check doesn't ask for that
-yet**, so for now every viewer can open every app, whatever `admin access` says. The leading
-publisher copies what waits every few seconds, and compares everything once a minute. It takes
+([`docs/02-app-access.md`](docs/02-app-access.md)), which the access check asks. An app is open
+to everyone with a role, or invite-only: then only its author and the guests on its list get
+in. For now every app starts as open, and only the operator can change that. The leading publisher
+copies what waits every few seconds, and compares everything once a minute. It takes
 away what OpenFGA has too much, and never adds what could come from a restored backup: that
 is for the operator to decide with `access-compare`. Two metrics need an alert:
 `apps_publisher_access_copies_waiting`, if it stays above 0 for some minutes, and
@@ -308,9 +309,12 @@ agent that sorts notes for them:
 `/publisher access-check` is a separate program in the same image, so that opening
 apps doesn't depend on the publisher. The proxy asks it before each request to an app,
 after the login, with the request's own method, host and path and `X-Apps-User-Id`. It
-answers 200 if OpenFGA says that this person may open apps, and otherwise 403 with what
-to show them. Without a clear answer from OpenFGA within two seconds it refuses too, and
-says to try again later. `X-Apps-User-Id` must come from the proxy alone.
+answers 200 if OpenFGA says that this person may open apps and may open this one, and
+otherwise 403 with what to show them. That is the same for an app that isn't shared with
+them and for one that doesn't exist. Without a clear answer from OpenFGA within two seconds
+it refuses too, and says to try again later. `X-Apps-User-Id` must come from the proxy alone.
+It takes the app's name from the host, which must be `<app>.` and `APPS_DOMAIN`; `PUBLIC_URL`
+is the console's address, for the page.
 
 At `METRICS_LISTEN` are `/ready`, which waits for OpenFGA and the model, `/alive` and:
 
@@ -349,12 +353,13 @@ At `METRICS_LISTEN` are `/ready`, which waits until the login gives it a token, 
 minutes it asks for the app in `canary/` like a visitor would, without a login,
 with forged ones and signed in as a user of its own. With `CANARY_NO_ROLE_USER` and
 `CANARY_NO_ROLE_PASSWORD_FILE`, it also asks as someone who can sign in but has no
-role. It serves what it found as metrics:
+role, and with `CANARY_UNINVITED_USER` and `CANARY_UNINVITED_PASSWORD_FILE` as a viewer who
+isn't a guest of it; the app must be invite-only then. It serves what it found as metrics:
 
 | Metric | Is |
 |---|---|
 | `apps_canary_token_leak` | 1 if the app received any cookie but the probe's own, or an `Authorization` header |
-| `apps_canary_login_bypass` | 1 if the app answered without a login, answered someone without a role, or believed forged identity headers |
+| `apps_canary_login_bypass` | 1 if the app answered without a login, answered someone who may not open it, or believed forged identity headers |
 | `apps_canary_last_success_timestamp_seconds` | When everything was last as it should be. Alert on its age too: the other two keep their last known value |
 
 `/publisher import <directory>` moves the record and the files of a publisher

@@ -166,6 +166,9 @@ func probe(log *slog.Logger) error {
 	if cfg.NoRoleUser = os.Getenv("CANARY_NO_ROLE_USER"); cfg.NoRoleUser != "" { // once roles are enforced
 		cfg.NoRolePasswordFile = env("CANARY_NO_ROLE_PASSWORD_FILE")
 	}
+	if cfg.UninvitedUser = os.Getenv("CANARY_UNINVITED_USER"); cfg.UninvitedUser != "" { // once the canary app is invite-only
+		cfg.UninvitedPasswordFile = env("CANARY_UNINVITED_PASSWORD_FILE")
+	}
 	listen := env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
@@ -192,6 +195,7 @@ func probe(log *slog.Logger) error {
 func accessCheck(log *slog.Logger) error {
 	env, missing := settings()
 	cfg := access.Config{URL: env("OPENFGA_URL"), KeyFile: env("OPENFGA_KEY_FILE")}
+	domain, console := env("APPS_DOMAIN"), env("PUBLIC_URL")
 	listen, status := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
@@ -200,7 +204,7 @@ func accessCheck(log *slog.Logger) error {
 	defer stop()
 	c := access.New(cfg, log)
 	go c.Run(ctx)
-	s := check.Server(listen, check.Handler(c, log))
+	s := check.Server(listen, check.Handler(c, domain, console, log))
 	failed := make(chan error, 2)
 	go func() { failed <- s.ListenAndServe() }()
 	go func() { failed <- publisher.Server(status, check.Status(c)).ListenAndServe() }()
