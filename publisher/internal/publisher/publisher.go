@@ -19,6 +19,8 @@ import (
 	"sync/atomic"
 	"syscall"
 	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
 )
 
 type Config struct {
@@ -36,6 +38,10 @@ type Config struct {
 
 	LogsURL string // an OTLP collector for apps' logs, or empty
 
+	// Where people's roles are. Until R1 is live everywhere, it may be missing.
+	Access  *access.Config
+	Enforce bool // refuse whoever lacks the role. Nothing does yet: RO3 sets it from ACCESS
+
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
 }
@@ -49,6 +55,7 @@ type Publisher struct {
 	db     *sql.DB
 	locks  *sql.DB // connections that each hold a lock
 	worker *workerClient
+	access *access.Client // or nil
 
 	mu        sync.Mutex
 	receiving map[string]int // uploads to this copy at the same time, by user
@@ -80,6 +87,9 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	p := &Publisher{cfg: cfg, log: log, db: db, locks: locks, worker: newWorkerClient(&cfg),
 		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
 	p.workerUp.Store(-1)
+	if cfg.Access != nil {
+		p.access = access.New(*cfg.Access, log)
+	}
 	return p, nil
 }
 
@@ -174,13 +184,17 @@ func (p *Publisher) Seen(ctx context.Context, u User) error {
 	if err != nil && !errors.Is(err, sql.ErrNoRows) {
 		return err
 	}
+	message := ""
+	if err != nil {
+		message = p.firstVisit(ctx, u)
+	}
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
 		r, err := tx.ExecContext(ctx, `INSERT INTO users (id, name, first_seen) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, u.ID, u.Name, time.Now().Unix())
 		if err != nil {
 			return err
 		}
 		if n, _ := r.RowsAffected(); n == 1 {
-			return p.audit(ctx, tx, u, "", "user.first_signin", u.Name, u.Name+" signed in for the first time")
+			return p.audit(ctx, tx, u, "", "user.first_signin", u.Name, message)
 		}
 		_, err = tx.ExecContext(ctx, `UPDATE users SET name = $1 WHERE id = $2`, u.Name, u.ID)
 		return err

@@ -1,0 +1,116 @@
+// Package accesstest gives tests a real OpenFGA, with a store of their own, and
+// lets it fail.
+package accesstest
+
+import (
+	"crypto/rand"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
+)
+
+// Server stands in front of one of the OpenFGA servers of ../../../compose.test.yaml.
+type Server struct {
+	Config access.Config
+	fault  atomic.Pointer[string]
+	// Fails this many requests to an address that contains Path, then none.
+	Drop     atomic.Int64
+	DropPath atomic.Pointer[string]
+	Asked    atomic.Int64
+	Writes   atomic.Int64
+}
+
+const key = "test-key-1"
+
+// Failures are the ways in which an OpenFGA can fail.
+var Failures = []string{"stopped", "slow", "wrong key", "error", "nonsense", "empty answer", "redirect"}
+
+// New returns the first server, with an empty store name of the test's own.
+func New(t testing.TB) *Server {
+	return start(t, 0, "test-"+strings.ToLower(rand.Text()))
+}
+
+// Other returns the second server, with the same store.
+func (s *Server) Other(t testing.TB) *Server { return start(t, 1, s.Config.Store) }
+
+func start(t testing.TB, n int, store string) *Server {
+	t.Helper()
+	urls := strings.Split(os.Getenv("TEST_OPENFGA_URLS"), ",")
+	if len(urls) != 2 {
+		t.Fatal("TEST_OPENFGA_URLS doesn't have two addresses: see README.md")
+	}
+	to, err := url.Parse(urls[n])
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{}
+	s.Fail("")
+	s.DropPath.Store(new(string))
+	proxy := httputil.NewSingleHostReverseProxy(to)
+	proxy.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+	hs := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		s.Asked.Add(1)
+		if strings.HasSuffix(r.URL.Path, "/write") {
+			s.Writes.Add(1)
+		}
+		if strings.Contains(r.URL.Path, *s.DropPath.Load()) && s.Drop.Add(-1) >= 0 {
+			panic(http.ErrAbortHandler)
+		}
+		switch *s.fault.Load() {
+		case "stopped":
+			panic(http.ErrAbortHandler)
+		case "slow":
+			io.Copy(io.Discard, r.Body) // or the end of the connection isn't noticed
+			select {
+			case <-r.Context().Done():
+			case <-time.After(10 * time.Second):
+			}
+		case "wrong key":
+			r.Header.Set("Authorization", "Bearer something-else") // the server's own answer to that
+			proxy.ServeHTTP(rw, r)
+		case "error":
+			http.Error(rw, `{"code":"internal_error","message":"x"}`, http.StatusInternalServerError)
+		case "nonsense":
+			io.WriteString(rw, "<html>allowed: true</html>")
+		case "empty answer":
+			io.WriteString(rw, "{}")
+		case "redirect":
+			http.Redirect(rw, r, "http://127.0.0.1:1/", http.StatusTemporaryRedirect)
+		default:
+			proxy.ServeHTTP(rw, r)
+		}
+	}))
+	hs.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+	hs.Start()
+	t.Cleanup(hs.Close)
+	file := filepath.Join(t.TempDir(), "key")
+	if err := os.WriteFile(file, []byte(key+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	s.Config = access.Config{URL: hs.URL, KeyFile: file, Store: store}
+	return s
+}
+
+// Fail makes it fail in one of Failures, or no more with "".
+func (s *Server) Fail(how string) { s.fault.Store(&how) }
+
+// Client returns a client, for which the model is loaded.
+func (s *Server) Client(t testing.TB) *access.Client {
+	t.Helper()
+	c := access.New(s.Config, slog.New(slog.DiscardHandler))
+	if _, err := c.Init(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	return c
+}

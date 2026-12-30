@@ -15,6 +15,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
 	"github.com/Tuhis/apps-platform/publisher/internal/canary"
 	"github.com/Tuhis/apps-platform/publisher/internal/publisher"
 )
@@ -71,8 +72,14 @@ func admin(args []string) error {
 		path = "/rebuild-all"
 	case len(args) == 3 && args[0] == "admin" && (args[1] == "stop" || args[1] == "release" || args[1] == "delete"):
 		path = "/" + args[1] + "/" + url.PathEscape(args[2])
+	case len(args) == 2 && args[0] == "admin" && args[1] == "users":
+		method, path = http.MethodGet, "/users"
+	case len(args) == 2 && args[0] == "admin" && (args[1] == "access-init" || args[1] == "access-start"):
+		path = "/" + args[1]
+	case len(args) == 4 && args[0] == "admin" && args[1] == "role":
+		path = "/role/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
 	default:
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all")
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <user ID> creator|viewer|none | access-init | access-start")
 	}
 	req, err := http.NewRequest(method, "http://"+adminListen+path, nil)
 	if err != nil {
@@ -144,7 +151,10 @@ func run(log *slog.Logger) error {
 		NtfyURL: env("NTFY_URL"), NtfyTokenFile: env("NTFY_TOKEN_FILE"),
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
-	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
+	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/")             // optional
+	if url := strings.TrimSuffix(os.Getenv("OPENFGA_URL"), "/"); url != "" { // optional for now: docs/01-roles.md
+		cfg.Access = &access.Config{URL: url, KeyFile: env("OPENFGA_KEY_FILE")}
+	}
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
@@ -156,6 +166,7 @@ func run(log *slog.Logger) error {
 		return err
 	}
 	defer p.Close()
+	go p.WatchAccess(ctx)
 	led := make(chan struct{})
 	go func() {
 		defer close(led)

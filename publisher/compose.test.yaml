@@ -1,0 +1,39 @@
+# What the tests need: Postgres, and two OpenFGA servers that share a database
+# in it, as in production. See ../README.md. Renovate keeps the versions.
+#
+#   docker compose -f compose.test.yaml up -d --wait
+name: publisher-test
+services:
+  postgres:
+    image: postgres:18.1
+    command: [-c, fsync=off, -c, max_connections=500]
+    environment: {POSTGRES_PASSWORD: x}
+    ports: ["127.0.0.1:5433:5432"]
+    healthcheck:
+      # Over TCP: the image starts a first server on the socket only.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, postgres]
+      interval: 1s
+      retries: 60
+  openfga-migrate:
+    image: openfga/openfga:v1.23.1
+    command: [migrate]
+    environment: &openfga
+      OPENFGA_DATASTORE_ENGINE: postgres
+      OPENFGA_DATASTORE_URI: postgres://postgres:x@postgres:5432/postgres?search_path=public
+      OPENFGA_AUTHN_METHOD: preshared
+      OPENFGA_AUTHN_PRESHARED_KEYS: test-key-1,test-key-2
+      OPENFGA_LOG_LEVEL: warn
+    depends_on: {postgres: {condition: service_healthy}}
+  openfga-1: &server
+    image: openfga/openfga:v1.23.1
+    command: [run]
+    environment: *openfga
+    ports: ["127.0.0.1:8181:8080"]
+    depends_on: {openfga-migrate: {condition: service_completed_successfully}}
+    healthcheck:
+      test: [CMD, /usr/local/bin/grpc_health_probe, -addr=127.0.0.1:8081]
+      interval: 1s
+      retries: 60
+  openfga-2:
+    <<: *server
+    ports: ["127.0.0.1:8182:8080"]

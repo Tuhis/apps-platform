@@ -127,16 +127,27 @@ The operator's commands run in the publisher's container:
 /publisher admin release <app>
 /publisher admin delete <app>
 /publisher admin rebuild-all     # after losing the VM's disk
+
+/publisher admin users           # name, ID, role, first visit, apps
+/publisher admin role <id> creator    # or viewer, or none. The ID is the login's
+/publisher admin access-init     # loads the model into OpenFGA; can be repeated
+/publisher admin access-start    # a first role for everyone in the record
 ```
 
 `rebuild-all` deploys the live version of every app that the worker no longer
 has, one after another, and can be repeated. The apps' data and secrets were
 only on that disk: apps start empty, and it lists the secrets to set again.
 
+People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, with
+the model in `internal/access/model.json`. The last four commands need it. **Nothing
+asks for a role yet**: see R1 in [`ROADMAP.md`](ROADMAP.md).
+
 ```bash
-docker run -d --name publisher-test -e POSTGRES_PASSWORD=x -p 127.0.0.1:5433:5432 postgres:18.1 -c fsync=off -c max_connections=500
+cd publisher
+docker compose -f compose.test.yaml up -d --wait
 export TEST_DATABASE_URL=postgres://postgres:x@127.0.0.1:5433/postgres
-cd publisher && go test ./...
+export TEST_OPENFGA_URLS=http://127.0.0.1:8181,http://127.0.0.1:8182
+go test ./...
 ```
 
 ### The canary

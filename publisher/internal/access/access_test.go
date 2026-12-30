@@ -1,0 +1,334 @@
+package access_test
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"reflect"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/access/accesstest"
+)
+
+func TestRoles(t *testing.T) {
+	t.Parallel()
+	c := accesstest.New(t).Client(t)
+	for _, step := range []struct {
+		role          access.Role
+		publish, open bool
+	}{{access.None, false, false}, {access.Viewer, false, true}, {access.Creator, true, true}, {access.Creator, true, true}, {access.Viewer, false, true}, {access.None, false, false}, {access.None, false, false}} {
+		if err := c.SetRole(t.Context(), "anna", step.role); err != nil {
+			t.Fatal(step.role, err)
+		}
+		for q, want := range map[access.Question]bool{access.Publish: step.publish, access.OpenApps: step.open} {
+			if got, err := c.May(t.Context(), "anna", q); err != nil || got != want {
+				t.Fatalf("%s, %s: %v %v", step.role, q, got, err)
+			}
+			if got, err := c.May(t.Context(), "bob", q); err != nil || got {
+				t.Fatalf("someone else %s: %v %v", q, got, err)
+			}
+		}
+		all, err := c.Roles(t.Context())
+		want := map[string]access.Role{"anna": step.role}
+		if step.role == access.None {
+			want = map[string]access.Role{}
+		}
+		if err != nil || !reflect.DeepEqual(all, want) {
+			t.Fatal(all, err)
+		}
+	}
+	for _, id := range []string{"", "*", "a:b", "group:x#member", strings.Repeat("a", 65), "a b", "a\n"} {
+		if err := c.SetRole(t.Context(), id, access.Creator); err == nil {
+			t.Errorf("a role for %q", id)
+		}
+		if ok, err := c.May(t.Context(), id, access.OpenApps); err == nil || ok {
+			t.Errorf("an answer for %q", id)
+		}
+	}
+	if err := c.SetRole(t.Context(), "anna", "owner"); err == nil {
+		t.Error("a role that there isn't")
+	}
+}
+
+func TestManyRoles(t *testing.T) {
+	t.Parallel()
+	c := accesstest.New(t).Client(t)
+	for i := range 120 { // more than a page
+		if err := c.SetRole(t.Context(), fmt.Sprintf("id-%d", i), access.Viewer); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if all, err := c.Roles(t.Context()); err != nil || len(all) != 120 {
+		t.Fatal(len(all), err)
+	}
+}
+
+// A changed role counts from the next question, whichever server gets it.
+func TestNoOldAnswers(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	one, two := s.Client(t), access.New(s.Other(t).Config, slog.New(slog.DiscardHandler))
+	for i := range 300 {
+		role, want := access.Creator, true
+		if i%2 == 1 {
+			role, want = access.Viewer, false
+		}
+		writer, reader := one, two
+		if i%4 >= 2 {
+			writer, reader = two, one
+		}
+		if err := writer.SetRole(t.Context(), "anna", role); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := reader.May(t.Context(), "anna", access.Publish); err != nil || got != want {
+			t.Fatalf("change %d: %v %v", i, got, err)
+		}
+	}
+}
+
+func TestFailuresAreNoAnswer(t *testing.T) {
+	t.Parallel()
+	for _, how := range accesstest.Failures {
+		t.Run(how, func(t *testing.T) {
+			t.Parallel()
+			s := accesstest.New(t)
+			known := s.Client(t)
+			if err := known.SetRole(t.Context(), "anna", access.Creator); err != nil {
+				t.Fatal(err)
+			}
+			if ok, err := known.May(t.Context(), "anna", access.Publish); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+			s.Fail(how)
+			for name, c := range map[string]*access.Client{"knows the model": known, "doesn't yet": access.New(s.Config, slog.New(slog.DiscardHandler))} {
+				start := time.Now()
+				if ok, err := c.May(t.Context(), "anna", access.Publish); ok || err == nil {
+					t.Fatalf("%s: %v %v", name, ok, err)
+				}
+				if took := time.Since(start); took > 3*time.Second {
+					t.Fatalf("%s: took %v", name, took)
+				}
+				var m strings.Builder
+				c.WriteMetrics(&m, "x")
+				if !strings.Contains(m.String(), "x_openfga_up 0") || !strings.Contains(m.String(), `{answer="failed"} 1`) {
+					t.Fatal(m.String())
+				}
+			}
+			s.Fail("")
+			if ok, err := known.May(t.Context(), "anna", access.Publish); !ok || err != nil {
+				t.Fatal("after it came back:", ok, err)
+			}
+		})
+	}
+}
+
+func TestOneLostRequestIsRepeated(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := s.Client(t)
+	c.May(t.Context(), "anna", access.Publish)
+	s.Drop.Store(1)
+	if _, err := c.May(t.Context(), "anna", access.Publish); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWaitsForTheModel(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := access.New(s.Config, slog.New(slog.DiscardHandler))
+	s.Fail("stopped")
+	go c.Run(t.Context())
+	time.Sleep(100 * time.Millisecond)
+	if c.Ready() {
+		t.Fatal("ready without OpenFGA")
+	}
+	s.Fail("")
+	time.Sleep(1500 * time.Millisecond)
+	if c.Ready() {
+		t.Fatal("ready without the model")
+	}
+	s.Client(t)
+	for end := time.Now().Add(5 * time.Second); !c.Ready(); time.Sleep(10 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("not ready")
+		}
+	}
+	s.Fail("stopped")
+	c.May(t.Context(), "anna", access.Publish)
+	if !c.Ready() {
+		t.Fatal("no longer ready, so nobody would learn why they are refused")
+	}
+}
+
+// post sends a request to the server itself.
+func post(t *testing.T, s *accesstest.Server, path, body string) map[string]any {
+	t.Helper()
+	key, _ := os.ReadFile(s.Config.KeyFile)
+	method := http.MethodPost
+	if body == "" {
+		method = http.MethodGet
+	}
+	r, _ := http.NewRequest(method, s.Config.URL+path, strings.NewReader(body))
+	r.Header.Set("Authorization", "Bearer "+strings.TrimSpace(string(key)))
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode >= 300 {
+		t.Fatal(resp.Status, string(b))
+	}
+	var v map[string]any
+	json.Unmarshal(b, &v)
+	return v
+}
+
+func TestInit(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := access.New(s.Config, slog.New(slog.DiscardHandler))
+	first, err := c.Init(t.Context())
+	if err != nil || !strings.HasPrefix(first, "created the store. loaded the model: ") {
+		t.Fatal(first, err)
+	}
+	again, err := c.Init(t.Context())
+	if err != nil || again != "the model is there already: "+first[strings.LastIndex(first, " ")+1:] {
+		t.Fatal(again, err)
+	}
+	if err := c.SetRole(t.Context(), "anna", access.Viewer); err != nil {
+		t.Fatal(err)
+	}
+
+	// A later release's model, with groups. This release goes on with its own,
+	// also when it starts again, and the roles are the same ones.
+	store := post(t, s, "/stores?name="+s.Config.Store, "")["stores"].([]any)[0].(map[string]any)["id"].(string)
+	newer := `{"schema_version":"1.1","type_definitions":[{"type":"user"},
+		{"type":"group","relations":{"member":{"this":{}}},"metadata":{"relations":{"member":{"directly_related_user_types":[{"type":"user"}]}}}},
+		{"type":"platform","relations":{"creator":{"this":{}},"viewer":{"union":{"child":[{"this":{}},{"computedUserset":{"relation":"creator"}}]}},
+		"can_publish":{"computedUserset":{"relation":"viewer"}},"can_open_apps":{"computedUserset":{"relation":"viewer"}}},
+		"metadata":{"relations":{"creator":{"directly_related_user_types":[{"type":"user"}]},"viewer":{"directly_related_user_types":[{"type":"user"},{"type":"group","relation":"member"}]}}}}]}`
+	newID := post(t, s, "/stores/"+store+"/authorization-models", newer)["authorization_model_id"]
+	for name, c := range map[string]*access.Client{"running": c, "started again": access.New(s.Config, slog.New(slog.DiscardHandler))} {
+		if ok, err := c.May(t.Context(), "anna", access.Publish); ok || err != nil { // the newer one allows it
+			t.Fatal(name, ok, err)
+		}
+		if ok, err := c.May(t.Context(), "anna", access.OpenApps); !ok || err != nil {
+			t.Fatal(name, ok, err)
+		}
+	}
+	got := post(t, s, "/stores/"+store+"/check", fmt.Sprintf(`{"authorization_model_id":%q,"tuple_key":{"user":"user:anna","relation":"can_publish","object":"platform:apps"}}`, newID))
+	if got["allowed"] != true {
+		t.Fatal("the role is lost under the newer model", got)
+	}
+	if text, err := c.Init(t.Context()); err != nil || text != again {
+		t.Fatal(text, err)
+	}
+
+	// Which of two stores is ours can't be told, so neither is used.
+	post(t, s, "/stores", fmt.Sprintf(`{"name":%q}`, s.Config.Store))
+	if ok, err := access.New(s.Config, slog.New(slog.DiscardHandler)).May(t.Context(), "anna", access.OpenApps); ok || err == nil {
+		t.Fatal(ok, err)
+	}
+}
+
+// A database restored from before the model was loaded gets it again, with
+// another ID.
+func TestLooksAgainWhenTheModelIsGone(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	model, _ := os.ReadFile("model.json")
+	id := "old"
+	fake := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		switch {
+		case r.URL.Path == "/stores":
+			fmt.Fprintf(rw, `{"stores":[{"id":"s","name":%q}]}`, s.Config.Store)
+		case r.Method == http.MethodGet:
+			fmt.Fprintf(rw, `{"authorization_models":[{"id":%q,%s]}`, id, strings.TrimSpace(string(model))[1:])
+		case !strings.Contains(string(b), `"`+id+`"`): // as the real one answers
+			rw.WriteHeader(http.StatusBadRequest)
+			io.WriteString(rw, `{"code":"authorization_model_not_found","message":"Authorization Model 'old' not found"}`)
+		default:
+			io.WriteString(rw, `{"allowed":true}`)
+		}
+	}))
+	defer fake.Close()
+	s.Config.URL = fake.URL
+	c := access.New(s.Config, slog.New(slog.DiscardHandler))
+	if ok, err := c.May(t.Context(), "anna", access.OpenApps); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	id = "new"
+	if ok, err := c.May(t.Context(), "anna", access.OpenApps); ok || err == nil {
+		t.Fatal(ok, err)
+	}
+	if ok, err := c.May(t.Context(), "anna", access.OpenApps); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+}
+
+func TestACallerThatLeftIsNoFailure(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := s.Client(t)
+	c.May(t.Context(), "anna", access.OpenApps)
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if ok, err := c.May(ctx, "anna", access.OpenApps); ok || err == nil {
+		t.Fatal(ok, err)
+	}
+	var m strings.Builder
+	c.WriteMetrics(&m, "x")
+	if !strings.Contains(m.String(), "x_openfga_up 1") || !strings.Contains(m.String(), `{answer="failed"} 0`) {
+		t.Fatal(m.String())
+	}
+}
+
+// fake answers May's question with one text after another.
+func fake(t *testing.T, store string, answers ...string) string {
+	model, _ := os.ReadFile("model.json")
+	s := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/stores":
+			fmt.Fprintf(rw, `{"stores":[{"id":"s","name":%q}]}`, store)
+		case r.Method == http.MethodGet:
+			fmt.Fprintf(rw, `{"authorization_models":[{"id":"m",%s]}`, strings.TrimSpace(string(model))[1:])
+		default:
+			io.WriteString(rw, answers[0])
+			answers = answers[1:]
+		}
+	}))
+	t.Cleanup(s.Close)
+	return s.URL
+}
+
+func TestHalfOfABadAnswerIsForgotten(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	s.Config.URL = fake(t, s.Config.Store, `{"allowed":true,"allowed":"x"}`, `{}`)
+	if ok, err := access.New(s.Config, slog.New(slog.DiscardHandler)).May(t.Context(), "anna", access.OpenApps); ok || err == nil {
+		t.Fatal(ok, err)
+	}
+}
+
+func TestAModelForEveryoneIsNotOurs(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	model, _ := os.ReadFile("model.json")
+	open := strings.ReplaceAll(string(model), `"directly_related_user_types": [{"type": "user"}]`, `"directly_related_user_types": [{"type": "user", "wildcard": {}}]`)
+	store := post(t, s, "/stores", fmt.Sprintf(`{"name":%q}`, s.Config.Store))["id"].(string)
+	post(t, s, "/stores/"+store+"/authorization-models", open)
+	if text, err := access.New(s.Config, slog.New(slog.DiscardHandler)).Init(t.Context()); err != nil || !strings.HasPrefix(text, "loaded the model") {
+		t.Fatal(text, err)
+	}
+}
