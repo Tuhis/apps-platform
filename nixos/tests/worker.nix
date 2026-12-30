@@ -174,11 +174,14 @@ in
       def heard():
           return [json.loads(l) for l in client.succeed("cat /tmp/alarms").splitlines() if l.endswith("}")]
 
+      expected = 0
+
       def alarms():
-          return [l for l in heard() if "kind" in l]
+          return [l for l in heard() if "kind" in l][expected:]
 
       def alarm(kind, program, count=1):
-          """Waits for the alarms, and forgets them."""
+          """Waits for the alarms, which alarms() then leaves out."""
+          global expected
           for _ in range(30):
               if len(alarms()) >= count:
                   break
@@ -187,7 +190,7 @@ in
           all = alarms()
           print(json.dumps(all, indent=1))
           assert len(all) == count and all[0]["kind"] == kind and re.search(program, all[0]["program"]), all
-          client.succeed("grep -v kind /tmp/alarms > /tmp/quiet; cat /tmp/quiet > /tmp/alarms")
+          expected += count
 
       with subtest("a drill raises an alarm, so the silence later on means something"):
           client.wait_until_succeeds("grep -q cursor /tmp/alarms", timeout=30)
