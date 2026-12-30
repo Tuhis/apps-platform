@@ -3,6 +3,7 @@ package publisher
 import (
 	"archive/tar"
 	"bytes"
+	"cmp"
 	"compress/gzip"
 	"context"
 	"crypto/ecdsa"
@@ -42,16 +43,30 @@ import (
 type fakeWorker struct {
 	sync.Mutex
 	apps    map[string]*fakeApp
-	refuse  int  // the next sources get this status
-	drop    int  // the next sources are taken, and the connection closed
-	down    bool // every request fails
+	refuse  int    // the next sources get this status, and
+	says    string // this, if it isn't empty
+	drop    int    // the next sources are taken, and the connection closed
+	down    bool   // every request fails
 	release bool
 	// The next source gets a 409, but its version goes live.
 	conflict bool
 	busy     bool // every source gets a 409
 	logs     string
 	output   map[string][]logLine // "" is the journal
+
+	enforced []string // nil is a worker from before /v1/usage
+	report   string   // what it says instead of the truth
+	blind    bool     // it hasn't looked yet
+	owners   map[int64]OwnerLimits
+	noLimits int               // the status that requests to change limits get
+	told     []string          // those requests, and
+	queries  map[string]string // what came with the last deployment of an app
+	before   func(r *http.Request)
 }
+
+// looked is when the worker's next look is, and so the time of an event that
+// happens now.
+func looked() int64 { return time.Now().Unix()/15*15 + 15 }
 
 type fakeApp struct {
 	last, current int
@@ -60,10 +75,18 @@ type fakeApp struct {
 	secrets       map[string]string
 	data          []byte // a tar, sent in two halves
 	files         map[int]map[string]string
+
+	orders // as told
+	use    args
 }
 
 func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	f.Lock()
+	if before := f.before; before != nil {
+		f.Unlock()
+		before(r)
+		f.Lock()
+	}
 	defer f.Unlock()
 	if f.down {
 		panic(http.ErrAbortHandler)
@@ -77,6 +100,10 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		fmt.Sscan(r.URL.Query().Get("after"), &after)
 		lines, more := f.page("", after)
 		json.NewEncoder(rw).Encode(map[string]any{"lines": lines, "more": more})
+		return
+	}
+	if r.URL.Path == "/v1/usage" {
+		f.usage(rw)
 		return
 	}
 	parts := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1/apps"), "/")
@@ -107,8 +134,23 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		fail(404, "no such app")
 		return
 	}
+	if f.enforced == nil && what == "PUT limits" {
+		http.NotFound(rw, r)
+		return
+	}
 	switch what {
+	case "PUT limits":
+		b, _ := io.ReadAll(r.Body)
+		f.told = append(f.told, name+" "+string(b))
+		if f.noLimits != 0 {
+			fail(f.noLimits, "no such limits")
+			return
+		}
+		a.orders = orders{}
+		json.Unmarshal(b, &a.orders)
+		f.owners[a.Owner] = a.OwnerLimits
 	case "PUT deployments":
+		f.queries[name] = r.URL.RawQuery
 		if f.busy {
 			fail(409, "version 4 is still being deployed")
 			return
@@ -120,7 +162,7 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if f.refuse != 0 {
-			fail(f.refuse, "no thanks")
+			fail(f.refuse, cmp.Or(f.says, "no thanks"))
 			f.refuse = 0
 			return
 		}
@@ -134,9 +176,18 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.last, a.files[version] = version, files
+		if f.enforced != nil {
+			n := func(k string) (n int64) { fmt.Sscan(r.URL.Query().Get(k), &n); return n }
+			a.orders = orders{n("owner"), Limits{n("memory_mb"), n("milli_cpu"), n("data_mb")}, OwnerLimits{n("owner_memory_mb"), n("owner_disk_mb")}}
+			f.owners[a.Owner] = a.OwnerLimits
+		}
 		switch {
 		case strings.Contains(files["Dockerfile"], "bad"):
 			a.states[version] = "failed"
+			if strings.Contains(files["Dockerfile"], "greedy") {
+				events, _ := a.use["events"].([]Event)
+				a.use = args{"events": append(events, Event{looked(), "memory", 512})}
+			}
 		case strings.Contains(files["Dockerfile"], "slow"):
 			a.states[version] = "building"
 		default:
@@ -204,6 +255,39 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	default:
 		fail(500, "what is "+what)
 	}
+}
+
+func (f *fakeWorker) usage(rw http.ResponseWriter) {
+	if f.enforced == nil {
+		rw.WriteHeader(404)
+		return
+	}
+	if f.blind {
+		rw.WriteHeader(503)
+		io.WriteString(rw, `{"error":"the worker hasn't looked yet"}`)
+		return
+	}
+	if f.report != "" {
+		io.WriteString(rw, f.report)
+		return
+	}
+	or := func(n, d int64) int64 {
+		if n == 0 {
+			return d
+		}
+		return n
+	}
+	apps, owners := []args{}, []args{}
+	for name, a := range f.apps {
+		app := args{"name": name, "owner": a.Owner, "set": a.Limits, "limits": Limits{or(a.Limits.MemoryMB, 512), or(a.Limits.MilliCPU, 1000), or(a.Limits.DataMB, 1024)},
+			"memory": 31 << 20, "memory_peak": 88 << 20, "milli_cpu": 12, "held_back": 0.02, "io_wait": 0, "data": 3 << 19, "disk": 300 << 20, "crashed": false, "events": []Event{}}
+		maps.Copy(app, a.use)
+		apps = append(apps, app)
+	}
+	for n, o := range f.owners {
+		owners = append(owners, args{"owner": n, "set": o, "limits": OwnerLimits{or(o.MemoryMB, 2048), or(o.DiskMB, 30720)}, "memory": 31 << 20, "disk": 700 << 20})
+	}
+	json.NewEncoder(rw).Encode(args{"at": time.Now().Unix(), "enforced": f.enforced, "apps": apps, "owners": owners, "group": args{"memory": 1}})
 }
 
 // page is at most 1000 lines of what comes after a time.
@@ -292,7 +376,7 @@ func setupWith(t *testing.T, s *accesstest.Server) *env {
 	t.Helper()
 	dir := t.TempDir()
 	certs := makeCerts(t, dir)
-	f := &fakeWorker{apps: map[string]*fakeApp{}}
+	f := &fakeWorker{apps: map[string]*fakeApp{}, owners: map[int64]OwnerLimits{}, queries: map[string]string{}}
 	ws := httptest.NewUnstartedServer(f)
 	ws.TLS = certs
 	ws.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)

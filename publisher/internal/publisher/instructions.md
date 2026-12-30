@@ -26,6 +26,12 @@ If a tool here fails and the app isn't the cause, if these instructions turn out
 - There are no backups. If the data matters, suggest that the person downloads a copy now and then: download_data. Before each deployment, the app's data is copied, and it comes back if the new version doesn't start. A rollback changes only the code and keeps the data.
 - Ask before you delete an app.
 
+# Limits
+
+- Each app gets 512 MB of memory, one CPU core, 256 threads and 1 GB in /data, or what list_apps says. Only the operator can give more.
+- get_logs says which limits the app hit.
+- An app can be restarted at any time, so save to /data at once.
+
 # What an app must do
 
 - Have a Dockerfile at the top of the source. Any base image from a public registry works. Pin its version.
