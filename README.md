@@ -11,7 +11,9 @@ agents, each behind a shared login, without trusting the code they publish.
 | `canary/` | An app that tells the publisher's `canary-probe` what reached it | In use |
 | `plugin/` | The Claude Code plugin: a skill, app templates and the MCP server's address | In use |
 
-The Kubernetes manifests and the design are in a private repo.
+What is planned is in [`ROADMAP.md`](ROADMAP.md), and the design docs are in
+[`docs/`](docs/README.md). The Kubernetes manifests and the first version's design
+are in a private repo.
 
 **This repo is public, and the VM deploys itself from `main`.** So:
 

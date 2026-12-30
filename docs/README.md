@@ -1,0 +1,41 @@
+# Design docs
+
+One numbered doc per [`ROADMAP.md`](../ROADMAP.md) item: what was decided, what
+was rejected and why, and how we know that it is done. Status is in the roadmap,
+not here. How things work today is in the main [`README.md`](../README.md).
+
+| Doc | Item |
+|---|---|
+| None yet | The first version was designed in the private repo |
+
+## What a doc contains
+
+| Section | What it says |
+|---|---|
+| Header | Scope, what it builds on, and its chunk prefix |
+| Why | The problem, with evidence where there is some |
+| What "done" means | A table of goals, each with what verifies it |
+| Questions for the owner | `OD1`, `OD2`...: each with a recommendation, then the answer and its date |
+| Decisions | `D1`, `D2`...: each with its reason |
+| Considered and rejected | So that nobody proposes it again without new evidence |
+| Containment | What a hostile app could try with this change, which layer in the main README stops it, and which test shows that. If nothing changes for an app, say so |
+| Design | The parts, as far as the decisions don't already say it |
+| Chunks | A table of steps that can each be merged alone, each with acceptance criteria |
+| Out of scope | What was left out on purpose |
+
+Leave out a section that has nothing to say, except **What "done" means**,
+**Containment** and **Chunks**.
+
+## Conventions
+
+- **The number is the item's:** R7 is `07-short-slug.md`. Gaps are fine.
+- **Chunks have a two-letter prefix** that no other doc uses, such as `DV1`,
+  `DV2`. `AP` was the first version's.
+- **Every merge to `main` deploys**, so a chunk must leave the running system
+  working without the next one.
+- **Decisions are revised in place with a dated note**, not silently rewritten.
+- **These docs are public.** No secrets, internal addresses, hostnames or cluster
+  layout, and nothing quoted from the private repo. If a design needs a change
+  there, say what this side expects of it ("the proxy removes this header") and
+  design the rest there. A weakness that isn't fixed yet goes where
+  [`SECURITY.md`](../SECURITY.md) says.
