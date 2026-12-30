@@ -165,10 +165,14 @@ func (j *judge) look(e *auditEntry) *alarmLine {
 	born := j.proc.born(pid) // the numbers are used again
 	was := born != "" && j.gvisor[pid] == born
 	contained := containerRE.MatchString(j.proc.cgroup(pid))
-	// The script that starts gVisor turns into it, and then moves to the
-	// container. That can happen before the script's record gets here. So this
-	// comes after the two above.
-	if isGVisor(j.proc.program(pid)) {
+	shim := strings.HasPrefix(program(parent), "containerd-shim")
+	// It starts gVisor by a script, which is what bash runs then. Docker copies it
+	// under a name with random letters at the end.
+	script := shim && inStore(exe) && program(exe) == "bash" && scriptRE.MatchString(f["comm"])
+	// The script turns into gVisor, and then moves to the container. That can
+	// happen before the script's record gets here. So this comes after the two
+	// above. One that has ended has no program any more, but can have a cgroup.
+	if now := j.proc.program(pid); isGVisor(now) || script && now == "" {
 		was, contained = false, false
 	} else {
 		delete(j.gvisor, pid)
@@ -179,10 +183,7 @@ func (j *judge) look(e *auditEntry) *alarmLine {
 	case contained, was, isGVisor(parent):
 	case !inStore(exe) && !builder:
 	case parent != "" && !inStore(parent) && !builder:
-	// It starts gVisor by a script, which is what bash runs then. Docker copies it
-	// under a name with random letters at the end.
-	case strings.HasPrefix(program(parent), "containerd-shim") &&
-		!(program(exe) == "bash" && scriptRE.MatchString(f["comm"])) && !strings.HasPrefix(program(exe), "containerd-shim"):
+	case shim && !script && !strings.HasPrefix(program(exe), "containerd-shim"):
 	default:
 		return nil
 	}
