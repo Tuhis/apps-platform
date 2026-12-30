@@ -38,9 +38,7 @@ type Config struct {
 
 	LogsURL string // an OTLP collector for apps' logs, or empty
 
-	// Where people's roles are. Until R1 is live everywhere, it may be missing.
-	Access  *access.Config
-	Enforce bool // refuse whoever lacks the role. Nothing does yet: RO3 sets it from ACCESS
+	Access access.Config // where people's roles are
 
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
@@ -75,8 +73,8 @@ type Publisher struct {
 }
 
 func New(cfg Config, log *slog.Logger) (*Publisher, error) {
-	if cfg.Enforce && cfg.Access == nil {
-		return nil, errNoOpenFGA
+	if cfg.Access.URL == "" || cfg.Access.KeyFile == "" { // nobody could do anything
+		return nil, errors.New("OpenFGA isn't configured")
 	}
 	for _, d := range []string{"uploads", "sources"} {
 		if err := os.MkdirAll(filepath.Join(cfg.DataDir, d), 0o700); err != nil {
@@ -87,12 +85,9 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Publisher{cfg: cfg, log: log, db: db, locks: locks, worker: newWorkerClient(&cfg),
+	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, worker: newWorkerClient(&cfg),
 		receiving: map[string]int{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second}
 	p.workerUp.Store(-1)
-	if cfg.Access != nil {
-		p.access = access.New(*cfg.Access, log)
-	}
 	return p, nil
 }
 

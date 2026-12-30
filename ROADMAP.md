@@ -17,7 +17,7 @@ change on the private side".
 | # | Item | Status |
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
-| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | 🔧 being built since 2026-12-30: [`docs/01-roles.md`](docs/01-roles.md). RO1 to RO3 are done. Nobody is refused for a role yet |
+| R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 💡 proposed 2026-12-30 |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 💡 proposed 2026-12-30 |
 | R4 | [A new console](#r4--a-new-console) | 💡 proposed 2026-12-30 |
@@ -57,7 +57,7 @@ A new item takes the next free number and this shape:
 apps they have access to. A creator can also publish apps, and only creators can
 use the MCP server at all.
 
-**Why**: today everyone who is invited can do everything: open every app and
+**Why**: before, everyone who was invited could do everything: open every app and
 publish their own. Someone who only wants to use a friend's app shouldn't need
 the right to run code here.
 
@@ -72,10 +72,12 @@ side: OpenFGA, and the proxy's question.
 
 **Acceptance**: [RO1 to RO5](docs/01-roles.md#chunks).
 
-**Status**: 🔧 being built since 2026-12-30. RO1 to RO3 are done: OpenFGA
-and the access check run in production and answer rightly for each role, everyone with an
-account has a role, the proxy's order was proven in a copy, and the publisher has its own
-checks. Nothing asks yet. Next is RO4, which turns it on.
+**Status**: ✅ done 2026-12-30, from RO1 to RO5. In production a new account was refused
+everywhere, opened an app as a viewer, published as a creator, and as a viewer again its
+app still ran. Claude Code showed the reasons. With OpenFGA or the access check stopped,
+nobody got in, and both recovered within 10 seconds. The canary found the app that
+answered someone without a role, and its alert fired. Left of RO4's checks: how claude.ai
+shows a refusal, which needs a person at its screen.
 
 ## R2 — Who can open an app
 

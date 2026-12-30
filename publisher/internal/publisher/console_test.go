@@ -170,7 +170,7 @@ func TestNotificationsWaitForNtfy(t *testing.T) {
 	}
 	down = false
 	mu.Unlock()
-	want := "anna signed in for the first time https://console.example.com, anna published todo https://todo.apps.example.com"
+	want := "anna signed in for the first time, as a creator. ID id-anna https://console.example.com, anna published todo https://todo.apps.example.com"
 	for end := time.Now().Add(5 * time.Second); time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
 		mu.Lock()
 		n := len(got)

@@ -82,8 +82,8 @@ func admin(args []string) error {
 		path = "/" + args[1] + "/" + url.PathEscape(args[2])
 	case len(args) == 2 && args[0] == "admin" && args[1] == "users":
 		method, path = http.MethodGet, "/users"
-	case len(args) == 2 && args[0] == "admin" && (args[1] == "access-init" || args[1] == "access-start"):
-		path = "/" + args[1]
+	case len(args) == 2 && args[0] == "admin" && args[1] == "access-init":
+		path = "/access-init"
 	case len(args) == 2 && args[0] == "admin" && args[1] == "feedback":
 		method, path = http.MethodGet, "/feedback"
 	case len(args) == 3 && args[0] == "admin" && args[1] == "feedback-delete":
@@ -91,7 +91,7 @@ func admin(args []string) error {
 	case len(args) == 4 && args[0] == "admin" && args[1] == "role":
 		path = "/role/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
 	default:
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <user ID> creator|viewer|none | access-init | access-start | feedback | feedback-delete <note>")
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <user ID> creator|viewer|none | access-init | feedback | feedback-delete <note>")
 	}
 	req, err := http.NewRequest(method, "http://"+adminListen+path, nil)
 	if err != nil {
@@ -192,19 +192,10 @@ func run(log *slog.Logger) error {
 		Name:      env("NAME"),
 		PublicURL: env("PUBLIC_URL"), Issuer: env("ISSUER"), Scope: env("SCOPE"), AppsDomain: env("APPS_DOMAIN"), DataDir: env("DATA_DIR"), DatabaseURL: env("DATABASE_URL"),
 		NtfyURL: env("NTFY_URL"), NtfyTokenFile: env("NTFY_TOKEN_FILE"),
+		Access:    access.Config{URL: env("OPENFGA_URL"), KeyFile: env("OPENFGA_KEY_FILE")},
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
-	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/")             // optional
-	if url := strings.TrimSuffix(os.Getenv("OPENFGA_URL"), "/"); url != "" { // optional for now: docs/01-roles.md
-		cfg.Access = &access.Config{URL: url, KeyFile: env("OPENFGA_KEY_FILE")}
-	}
-	switch v := os.Getenv("ACCESS"); v {
-	case "", "off":
-	case "enforce":
-		cfg.Enforce = true
-	default:
-		return fmt.Errorf("ACCESS is off or enforce, not %q", v)
-	}
+	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err

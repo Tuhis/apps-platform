@@ -18,7 +18,7 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/access/accesstest"
 )
 
-// dave has no role. anna is a creator and bob a viewer, once enforced is called.
+// dave has no role. anna is a creator and bob a viewer, after enforced.
 var dave = as{"id-dave", "dave"}
 
 func (e *env) role(who as, r access.Role) {
@@ -31,9 +31,6 @@ func enforced(t *testing.T) (*env, *accesstest.Server) {
 	e, s := setupRoles(t)
 	e.role(anna, access.Creator)
 	e.role(bob, access.Viewer)
-	e.cfg.Enforce = true
-	e.start()
-	e.waitFor("the model", func() bool { e.p.may(t.Context(), User{ID: anna.id}, access.Publish, ""); return e.p.Ready() })
 	return e, s
 }
 
@@ -316,14 +313,6 @@ func TestReadyOnceItCanAsk(t *testing.T) {
 		return rw.Code
 	}
 	s.Fail("stopped")
-	e.cfg.Enforce = false
-	e.start()
-	if n := ready(e.p); n != 200 {
-		t.Fatal("off:", n)
-	}
-	e.must(dave, "list_apps", nil) // nothing is asked
-
-	e.cfg.Enforce = true
 	e.start()
 	go e.p.WatchAccess(t.Context())
 	time.Sleep(50 * time.Millisecond)
@@ -335,8 +324,8 @@ func TestReadyOnceItCanAsk(t *testing.T) {
 	e.waitFor("ready", func() bool { return ready(e.p) == 200 })
 
 	cfg := e.cfg
-	cfg.Access = nil
+	cfg.Access = access.Config{}
 	if _, err := New(cfg, slog.New(slog.DiscardHandler)); err == nil {
-		t.Fatal("enforces without anyone to ask")
+		t.Fatal("starts without anyone to ask")
 	}
 }
