@@ -232,10 +232,15 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 	switch {
 	case err == nil && c.Config.Labels["apps.runtime"] != w.cfg.RuntimeVersion:
 		// An update is for the apps that run already too.
+		secrets, err := w.secretValues(name)
+		if err != nil {
+			return err // it runs on as it is
+		}
 		w.log.Info("starting on the current runtime", "app", name)
 		if err := w.docker.stop(ctx, containerName(name)); err != nil {
 			w.log.Warn("stopping an app for the current runtime", "app", name, "err", err)
 		}
+		return w.startWith(ctx, a, a.Current, secrets)
 	case err == nil && c.State.Paused: // the worker died while copying its data
 		return w.docker.call(ctx, "POST", "/containers/"+containerName(name)+"/unpause", nil, nil)
 	case err == nil && c.State.Running && c.Config.Labels["apps.version"] == strconv.Itoa(a.Current):

@@ -310,6 +310,15 @@ func TestWithoutTheKey(t *testing.T) {
 	if s.docker.called("/stop") != stops {
 		t.Error("it was stopped without its key")
 	}
+	// Nor to run on a new runtime.
+	runtime := s.w.cfg.RuntimeVersion
+	s.w.cfg.RuntimeVersion = "new"
+	s.w.settleAll(t.Context())
+	if s.docker.called("/stop") != stops {
+		t.Error("it was stopped for an update without its key")
+	}
+	s.w.cfg.RuntimeVersion = runtime
+
 	os.Rename(s.w.cfg.SecretKeys+"-away", s.w.cfg.SecretKeys)
 	s.w.settleAll(t.Context())
 	if s.docker.called("/stop") != stops+1 || s.started() != n+1 {
