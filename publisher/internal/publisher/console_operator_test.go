@@ -1,0 +1,547 @@
+package publisher
+
+import (
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"reflect"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/access/accesstest"
+)
+
+// olga is an operator without a role.
+var olga = as{"id-olga", "olga"}
+
+func (a as) user() User { return User{ID: a.id, Name: a.name} }
+
+func operated(t *testing.T) (*env, *accesstest.Server) {
+	t.Helper()
+	e, s := enforced(t)
+	e.p.cfg.NewConsole = "everyone"
+	e.worker.enforced = append(today, "owner_memory", "disk")
+	for _, who := range []as{olga, dave} {
+		e.visit(who)
+	}
+	e.admin("POST", "/operator/id-olga/on")
+	return e, s
+}
+
+// send submits a form, and returns where that leads.
+func (e *env) send(who as, path string, form url.Values, h map[string]string) (status int, to, text string) {
+	e.t.Helper()
+	r, _ := http.NewRequest("POST", e.url+path, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	r.Header.Set("Sec-Fetch-Site", "same-origin")
+	for k, v := range h {
+		r.Header.Set(k, v)
+	}
+	resp, text := e.answer(who, r)
+	return resp.StatusCode, resp.Header.Get("Location"), text
+}
+
+func (e *env) answer(who http.RoundTripper, r *http.Request) (*http.Response, string) {
+	e.t.Helper()
+	resp, err := (&http.Client{Transport: who, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}).Do(r)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(resp.Body)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return resp, string(b)
+}
+
+// see opens a page as olga.
+func (e *env) see(path string, want ...string) string {
+	e.t.Helper()
+	status, text := e.browse(olga, "GET", path, nil, nil)
+	if status != 200 {
+		e.t.Fatalf("%s: %d %s", path, status, text)
+	}
+	text = plainText(text)
+	for _, w := range want {
+		if !strings.Contains(text, w) {
+			e.t.Fatalf("%s has no %q: %s", path, w, text)
+		}
+	}
+	return text
+}
+
+var tagRE = regexp.MustCompile(`<[^>]*>`)
+
+// plainText is what one reads on a page.
+func plainText(s string) string {
+	_, s, _ = strings.Cut(s, "<main")
+	return strings.Join(strings.Fields(strings.NewReplacer("&#39;", "'", "&#34;", `"`, "&amp;", "&", " ,", ",", " .", ".").Replace(tagRE.ReplaceAllString(s, " "))), " ")
+}
+
+func (e *env) news() []string {
+	if all := e.events(""); all != "" {
+		return strings.Split(all, "; ")
+	}
+	return nil
+}
+
+func operatorPatterns(e *env) (all []string) {
+	_, patterns := e.p.consoleRoutes()
+	for _, pattern := range patterns {
+		if strings.Contains(pattern, " /operator") {
+			all = append(all, fillIn.Replace(pattern))
+		}
+	}
+	return all
+}
+
+func TestOperatorsPagesAnswerAnOperator(t *testing.T) {
+	e, _ := operated(t)
+	e.publish(anna, "todo")
+	e.must(anna, "send_feedback", note("It failed."))
+	patterns := operatorPatterns(e)
+	if len(patterns) != 24 {
+		t.Fatal(len(patterns), patterns)
+	}
+	for _, pattern := range patterns {
+		method, path, _ := strings.Cut(pattern, " ")
+		if method != "GET" {
+			continue
+		}
+		resp, text := e.open(olga, "GET", path, nil)
+		if resp.StatusCode != 200 || !strings.Contains(text, `aria-label="Operator"`) || strings.Contains(text, "<script") || strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src") {
+			t.Errorf("%s: %d %s", path, resp.StatusCode, text)
+		}
+	}
+	// The third entry of the menu is for operators only.
+	entry := `href="/operator"`
+	e.admin("POST", "/operator/id-anna/on")
+	if _, text := e.open(anna, "GET", "/apps/nope", nil); !strings.Contains(text, entry) {
+		t.Fatal(text)
+	}
+	if _, text := e.open(bob, "GET", "/apps/nope", nil); strings.Contains(text, entry) {
+		t.Fatal(text)
+	}
+}
+
+// To everyone else, an address of the operator's pages is one that there isn't.
+func TestOperatorsPagesDontExistForOthers(t *testing.T) {
+	e, s := operated(t)
+	e.publish(anna, "todo")
+	type answer struct {
+		status int
+		header http.Header
+		text   string
+	}
+	ask := func(who http.RoundTripper, method, path string, h map[string]string) answer {
+		r, _ := http.NewRequest(method, e.url+path, nil)
+		r.Header.Set("Sec-Fetch-Site", "same-origin")
+		for k, v := range h {
+			r.Header.Set(k, v)
+		}
+		resp, text := e.answer(who, r)
+		resp.Header.Del("Date")
+		return answer{resp.StatusCode, resp.Header, text}
+	}
+	var addresses [][2]string
+	for _, pattern := range append(operatorPatterns(e), "GET /operator/", "GET /operator/nope", "GET /operator/apps/nope", "GET /operator/people/nope") {
+		_, path, _ := strings.Cut(pattern, " ")
+		for _, method := range []string{"GET", "HEAD", "POST", "PUT", "DELETE", "OPTIONS"} {
+			if a := [2]string{method, path}; !slices.Contains(addresses, a) {
+				addresses = append(addresses, a)
+			}
+		}
+	}
+	same := func(name string, who http.RoundTripper, status int, says string, h map[string]string, some int) {
+		t.Helper()
+		nope := map[string]answer{}
+		for i, a := range addresses {
+			if i%some != 0 {
+				continue
+			}
+			want, ok := nope[a[0]]
+			if !ok {
+				want = ask(who, a[0], "/no/such/address", h)
+				nope[a[0]] = want
+			}
+			got := ask(who, a[0], a[1], h)
+			if got.status != status || !reflect.DeepEqual(got, want) || a[0] != "HEAD" && !strings.Contains(got.text, says) {
+				t.Errorf("%s, %s %s: %+v, not %+v", name, a[0], a[1], got, want)
+			}
+		}
+	}
+	const nothing, noRole, later = "There is nothing at this address.", "you haven&#39;t been given access yet. Ask the person who invited you.", "Access can&#39;t be checked right now."
+	same("no login", http.DefaultTransport, 401, "sign in first", nil, 1)
+	same("a creator", anna, 404, nothing, nil, 1)
+	same("a viewer", bob, 404, nothing, nil, 1)
+	same("no role", dave, 403, noRole, nil, 1)
+	elsewhere := map[string]string{"Sec-Fetch-Site": "same-site"}
+	if got, want := ask(anna, "POST", "/operator/apps/todo/stop", elsewhere), ask(anna, "POST", "/no/such/address", elsewhere); got.status != 403 || !reflect.DeepEqual(got, want) {
+		t.Errorf("a form from an app: %+v, not %+v", got, want)
+	}
+
+	// Without the new console, as it always was.
+	e.p.cfg.NewConsole = "id-olga"
+	same("today's console", anna, 404, "404 page not found", nil, 1)
+	if got := ask(anna, "POST", "/connect", nil); got.status != 405 {
+		t.Error("today's answer to a wrong method:", got)
+	}
+	e.p.cfg.NewConsole = "id-anna"
+	same("an operator without it", olga, 404, "404 page not found", nil, 1)
+	e.p.cfg.NewConsole = "everyone"
+
+	s.Fail("error") // which is quick
+	for _, who := range []as{anna, bob, dave, olga} {
+		same("OpenFGA fails for "+who.name, who, 503, later, nil, 13)
+	}
+	s.Fail("")
+	if status, _ := e.browse(olga, "GET", "/operator", nil, nil); status != 200 {
+		t.Fatal("it stays away", status)
+	}
+	if len(e.audited("app.stopped")) != 0 || len(e.audited(roleChanged)) != 2 {
+		t.Fatal("someone else changed something")
+	}
+}
+
+func TestNoLongerAnOperatorAtOnce(t *testing.T) {
+	e, _ := operated(t)
+	is := func(who as, want int) {
+		t.Helper()
+		if status, _ := e.browse(who, "GET", "/operator", nil, nil); status != want {
+			t.Fatalf("%s: %d", who.name, status)
+		}
+	}
+	page := func(who as) string { return "/operator/people/" + who.id + "/operator" }
+	is(anna, 404)
+	if status, to, text := e.send(olga, page(anna), url.Values{"on": {"on"}, "typed": {"anna"}}, nil); status != 303 || to != "/operator/people/id-anna" {
+		t.Fatal(status, to, text)
+	}
+	is(anna, 200)
+	// A wrong name changes nothing.
+	for _, typed := range []string{"", "Olga", "anna", "olg"} {
+		if status, _, text := e.send(anna, page(olga), url.Values{"on": {"off"}, "typed": {typed}}, nil); status != 400 || !strings.Contains(text, "nothing is changed") || !strings.Contains(text, "<form method") {
+			t.Fatal(typed, status, text)
+		}
+	}
+	is(olga, 200)
+	if status, _, _ := e.send(anna, page(olga), url.Values{"on": {"off"}, "typed": {"olga"}}, nil); status != 303 {
+		t.Fatal(status)
+	}
+	is(olga, 403) // as she has no role either
+	if status, _, _ := e.send(olga, page(anna), url.Values{"on": {"off"}, "typed": {"anna"}}, nil); status != 403 {
+		t.Fatal("one who was removed still changes something", status)
+	}
+	is(anna, 200)
+	// The last one, by command and then by themselves.
+	e.admin("POST", "/operator/anna/off")
+	is(anna, 404)
+	e.admin("POST", "/operator/anna/on")
+	if status, to, _ := e.send(anna, page(anna), url.Values{"on": {"off"}, "typed": {anna.id}}, nil); status != 303 || to != "/" {
+		t.Fatal(status, to)
+	}
+	is(anna, 404)
+	want := []string{"operator: id-olga on", "id-olga: id-anna on", "id-anna: id-olga off", "operator: id-anna off", "operator: id-anna on", "id-anna: id-anna off"}
+	if got := e.audited(operatorChanged); !reflect.DeepEqual(got, want) {
+		t.Fatal(got)
+	}
+	if got := e.news(); !slices.Contains(got, "olga (id-olga) made anna (id-anna) an operator") || !slices.Contains(got, "anna (id-anna) took the operator's rights from olga (id-olga)") {
+		t.Fatalf("%q", got)
+	}
+}
+
+func TestAnOperatorWhoNeverVisitedIsOnPeople(t *testing.T) {
+	e, _ := operated(t)
+	never := "0b0b0b0b-0000-4000-8000-00000000000b"
+	e.admin("POST", "/operator/"+never+"/on")
+	e.see("/operator/people", "dave is waiting for a role.", "Never been here "+never+" No role, and an operator.")
+	if got := e.admin("GET", "/users"); !regexp.MustCompile(never + ` +none +never +0 +yes`).MatchString(got) {
+		t.Fatal(got)
+	}
+	// Olga has no role and is an operator, so she waits for none.
+	if e.role(dave, access.Viewer); !strings.Contains(e.see("/operator/people"), "Nobody is waiting for a role.") {
+		t.Fatal("somebody waits")
+	}
+}
+
+// Each change of the pages: what it does, whom the audit log names, and what
+// arrives on the phone.
+func TestEveryChangeIsRecordedAndTold(t *testing.T) {
+	e, _ := operated(t)
+	e.publish(anna, "todo")
+	e.publish(anna, "poll")
+	e.must(anna, "create_app", args{"name": "quiet"}) // nobody was told of it
+	e.must(anna, "send_feedback", note("It failed."))
+	e.worker.Lock()
+	e.worker.apps["orphan"] = &fakeApp{}
+	e.worker.Unlock()
+	never := "0b0b0b0b-0000-4000-8000-00000000000b"
+	memory := func(app string) (n int64) {
+		o, err := e.p.orders(t.Context(), app)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return o[app].Limits.MemoryMB
+	}
+	gone := func(app string) func() bool {
+		return func() bool { _, there := e.worker.apps[app]; return !there }
+	}
+	none := func() bool { return true }
+	for _, c := range []struct {
+		path        string
+		form        url.Values
+		event, says string
+		news        string
+		done        func() bool
+	}{
+		{"/operator/apps/todo/limits", url.Values{"memory": {" 1024 "}, "cpu": {""}, "data": {"2048"}}, "limits.changed", "memory=1024 data=2048", "changed the limits of todo: memory=1024 data=2048", func() bool { return memory("todo") == 1024 }},
+		{"/operator/apps/todo/limits", url.Values{"memory": {"700"}, "default": {"1"}}, "limits.changed", "default", "changed the limits of todo: default", func() bool { return memory("todo") == 0 }},
+		{"/operator/people/id-anna/limits", url.Values{"memory": {"3000"}}, "limits.changed", "id-anna: memory=3000", "changed the limits of anna (id-anna): memory=3000", func() bool { return e.worker.owners[e.number(anna)].MemoryMB == 3000 }},
+		{"/operator/people/id-anna/limits", url.Values{"default": {"1"}}, "limits.changed", "id-anna: default", "changed the limits of anna (id-anna): default", func() bool { return e.worker.owners[e.number(anna)].MemoryMB == 0 }},
+		{"/operator/apps/todo/stop", nil, "app.stopped", "", "stopped todo", func() bool { return e.worker.apps["todo"].stopped }},
+		{"/operator/apps/todo/release", nil, "app.released", "", "released todo", func() bool { return !e.worker.apps["todo"].stopped }},
+		{"/operator/people/id-dave/role", url.Values{"role": {"viewer"}}, "role.changed", "id-dave viewer", "made dave (id-dave) a viewer, was none", func() bool { return e.roles()["id-dave"] == access.Viewer }},
+		{"/operator/people/id-dave/role", url.Values{"role": {"none"}}, "role.changed", "id-dave none", "took the role from dave (id-dave), was viewer", func() bool { return e.roles()["id-dave"] == "" }},
+		{"/operator/people/" + never + "/role", url.Values{"role": {"creator"}}, "role.changed", never + " creator", "made " + never + " a creator, was none", func() bool { return e.roles()[never] == access.Creator }},
+		{"/operator/people/id-anna/operator", url.Values{"on": {"on"}, "typed": {" anna"}}, "operator.changed", "id-anna on", "made anna (id-anna) an operator", func() bool { return e.operates(anna) }},
+		{"/operator/people/id-anna/operator", url.Values{"on": {"off"}, "typed": {"id-anna"}}, "operator.changed", "id-anna off", "took the operator's rights from anna (id-anna)", func() bool { return !e.operates(anna) }},
+		{"/operator/notes/1/close", nil, "feedback.deleted", "note 1", "closed note 1", func() bool { return e.notes() == 0 }},
+		{"/operator/repairs/rebuild", nil, "rebuild.started", "run 1", "started a rebuild of all apps", none},
+		{"/operator/apps/poll/delete", url.Values{"typed": {"poll "}}, "app.deleted", "", "deleted poll as an operator", gone("poll")},
+		{"/operator/apps/quiet/delete", url.Values{"typed": {"quiet"}}, "app.deleted", "", "deleted quiet as an operator", gone("quiet")},
+		{"/operator/apps/orphan/delete", url.Values{"typed": {"orphan"}}, "app.deleted", "", "deleted orphan as an operator", gone("orphan")},
+	} {
+		if strings.HasSuffix(c.path, "/delete") {
+			e.waitFor("the rebuild", func() bool { s, err := e.p.lastRebuild(t.Context()); return err == nil && !s.ended.IsZero() })
+		}
+		log, news := e.audited(c.event), e.news()
+		// Not from an app, nor from elsewhere.
+		for _, h := range []map[string]string{{"Sec-Fetch-Site": "same-site"}, {"Sec-Fetch-Site": "cross-site"}, {"Sec-Fetch-Site": "", "Origin": "https://todo.apps.example.com"}} {
+			if status, _, _ := e.send(olga, c.path, c.form, h); status != 403 {
+				t.Errorf("%s from elsewhere: %d", c.path, status)
+			}
+		}
+		// Nor by looking.
+		if status, text := e.browse(olga, "GET", c.path, nil, nil); status != 200 || !strings.Contains(text, "<form method=\"post\"") {
+			t.Errorf("%s: %d", c.path, status)
+		}
+		if got := e.audited(c.event); !reflect.DeepEqual(got, log) || len(e.news()) != len(news) {
+			t.Fatalf("%s changed something already: %q", c.path, got)
+		}
+		status, to, text := e.send(olga, c.path, c.form, nil)
+		if status != 303 || !strings.HasPrefix(to, "/operator") {
+			t.Errorf("%s: %d %s %s", c.path, status, to, plainText(text))
+			continue
+		}
+		if status, text := e.browse(olga, "GET", to, nil, nil); status != 200 {
+			t.Errorf("%s leads to %s: %d %s", c.path, to, status, text)
+		}
+		if got := e.audited(c.event); !reflect.DeepEqual(got, append(log, "id-olga: "+c.says)) {
+			t.Errorf("%s: the audit log has %q", c.path, got)
+		}
+		if got := e.news(); !reflect.DeepEqual(got, append(news, "olga (id-olga) "+c.news)) {
+			t.Errorf("%s: %q", c.path, got[len(news):])
+		}
+		if !c.done() {
+			t.Errorf("%s did nothing", c.path)
+		}
+	}
+}
+
+func TestWhatThePagesRefuse(t *testing.T) {
+	e, _ := operated(t)
+	e.publish(anna, "todo")
+	e.must(anna, "create_app", args{"name": "slow"})
+	e.p.wait = 0
+	e.must(anna, "deploy", args{"app": "slow", "upload_id": e.upload(anna, "slow", "Dockerfile", "slow")})
+	e.worker.Lock()
+	e.worker.apps["orphan"] = &fakeApp{current: 1}
+	e.worker.Unlock()
+	news := len(e.news())
+	for _, c := range []struct {
+		path string
+		form url.Values
+		says string
+	}{
+		{"/operator/apps/todo/limits", url.Values{"memory": {"9000"}}, "at most 4096 MB of memory"}, // the worker's own refusal
+		{"/operator/apps/todo/limits", url.Values{"memory": {"a lot"}}, "Enter whole numbers"},
+		{"/operator/apps/todo/limits", url.Values{"memory": {"0"}}, "Enter whole numbers"},
+		{"/operator/apps/todo/limits", url.Values{}, "Nothing was entered"},
+		{"/operator/people/id-anna/limits", url.Values{"memory": {"9000"}}, "nothing is changed, as the worker refused"},
+		{"/operator/people/id-nobody/limits", url.Values{"memory": {"100"}}, "has signed in"},
+		{"/operator/apps/todo/delete", url.Values{}, "nothing is deleted"},
+		{"/operator/apps/todo/delete", url.Values{"typed": {"Todo"}}, "nothing is deleted"},
+		{"/operator/apps/todo/delete", url.Values{"typed": {"slow"}}, "nothing is deleted"},
+		{"/operator/apps/slow/delete", url.Values{"typed": {"slow"}}, "version 1 is still being deployed"},
+		{"/operator/apps/nope/stop", nil, "there is no app called"},
+		{"/operator/apps/orphan/stop", nil, "there is no app called"},
+		{"/operator/apps/orphan/limits", url.Values{"memory": {"100"}}, "there is no app called"},
+		{"/operator/people/id-anna/role", url.Values{"role": {"operator"}}, "the role must be"},
+		{"/operator/people/id-anna/role", url.Values{}, "Choose one"},
+		{"/operator/people/a:b/role", url.Values{"role": {"creator"}}, "isn't the ID of a login"},
+		{"/operator/people/id-anna/operator", url.Values{"typed": {"anna"}}, "didn't arrive whole"},
+		{"/operator/notes/7/close", nil, "there is no note 7"},
+		{"/operator/notes/0/close", nil, "a note's number is needed"},
+	} {
+		status, _, text := e.send(olga, c.path, c.form, nil)
+		if text = plainText(text); status != 400 || !strings.Contains(strings.ToLower(text), strings.ToLower(c.says)) {
+			t.Errorf("%s %v: %d, no %q in %s", c.path, c.form, status, c.says, text)
+		}
+	}
+	if e.worker.apps["todo"] == nil || len(e.news()) != news || len(e.audited("limits.changed")) != 0 {
+		t.Fatal("a refused change did something")
+	}
+	// One that only the app server knows can only be deleted.
+	if text := e.see("/operator/apps/orphan", "it can only be deleted", "Delete this app"); strings.Contains(text, "Stop orphan") || strings.Contains(text, "Limits") {
+		t.Fatal(text)
+	}
+	for _, page := range []string{"stop", "limits", "release"} {
+		if status, _ := e.browse(olga, "GET", "/operator/apps/orphan/"+page, nil, nil); status != 400 {
+			t.Error(page, status)
+		}
+	}
+	// The record holds it, even if the worker is away.
+	e.worker.Lock()
+	e.worker.down = true
+	e.worker.Unlock()
+	if status, _, text := e.send(olga, "/operator/apps/todo/stop", nil, nil); status != 400 || !strings.Contains(plainText(text), "but it may still run. This is tried again every half a minute") {
+		t.Fatal(status, plainText(text))
+	}
+	if status, _, text := e.send(olga, "/operator/apps/todo/limits", url.Values{"memory": {"700"}}, nil); status != 400 || !strings.Contains(plainText(text), "Nothing is changed, as the worker doesn't answer.") {
+		t.Fatal(status, plainText(text))
+	}
+	e.see("/operator", "The app server doesn’t answer.")
+	e.see("/operator/repairs", "The app server doesn’t answer.")
+	e.see("/operator/apps/todo", "Stopped by the operator", "Release it")
+	if status, _, text := e.send(olga, "/operator/repairs/rebuild", nil, nil); status != 400 || !strings.Contains(plainText(text), "The app server doesn't answer") {
+		t.Fatal(status, plainText(text))
+	}
+}
+
+func TestARoleGoesToTheIDOnThePage(t *testing.T) {
+	e, _ := operated(t)
+	// Two with the same name, one whose name is another's ID, and one who was never here.
+	never := "0b0b0b0b-0000-4000-8000-00000000000b"
+	for _, who := range []as{{"id-1", "carl"}, {"id-2", "carl"}, {"id-3", never}, {"id-4", "id-1"}} {
+		e.visit(who)
+	}
+	e.see("/operator/people/id-2/role", "carl id-2", "What may carl do?")
+	before := e.roles()
+	if status, _, text := e.send(olga, "/operator/people/id-2/role", url.Values{"role": {"creator"}}, nil); status != 303 {
+		t.Fatal(text)
+	}
+	before["id-2"] = access.Creator
+	if got := e.roles(); !reflect.DeepEqual(got, before) {
+		t.Fatal(got)
+	}
+	// The field for an ID leads to a page that says that nobody was here.
+	resp, _ := e.open(olga, "GET", "/operator/people?id=+"+never+"+", nil)
+	if to := resp.Header.Get("Location"); resp.StatusCode != 303 || to != "/operator/people/"+never {
+		t.Fatal(resp.StatusCode, to)
+	}
+	for _, path := range []string{"", "/role"} {
+		e.see("/operator/people/"+never+path, never, "Nobody with this ID has been here yet")
+	}
+	if status, _, text := e.send(olga, "/operator/people/"+never+"/role", url.Values{"role": {"viewer"}}, nil); status != 303 {
+		t.Fatal(text)
+	}
+	before[never] = access.Viewer
+	if got := e.roles(); !reflect.DeepEqual(got, before) {
+		t.Fatal(got)
+	}
+	for _, id := range []string{"", "*", "a b", "../x", "a%3Ab"} {
+		if status, _ := e.browse(olga, "GET", "/operator/people?id="+url.QueryEscape(id), nil, nil); status != 400 {
+			t.Errorf("%q: %d", id, status)
+		}
+	}
+	e.see("/operator/people/id-1/role", "With nothing, they can’t download copies of their apps’ data and source either.")
+}
+
+func TestHostileNamesAndNotesOnTheOperatorsPages(t *testing.T) {
+	e, _ := operated(t)
+	eve := as{"id-eve", `<script>alert(1)</script>"'><img src=x>`}
+	e.visit(eve)
+	e.role(eve, access.Creator)
+	e.publish(eve, "evil")
+	e.must(eve, "send_feedback", args{"kind": "error", "app": "evil", "text": `</blockquote><script>alert(2)</script> {{.}} javascript:alert(3)`})
+	e.worker.Lock()
+	e.worker.apps[`<b>"x"`+strings.Repeat("W", 200)] = &fakeApp{}
+	for i := range 60 {
+		e.worker.apps[fmt.Sprintf("many-%d", i)] = &fakeApp{}
+	}
+	e.worker.Unlock()
+	for path, want := range map[string]string{"/operator": "&lt;b&gt;", "/operator/apps/evil": "&lt;script&gt;", "/operator/apps/evil/stop": "&lt;script&gt;", "/operator/apps/evil/delete": "&lt;script&gt;",
+		"/operator/people": "&lt;script&gt;", "/operator/people/id-eve": "&lt;script&gt;", "/operator/people/id-eve/role": "&lt;script&gt;", "/operator/people/id-eve/operator": "&lt;script&gt;",
+		"/operator/notes": "&lt;/blockquote&gt;&lt;script&gt;", "/operator/notes/1/close": "&lt;/blockquote&gt;&lt;script&gt;", "/operator/repairs": "evil"} {
+		status, text := e.browse(olga, "GET", path, nil, nil)
+		if status != 200 || !strings.Contains(text, want) && path != "/operator/repairs" || strings.Contains(text, "<script") || strings.Contains(text, "<img") || strings.Contains(text, `<b>"x"`) {
+			t.Errorf("%s: %d %s", path, status, text)
+		}
+	}
+	if text := e.see("/operator"); strings.Count(text, "Manage") != 50 || !strings.Contains(text, "And 11 more.") { // evil, and 50 of 61 strangers, of which one has no link
+		t.Errorf("%d %s", strings.Count(text, "Manage"), text)
+	}
+}
+
+// No page of the operator's has what D20 keeps out.
+func TestThePagesKeepOthersThings(t *testing.T) {
+	e, _ := operated(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
+	value := "s3cret"
+	if err := e.p.SetSecret(t.Context(), anna.user(), "todo", "SPECIAL_KEY", &value); err != nil {
+		t.Fatal(err)
+	}
+	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "bad")}) // whose log says "no such file"
+	e.worker.logs = "a line of the log"
+	e.must(anna, "send_feedback", note("It failed."))
+	e.worker.Lock()
+	clear(e.worker.apps)
+	e.worker.Unlock()
+	if status, _, text := e.send(olga, "/operator/repairs/rebuild", nil, nil); status != 303 {
+		t.Fatal(text)
+	}
+	e.waitFor("the rebuild", func() bool { s, err := e.p.lastRebuild(t.Context()); return err == nil && !s.ended.IsZero() })
+	e.see("/operator/repairs", "One secret is lost. Its author has to set it again.")
+	for _, pattern := range operatorPatterns(e) {
+		method, path, _ := strings.Cut(pattern, " ")
+		if method != "GET" {
+			continue
+		}
+		_, text := e.browse(olga, "GET", path, nil, nil)
+		for _, never := range []string{"SPECIAL_KEY", "s3cret", "step 1", "no such file", "a line of the log", "/data\"", "/source", "/secrets", "/downloads"} {
+			if strings.Contains(text, never) {
+				t.Errorf("%s has %q", path, never)
+			}
+		}
+	}
+}
+
+func TestAppsPageOfTheOperator(t *testing.T) {
+	e, _ := operated(t)
+	e.see("/operator", "No apps yet.")
+	e.role(bob, access.Creator)
+	e.publish(anna, "todo")
+	e.publish(bob, "poll")
+	e.publish(bob, "quiz")
+	e.see("/operator", "Three apps from two people.", "poll Running, by bob Memory 31 of 512 MB")
+	e.admin("POST", "/stop/poll")
+	e.app("quiz", func(a *fakeApp) { a.use, a.stopped = args{"crashed": true}, true })
+	e.see("/operator", "Three apps from two people. Two are stopped.", "Stopped by the operator, by bob", "Stopped after crashes, by bob")
+	e.limits("todo", "", "data=5120")
+	text := e.see("/operator/apps/todo", "Running, version 1, by anna", "Memory Everyone’s default Uses 31 MB, at most 88 MB in the last hour. 512 MB", "5120 MB")
+	if want := "Data Set by an operator, " + time.Now().UTC().Format("2 Jan 2006"); !strings.Contains(text, want) {
+		t.Fatal(text)
+	}
+	// What an earlier app of that name had doesn't count.
+	e.admin("POST", "/delete/todo")
+	e.publish(anna, "todo")
+	if text := e.see("/operator/apps/todo"); strings.Contains(text, "Set by an operator") {
+		t.Fatal(text)
+	}
+}

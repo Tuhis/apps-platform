@@ -13,15 +13,36 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/check"
 )
 
+// operator is who sent a command. In the pages it is the person.
 var operator = User{ID: "operator", Name: "the operator"}
+
+// news is what the operator's phone is told about a change on the operator's
+// pages (docs/04-new-console.md, D19). Who sent a command knows what they did.
+func news(by User, format string, args ...any) string {
+	if by == operator {
+		return ""
+	}
+	return called(by.Name, by.ID) + " " + fmt.Sprintf(format, args...)
+}
+
+// halfDone is a change that didn't get through, or not everywhere. A command
+// shows all of it, and a page not the cause, which may be about our network.
+type halfDone struct {
+	text  string
+	again string // how to repeat it, for who sent a command
+	err   error
+}
+
+func (e *halfDone) Error() string { return e.text + e.again + ": " + e.err.Error() }
+func (e *halfDone) Unwrap() error { return e.err }
 
 // AdminHandler is for the operator, who reaches it with a command in the pod
 // (`publisher admin`). It has no login, so it must listen on loopback only.
 func (p *Publisher) AdminHandler() http.Handler {
 	mux := http.NewServeMux()
-	handle := func(pattern string, f func(ctx context.Context, app string) error) {
+	handle := func(pattern string, f func(ctx context.Context, by User, app string) error) {
 		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
-			if err := f(context.WithoutCancel(r.Context()), r.PathValue("app")); err != nil {
+			if err := f(context.WithoutCancel(r.Context()), operator, r.PathValue("app")); err != nil {
 				http.Error(rw, err.Error(), http.StatusBadRequest)
 				return
 			}
@@ -79,30 +100,30 @@ func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 
 // AdminStop stops an app until AdminRelease. The record comes first, so that
 // it holds even if the worker is away: Watch stops what should be stopped.
-func (p *Publisher) AdminStop(ctx context.Context, app string) error {
-	if err := p.setStopped(ctx, app, true); err != nil {
+func (p *Publisher) AdminStop(ctx context.Context, by User, app string) error {
+	if err := p.setStopped(ctx, by, app, true); err != nil {
 		return err
 	}
 	if err := p.worker.stop(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
-		return fmt.Errorf("the author can't change %s any more, but it may still run. This is tried again every half a minute: %w", app, err)
+		return &halfDone{text: "the author can't change " + app + " any more, but it may still run. This is tried again every half a minute", err: err}
 	}
 	return nil
 }
 
-func (p *Publisher) AdminRelease(ctx context.Context, app string) error {
-	if err := p.setStopped(ctx, app, false); err != nil {
+func (p *Publisher) AdminRelease(ctx context.Context, by User, app string) error {
+	if err := p.setStopped(ctx, by, app, false); err != nil {
 		return err
 	}
 	if err := p.worker.start(ctx, app); err != nil {
-		return fmt.Errorf("the author can change %s again, but it didn't start: %w", app, err)
+		return &halfDone{text: "the author can change " + app + " again, but it didn't start", err: err}
 	}
 	return nil
 }
 
-func (p *Publisher) setStopped(ctx context.Context, app string, stopped bool) error {
-	event := "app.released"
+func (p *Publisher) setStopped(ctx context.Context, by User, app string, stopped bool) error {
+	event, message := "app.released", news(by, "released %s", app)
 	if stopped {
-		event = "app.stopped"
+		event, message = "app.stopped", news(by, "stopped %s", app)
 	}
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
 		r, err := tx.ExecContext(ctx, `UPDATE apps SET stopped = $1 WHERE name = $2 AND deleted IS NULL`, stopped, app)
@@ -112,12 +133,12 @@ func (p *Publisher) setStopped(ctx context.Context, app string, stopped bool) er
 		if n, _ := r.RowsAffected(); n == 0 {
 			return refuse("there is no app called %q", app)
 		}
-		return p.audit(ctx, tx, operator, app, event, "", "")
+		return p.audit(ctx, tx, by, app, event, "", message)
 	})
 }
 
 // AdminDelete also deletes an app that only the worker knows.
-func (p *Publisher) AdminDelete(ctx context.Context, app string) error {
+func (p *Publisher) AdminDelete(ctx context.Context, by User, app string) error {
 	if !appRE.MatchString(app) {
 		return refuse("bad app name")
 	}
@@ -131,7 +152,7 @@ func (p *Publisher) AdminDelete(ctx context.Context, app string) error {
 	} else if n != 0 {
 		return refuse("version %d is still being deployed", n)
 	}
-	return p.remove(ctx, operator, app, "")
+	return p.remove(ctx, by, app, news(by, "deleted %s as an operator", app), true)
 }
 
 // Watch asks the worker for its apps twice a minute, for the metrics and to

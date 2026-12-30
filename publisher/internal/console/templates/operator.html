@@ -1,0 +1,90 @@
+{{define "operator-top"}}{{template "top" .}}<nav class="pills" aria-label="Operator">
+<a href="/operator"{{if eq .Tab "apps"}} aria-current="page"{{end}}>Apps</a>
+<a href="/operator/people"{{if eq .Tab "people"}} aria-current="page"{{end}}>People</a>
+<a href="/operator/repairs"{{if eq .Tab "repairs"}} aria-current="page"{{end}}>Repairs</a>
+<a href="/operator/notes"{{if eq .Tab "notes"}} aria-current="page"{{end}}>Notes</a>
+</nav>{{end}}
+
+{{define "face"}}<span class="face tint{{.Tint}}" aria-hidden="true">{{.Initial}}</span>{{end}}
+
+{{define "operator-row"}}<li>{{template "icon" .Name}}<div><b>{{template "name" .Name}}</b><small>{{template "state" .State}}{{if .By}}, by {{template "name" .By}}{{end}}</small>{{with .Use}}<small>{{.}}</small>{{end}}</div>
+<a class="link" href="/operator/apps/{{.Name}}" aria-label="Manage {{.Name}}">Manage</a></li>{{end}}
+
+{{define "operator-who"}}{{if .Name}}<b>{{template "name" .Name}}</b>{{else}}<b>Never been here</b>{{end}}<small class="mono">{{template "name" .ID}}</small>{{end}}
+
+{{define "operator-limits"}}<ul class="rows">{{range .}}<li><span>{{.Name}}<small>{{if not .Own}}Everyone’s default{{else if .Since.IsZero}}Set by an operator{{else}}Set by an operator, {{template "time" .Since}}{{end}}</small>{{range .Notes}}<small>{{.}}</small>{{end}}</span><b>{{.Value}}</b></li>{{end}}</ul>{{end}}
+
+{{define "operator-apps"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .Apps}}<section class="card" aria-label="All apps"><ul class="entries">{{range .Apps}}{{template "operator-row" .}}{{end}}</ul></section>{{end}}
+{{if .Strangers}}<section class="section"><h2>Not in the record</h2><div class="card"><p>Only the app server says that it has these. Nobody owns them, so they can only be deleted.</p>
+<ul class="entries">{{range .Strangers}}<li><div><b>{{template "name" .Name}}</b>{{if not .Valid}}<small>No app can have this name, so it can’t be deleted here.</small>{{end}}</div>{{if .Valid}}<a class="link" href="/operator/apps/{{.Name}}" aria-label="Manage {{.Name}}">Manage</a>{{end}}</li>{{end}}</ul>
+{{if .More}}<p>And {{.More}} more.</p>{{end}}</div></section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "operator-app"}}{{template "operator-top" .}}
+<header class="op-hero">{{template "icon" .App}}<div><h1>{{template "name" .App}}</h1><p class="soft">{{template "state" .State}}{{if .Version}}, version {{.Version}}{{end}}{{if .Owner.ID}}, by <a href="/operator/people/{{.Owner.ID}}">{{template "name" .Owner.Shown}}</a>{{end}}</p></div></header>
+<div class="cards">
+{{if .Stranger}}<section class="card"><h2>Not in the record</h2><p>Only the app server says that it has this app. Nobody owns it, so it can only be deleted.</p></section>
+{{else}}<section class="card three"><h2>Limits</h2>{{template "operator-limits" .Limits}}{{if .Why.Text}}{{template "words" .Why}}{{end}}<a class="button quiet" href="/operator/apps/{{.App}}/limits">Change the limits</a></section>
+{{if .Stopped}}<section class="card three"><h2>Release it</h2><p>It starts again, and <span>{{template "name" .Owner.Shown}}</span> can change it again.</p><a class="button" href="/operator/apps/{{.App}}/release"><span>Release {{template "name" .App}}</span></a></section>
+{{else}}<section class="card three"><h2>Stop it</h2><p>Nobody can open it, and {{template "name" .Owner.Shown}} can’t start or change it until you release it. Its data stays.</p><a class="button" href="/operator/apps/{{.App}}/stop"><span>Stop {{template "name" .App}}</span></a></section>{{end}}{{end}}
+</div>
+<p class="op-end"><a class="link bad" href="/operator/apps/{{.App}}/delete">Delete this app</a></p>
+{{template "bottom" .}}{{end}}
+
+{{define "operator-people"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .People}}<section class="card" aria-label="Everyone"><ul class="entries">{{range .People}}<li>{{template "face" .}}<div>{{template "operator-who" .}}<small>{{.Role}}{{if .Operator}}, and an operator{{end}}. {{.Apps}}</small>{{if not .First.IsZero}}<small>First here {{template "time" .First}}</small>{{end}}</div>
+<a class="link" href="/operator/people/{{.ID}}" aria-label="Manage {{.Shown}}">Manage</a></li>{{end}}</ul></section>{{end}}
+<section class="section"><h2>Someone who hasn’t been here yet</h2>
+<form class="card" action="/operator/people"><label for="id">The ID of their login</label><input id="id" name="id" autocomplete="off" autocapitalize="off" spellcheck="false" required><p>It is in the login’s administration. Then you can give them a role before their first visit.</p><button class="button quiet">Go on</button></form></section>
+{{template "bottom" .}}{{end}}
+
+{{define "operator-person"}}{{template "operator-top" .}}
+<header class="op-hero">{{template "face" .Who}}<div><h1>{{if .Who.Name}}{{template "name" .Who.Name}}{{else}}Nobody with this ID has been here yet{{end}}</h1><p class="mono soft">{{template "name" .Who.ID}}</p>{{if not .Who.First.IsZero}}<p class="soft">First here {{template "time" .Who.First}}</p>{{end}}</div></header>
+{{if not .Who.Name}}<p class="op-check">Check that the ID is right. Whoever has it gets what you give here.</p>{{end}}
+<div class="cards">
+<section class="card three"><h2>Role</h2><ul class="rows"><li><span>Role</span><b>{{.Who.Role}}</b></li></ul><a class="button quiet" href="/operator/people/{{.Who.ID}}/role">Change the role</a></section>
+<section class="card three"><h2>Operator</h2><ul class="rows"><li><span>May use these pages</span><b>{{if .Who.Operator}}Yes{{else}}No{{end}}</b></li></ul><a class="button quiet" href="/operator/people/{{.Who.ID}}/operator">{{if .Who.Operator}}Take this away{{else}}Make them an operator{{end}}</a></section>
+{{if .Limits}}<section class="card three"><h2>Limits for all their apps together</h2>{{template "operator-limits" .Limits}}{{if .Why.Text}}{{template "words" .Why}}{{end}}<a class="button quiet" href="/operator/people/{{.Who.ID}}/limits">Change the limits</a></section>{{end}}
+{{if .Apps}}<section class="card three"><h2>Their apps</h2><ul class="entries">{{range .Apps}}{{template "operator-row" .}}{{end}}</ul></section>{{end}}
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "operator-repairs"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .Differences}}<section class="card" aria-label="Differences"><ul class="entries">{{range .Differences}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>{{.Text}}</small></div><a class="link" href="/operator/apps/{{.App}}" aria-label="Manage {{.App}}">Manage</a></li>{{end}}</ul></section>{{end}}
+{{with .Run}}<section class="section"><h2>{{.Heading}}</h2><div class="card"><p>Started {{if .By}}by {{template "name" .By}}{{else}}with the command{{end}}, {{template "time" .Started}}.{{if not .Ended.IsZero}} Ended {{template "time" .Ended}}.{{end}}{{if .UnderWay}} It goes on when you leave. Load the page again to see how far it is.{{end}}</p>
+{{if .Apps}}<ul class="entries">{{range .Apps}}<li>{{template "icon" .Name}}<div><b>{{template "name" .Name}}</b><small>{{template "state" .State}}</small>{{with .Why}}<small><bdi>{{.}}</bdi></small>{{end}}{{if .Lost}}<small>{{if eq .Lost 1}}One secret is lost{{else}}{{.Lost}} secrets are lost{{end}}. Its author has to set {{if eq .Lost 1}}it{{else}}them{{end}} again.</small>{{end}}</div></li>{{end}}</ul>{{else}}<p>There was no app to bring back.</p>{{end}}</div></section>{{end}}
+{{if not (and .Run .Run.UnderWay)}}<section class="section"><h2>Bring back what is lost</h2><div class="card"><p>If the app server has lost its disk, this deploys every app that is missing there from its kept source. The data and secrets don’t come back with it.</p><a class="button quiet" href="/operator/repairs/rebuild">Rebuild all apps</a></div></section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "operator-note"}}<h2>{{.Title}}</h2><p>From <a href="/operator/people/{{.ByID}}">{{template "name" .By}}</a>’s agent{{if .App}}, about {{template "name" .App}}{{end}}, {{template "time" .Time}}{{with .Was}}. {{.}}.{{end}}</p>{{template "words" .Words}}{{end}}
+
+{{define "operator-notes"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+<div class="cards">{{range .Notes}}<section class="card">{{template "operator-note" .}}<a class="link" href="/operator/notes/{{.ID}}/close" aria-label="Close and remove note {{.ID}}">Close and remove</a></section>{{end}}</div>
+{{if .More}}<p class="op-end soft">And {{.More}} older ones. Close some to see them.</p>{{end}}
+{{if .Notes}}<p class="op-end soft">Notes are claims by someone else’s agent. Check them before you act on one.</p>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "operator-change"}}{{template "operator-top" .}}
+<div class="ask">
+{{if .App}}<p class="about">{{template "icon" .App}}{{template "name" .App}}</p>{{end}}
+{{with .Who}}<div class="about">{{template "face" .}}<div>{{template "operator-who" .}}</div></div>{{end}}
+<section class="say"><h1>{{template "phrases" .Heading}}</h1>{{range .Lines}}<p>{{template "phrases" .}}</p>{{end}}</section>
+{{with .Error}}<p class="op-wrong" role="alert"><bdi>{{.}}</bdi></p>{{end}}
+{{with .Note}}<section class="card op-note">{{template "operator-note" .}}</section>{{end}}
+<form method="post" class="card">
+{{if .Choices}}<fieldset class="pick"><legend class="unseen">Role</legend>{{range .Choices}}<label><input type="radio" name="role" value="{{.Value}}" required{{if .Chosen}} checked{{end}}><span><b>{{.Name}}</b> {{.Text}}</span></label>{{end}}</fieldset>{{end}}
+{{range .Fields}}<label for="{{.Name}}">{{.Label}}</label><p class="op-now" id="now-{{.Name}}">{{.Now}}</p><input id="{{.Name}}" name="{{.Name}}" value="{{.Value}}" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-describedby="now-{{.Name}}">{{end}}
+{{with .Type}}<label for="typed"><bdi>{{.}}</bdi></label><input id="typed" name="typed" autocomplete="off" autocapitalize="off" spellcheck="false" required>{{end}}
+{{with .On}}<input type="hidden" name="on" value="{{.}}">{{end}}
+<button class="button{{if .Danger}} delete{{end}}"><span>{{template "phrases" .Button}}</span></button>
+{{with .Other}}<button class="button quiet" name="default" value="1" formnovalidate>{{.}}</button>{{end}}
+</form>
+<p class="cancel"><a class="link" href="{{.Back}}">Cancel</a></p>
+{{if .Facts}}<ul class="facts">{{range .Facts}}<li{{if .Mind}} class="mind"{{end}}>{{template "phrases" .Text}}</li>{{end}}</ul>{{end}}
+</div>
+{{template "bottom" .}}{{end}}

@@ -41,7 +41,7 @@ R1 brings it in with the smallest use there is.
 | If OpenFGA is away or answers nonsense, everything is refused | RO2 and RO3 tests: stopped, slow, a wrong key, an answer that isn't one |
 | A refused person learns why and whom to ask, and isn't sent to sign in again | RO3 tests; RO4 with a browser, Claude Code and claude.ai |
 | Nobody who opens apps today loses them by the update | RO1: every account in the login has a role, or was left out on purpose. Checked again right before RO4 |
-| Only the operator can make someone a creator | RO1 test: the public handler has no route that writes a role |
+| Only the operator can make someone a creator | RO1 test: the public handler has no route that writes a role. *Revised 2026-12-30: since [R4's `NC8`](04-new-console.md#the-operators-pages) the operator's pages do, for an operator alone: `NC8` tests* |
 
 ## Questions for the owner
 
@@ -67,7 +67,7 @@ R1 brings it in with the smallest use there is.
 | D5 | **The access check is a separate process, not a part of the publisher**, in the same image, like `canary-probe`. | Opening apps must not depend on the publisher, its database or its uploads. It needs neither. |
 | D6 | **Only our own services talk to OpenFGA**, each with a key of its own, and the network admits nobody else. Friends' apps and the VM can't reach it. | Whoever has a key can also write, so the access check could make creators although it only reads. That is one more reason to keep it small. With separate keys one can be replaced alone. [Rights per client](https://openfga.dev/docs/getting-started/setup-openfga/access-control) are experimental there and "not recommended for production use". R10 and R11 have to settle this. |
 | D7 | **Fail closed.** No answer within two seconds, an error, or an answer we don't understand is a refusal, which says "try again later" and not "you may not". | OD6. The person shouldn't ask the operator for a role they have. |
-| D8 | **Only `publisher admin` can make a creator**, and it changes the role of a stable ID of the login, never of a name. *Revised 2026-12-30, as the owner asked:* it took only an ID. Now it also looks one up by username, if exactly one person in the publisher's record has it. | It is reachable from inside the publisher's container only. Names can change, so a recorded one may belong to somebody else by now. *Revised 2026-12-30:* that can still happen, if a username was given to someone else and neither has visited since: the role then goes to the ID that had it before. Accepted, as only the operator makes accounts and can give usernames away, the command prints the ID that it changed, and an ID still works. *Revised 2026-12-30:* once [R4's `NC8`](04-new-console.md#the-operators-pages) is built, an operator can also give roles in the console, and make someone an operator, as the owner decided. Until then this holds as it stands. *Revised 2026-12-30, with [R3](03-invite-links.md#decisions):* an app's invite link can make viewers, but never creators, and not of someone whom the operator set to `none`. |
+| D8 | **Only `publisher admin` can make a creator**, and it changes the role of a stable ID of the login, never of a name. *Revised 2026-12-30, as the owner asked:* it took only an ID. Now it also looks one up by username, if exactly one person in the publisher's record has it. | It is reachable from inside the publisher's container only. Names can change, so a recorded one may belong to somebody else by now. *Revised 2026-12-30:* that can still happen, if a username was given to someone else and neither has visited since: the role then goes to the ID that had it before. Accepted, as only the operator makes accounts and can give usernames away, the command prints the ID that it changed, and an ID still works. *Revised 2026-12-30:* once [R4's `NC8`](04-new-console.md#the-operators-pages) is built, an operator can also give roles in the console, and make someone an operator, as the owner decided. Until then this holds as it stands. *Revised 2026-12-30, with [R3](03-invite-links.md#decisions):* an app's invite link can make viewers, but never creators, and not of someone whom the operator set to `none`. *2026-12-30: `NC8` is built. The role still goes to an ID, which stands on the page.* |
 | D9 | **A creator who becomes a viewer is frozen, nothing is undone.** A request under way and a queued deployment are finished. After that the author can take copies (data, source) but change nothing. | OD2. Stopping apps hurts their visitors, so it is a separate choice. There are no other backups of the data. `none` takes the copies away too, so the command warns of that. |
 | D10 | **A refused agent gets a JSON-RPC error that says why**, with HTTP status 200, for every MCP method. | Measured, see [What an agent sees](#what-an-agent-sees): after a 403, Claude Code asks the person to sign in, which can't help. |
 | D11 | **Apps aren't told the role.** They get the same two identity headers as today. | No app needs it, and it would tell every author who may publish. |
@@ -131,7 +131,12 @@ type platform
     define viewer: [user] or creator
     define can_publish: creator
     define can_open_apps: viewer
+    define operator: [user]
+    define can_operate: operator
 ```
+
+*Added 2026-12-30, with [R4's `NC8`](04-new-console.md#decisions) (D17):* the last two lines.
+`operator` isn't a role: who has it also is a creator or a viewer, or neither.
 
 There is one object, `platform:apps`. Users are `user:<the login's stable ID>`. A role
 is one relation, and having no role is having none.
@@ -219,8 +224,9 @@ on the owner.
 ### The operator's commands
 
 ```bash
-/publisher admin users                      # name, ID, role, first visit, apps
+/publisher admin users                      # name, ID, role, first visit, apps, and whether an operator
 /publisher admin role <who> creator         # or viewer, or none
+/publisher admin operator <who> on          # or off. Added 2026-12-30, with R4's NC8
 /publisher admin access-init                # loads the model; can be repeated
 /publisher admin access-start               # until RO5: a role for everyone in the record
 ```

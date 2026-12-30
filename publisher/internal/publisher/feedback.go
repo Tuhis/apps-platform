@@ -120,7 +120,7 @@ func (p *Publisher) feedbackRoutes(mux *http.ServeMux) {
 		fmt.Fprint(rw, text)
 	})
 	mux.HandleFunc("POST /feedback-delete/{id}", func(rw http.ResponseWriter, r *http.Request) {
-		if err := p.deleteFeedback(context.WithoutCancel(r.Context()), r.PathValue("id")); err != nil {
+		if err := p.deleteFeedback(context.WithoutCancel(r.Context()), operator, r.PathValue("id")); err != nil {
 			http.Error(rw, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -128,49 +128,78 @@ func (p *Publisher) feedbackRoutes(mux *http.ServeMux) {
 	})
 }
 
-// feedback is every note, the newest first. What the agent and its client wrote
+// agentNote is one row of feedback. client and text are untrusted.
+type agentNote struct {
+	id                    int64
+	time                  time.Time
+	kind, name, user, app string
+	live, newest          int
+	state, client, text   string
+}
+
+// agentNotes are all, the newest first, or only the one with this number.
+func (p *Publisher) agentNotes(ctx context.Context, only int64) (all []agentNote, err error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT feedback.id, time, kind, users.name, user_id, app, live, newest, state, client, text
+		FROM feedback JOIN users ON users.id = user_id WHERE $1::bigint IN (0, feedback.id) ORDER BY feedback.id DESC`, only)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var n agentNote
+		var at int64
+		if err := rows.Scan(&n.id, &at, &n.kind, &n.name, &n.user, &n.app, &n.live, &n.newest, &n.state, &n.client, &n.text); err != nil {
+			return nil, err
+		}
+		n.time, n.client, n.text = time.Unix(at, 0).UTC(), clean(n.client), clean(n.text)
+		all = append(all, n)
+	}
+	return all, rows.Err()
+}
+
+// feedback is every note for the command. What the agent and its client wrote
 // is between marks; the rest is the publisher's own, or from the login.
 func (p *Publisher) feedback(ctx context.Context) (string, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT feedback.id, time, kind, users.name, user_id, app, live, newest, state, client, text
-		FROM feedback JOIN users ON users.id = user_id ORDER BY feedback.id DESC`)
+	all, err := p.agentNotes(ctx, 0)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
 	var b strings.Builder
-	for rows.Next() {
-		var id, at int64
-		var live, newest int
-		var kind, name, user, app, state, client, text string
-		if err := rows.Scan(&id, &at, &kind, &name, &user, &app, &live, &newest, &state, &client, &text); err != nil {
-			return "", err
-		}
+	for _, n := range all {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "%d  %s UTC  %s  %s (%s)", id, time.Unix(at, 0).UTC().Format("2006-01-02 15:04"), kind, name, user)
+		fmt.Fprintf(&b, "%d  %s UTC  %s  %s (%s)", n.id, n.time.Format("2006-01-02 15:04"), n.kind, n.name, n.user)
 		switch {
-		case app == "":
-		case newest == 0:
-			fmt.Fprintf(&b, "  %s: never deployed", app)
-		case live == 0:
-			fmt.Fprintf(&b, "  %s: none live, newest %d, %s", app, newest, state)
+		case n.app == "":
+		case n.newest == 0:
+			fmt.Fprintf(&b, "  %s: never deployed", n.app)
+		case n.live == 0:
+			fmt.Fprintf(&b, "  %s: none live, newest %d, %s", n.app, n.newest, n.state)
 		default:
-			fmt.Fprintf(&b, "  %s: live %d, newest %d, %s", app, live, newest, state)
+			fmt.Fprintf(&b, "  %s: live %d, newest %d, %s", n.app, n.live, n.newest, n.state)
 		}
-		b.WriteString(untrusted("The note", "Client: "+clean(client)+"\n"+clean(text)))
+		b.WriteString(untrusted("The note", "Client: "+n.client+"\n"+n.text))
 	}
 	if b.Len() == 0 {
 		b.WriteString("No notes.")
 	}
 	b.WriteString("\n")
-	return b.String(), rows.Err()
+	return b.String(), nil
 }
 
-func (p *Publisher) deleteFeedback(ctx context.Context, id string) error {
+func noteNumber(id string) (int64, error) {
 	n, err := strconv.ParseInt(id, 10, 64)
+	if err != nil || n < 1 { // 0 stands for all
+		return 0, refuse("a note's number is needed, as `admin feedback` shows it")
+	}
+	return n, nil
+}
+
+func (p *Publisher) deleteFeedback(ctx context.Context, by User, id string) error {
+	n, err := noteNumber(id)
 	if err != nil {
-		return refuse("a note's number is needed, as `admin feedback` shows it")
+		return err
 	}
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
 		r, err := tx.ExecContext(ctx, `DELETE FROM feedback WHERE id = $1`, n)
@@ -180,6 +209,6 @@ func (p *Publisher) deleteFeedback(ctx context.Context, id string) error {
 		if gone, _ := r.RowsAffected(); gone == 0 {
 			return refuse("there is no note %d", n)
 		}
-		return p.audit(ctx, tx, operator, "", "feedback.deleted", fmt.Sprintf("note %d", n), "")
+		return p.audit(ctx, tx, by, "", "feedback.deleted", fmt.Sprintf("note %d", n), news(by, "closed note %d", n))
 	})
 }

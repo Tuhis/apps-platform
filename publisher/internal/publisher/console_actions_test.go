@@ -151,7 +151,7 @@ func TestActionsOnlyFromHere(t *testing.T) {
 		for _, method := range []string{"GET", "HEAD"} {
 			for _, query := range []string{"", "?" + form.Encode()} {
 				status, _ := e.browse(anna, method, path+query, nil, nil)
-				if want := map[bool]int{true: 200, false: 405}[a.page]; status != want {
+				if want := map[bool]int{true: 200, false: 404}[a.page]; status != want {
 					t.Errorf("%s: %d", method, status)
 				}
 			}

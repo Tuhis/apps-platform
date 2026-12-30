@@ -2,6 +2,6 @@
 <div class="ask">
 <section class="say"><h1>{{.Heading}}</h1><p role="alert"><bdi>{{.Reason}}</bdi></p></section>
 {{if .Output.Text}}{{template "words" .Output}}{{end}}
-{{if not .Bare}}<p><a class="button quiet" href="/">Back to your apps</a></p>{{end}}
+{{if .Back}}<p><a class="button quiet" href="{{.Back}}">Back</a></p>{{else if not .Bare}}<p><a class="button quiet" href="/">Back to your apps</a></p>{{end}}
 </div>
 {{template "bottom" .}}{{end}}

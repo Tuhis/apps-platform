@@ -188,6 +188,7 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 	newer(access.Publish, "GET /apps/{app}/secrets/{name}/saved", p.newSecretNow(false))
 	newer(access.Publish, "GET /apps/{app}/secrets/{name}/removed", p.newSecretNow(true))
 	newer(access.Publish, "GET /apps/{app}/secrets/{name}/remove", p.newSecretRemovePage)
+	patterns = append(patterns, p.operatorRoutes(mux)...)
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if u, ok := userFrom(r.Header); ok && !p.hasNewConsole(u) {
 			today.ServeHTTP(rw, r)
@@ -334,26 +335,35 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 }
 
 func (p *Publisher) failPage(rw http.ResponseWriter, r *http.Request, u User, err error) {
-	pg := page{User: u, Title: "That didn't work", Error: "Something went wrong here. Try again later."}
-	status := http.StatusInternalServerError
-	var told *userError
-	if errors.As(err, &told) {
-		status, pg.Error, pg.Output = cmp.Or(told.status, http.StatusBadRequest), capital(told.text)+".", told.output
-		if told.status == http.StatusForbidden {
-			pg.Title = "No access"
-		}
-	}
-	if told == nil || err != error(told) {
-		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
-	}
+	status, pg := p.failure(r, u, err)
 	if p.hasNewConsole(u) {
-		if told != nil && told.people != "" {
+		if told := (*userError)(nil); errors.As(err, &told) && told.people != "" {
 			pg.Error = capital(told.people) + "."
 		}
 		p.refused(rw, r, u, status, pg, err)
 		return
 	}
 	p.render(rw, status, "failed", pg)
+}
+
+// failure says what went wrong, and logs it unless it is the person's to know.
+func (p *Publisher) failure(r *http.Request, u User, err error) (status int, pg page) {
+	pg = page{User: u, Title: "That didn't work", Error: "Something went wrong here. Try again later."}
+	status = http.StatusInternalServerError
+	var told *userError
+	if errors.As(err, &told) {
+		status, pg.Error, pg.Output = cmp.Or(told.status, http.StatusBadRequest), capital(told.text)+".", told.output
+		switch told.status {
+		case http.StatusForbidden:
+			pg.Title = "No access"
+		case http.StatusNotFound:
+			pg.Title = "Not found"
+		}
+	}
+	if told == nil || err != error(told) {
+		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
+	}
+	return status, pg
 }
 
 func (p *Publisher) render(rw http.ResponseWriter, status int, name string, pg page) {

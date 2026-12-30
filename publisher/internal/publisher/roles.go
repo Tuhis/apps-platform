@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -56,23 +57,43 @@ func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 func (p *Publisher) roleLock(ctx context.Context) (unlock func(), err error) {
 	unlock, err = p.tryLock(ctx, "roles")
 	if errors.Is(err, errLocked) {
-		return nil, errors.New("another change of roles is under way. Try again")
+		return nil, refuse("another change of roles is under way. Try again")
 	}
 	return unlock, err
 }
 
-// setRole needs roleLock. The audit log comes first: an attempt too many in it
-// does no harm.
-func (p *Publisher) setRole(ctx context.Context, user string, role access.Role) error {
+// setRole returns the role from before. The audit log comes first: an attempt
+// too many in it does no harm. name is for the notification.
+func (p *Publisher) setRole(ctx context.Context, by User, user, name string, role access.Role) (before access.Role, err error) {
+	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
+		return "", refuse("the role must be viewer, creator or none")
+	}
+	if !access.UserID.MatchString(user) {
+		return "", refuse("%.70q isn't an ID of the login", user)
+	}
+	unlock, err := p.roleLock(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	roles, err := p.access.Roles(ctx)
+	if err != nil {
+		return "", err
+	}
+	before = cmp.Or(roles[user], access.None)
+	message := news(by, "made %s a %s, was %s", called(name, user), role, before)
+	if role == access.None {
+		message = news(by, "took the role from %s, was %s", called(name, user), before)
+	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-		return p.audit(ctx, tx, operator, "", roleChanged, user+" "+string(role), "")
+		return p.audit(ctx, tx, by, "", roleChanged, user+" "+string(role), message)
 	}); err != nil {
-		return err
+		return before, err
 	}
 	if err := p.access.SetRole(ctx, user, role); err != nil {
-		return fmt.Errorf("%s may not have become %s. Run the command again: %w", user, role, err)
+		return before, &halfDone{fmt.Sprintf("%s may not have become %s", user, role), ". Run the command again", err}
 	}
-	return nil
+	return before, nil
 }
 
 // setOperator makes someone an operator, or no longer one. The operator's phone
@@ -87,9 +108,13 @@ func (p *Publisher) setOperator(ctx context.Context, by User, user, name string,
 		return err
 	}
 	defer unlock()
-	detail, message := user+" on", fmt.Sprintf("%s made %s an operator", by.Name, called(name, user))
+	actor := by.Name
+	if by != operator {
+		actor = called(by.Name, by.ID)
+	}
+	detail, message := user+" on", fmt.Sprintf("%s made %s an operator", actor, called(name, user))
 	if !on {
-		detail, message = user+" off", fmt.Sprintf("%s took the operator's rights from %s", by.Name, called(name, user))
+		detail, message = user+" off", fmt.Sprintf("%s took the operator's rights from %s", actor, called(name, user))
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		return p.audit(ctx, tx, by, "", operatorChanged, detail, message)
@@ -97,7 +122,7 @@ func (p *Publisher) setOperator(ctx context.Context, by User, user, name string,
 		return err
 	}
 	if err := p.access.SetOperator(ctx, user, on); err != nil {
-		return fmt.Errorf("whether %s is an operator may not have changed. Try again: %w", user, err)
+		return &halfDone{"whether " + user + " is an operator may not have changed", ". Try again", err}
 	}
 	return nil
 }
@@ -169,11 +194,6 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
 		return errors.New("the role must be viewer, creator or none")
 	}
-	unlock, err := p.roleLock(ctx)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	now, err := p.access.Standing(ctx)
 	if err != nil {
 		return err
@@ -182,11 +202,8 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	if err != nil {
 		return err
 	}
-	before := now.Roles[user]
-	if before == "" {
-		before = access.None
-	}
-	if err := p.setRole(ctx, user, role); err != nil {
+	before, err := p.setRole(ctx, operator, user, name, role)
+	if err != nil {
 		return err
 	}
 	fmt.Fprintf(rw, "%s: %s, was %s\n", called(name, user), role, before)
