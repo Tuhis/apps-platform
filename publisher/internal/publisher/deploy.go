@@ -169,6 +169,7 @@ func (p *Publisher) allUnfinished(ctx context.Context) (map[string]int, error) {
 func (p *Publisher) follow(ctx context.Context, app string, version int) {
 	log := p.log.With("app", app, "version", version)
 	var d *workerDeployment
+	var brought orders // with the source
 	lastRefusal := "the app server kept failing to take the source"
 	for sent := 0; ; {
 		var err error
@@ -177,7 +178,7 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 			// Not there (yet, or after a request that broke off).
 			if sent == 5 {
 				d = &workerDeployment{State: "failed", Error: lastRefusal}
-			} else if err = p.send(ctx, app, version); err == nil {
+			} else if brought, err = p.send(ctx, app, version); err == nil {
 				sent++
 				if !pause(ctx, p.poll) {
 					return
@@ -193,6 +194,9 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 					lastRefusal = refused.text
 				}
 			}
+		}
+		if err == nil && sent > 0 {
+			brought = p.sendChanged(ctx, app, brought)
 		}
 		if ctx.Err() != nil {
 			return
@@ -226,19 +230,40 @@ func pause(ctx context.Context, d time.Duration) bool {
 	}
 }
 
-func (p *Publisher) send(ctx context.Context, app string, version int) error {
+func (p *Publisher) send(ctx context.Context, app string, version int) (orders, error) {
 	f, err := os.Open(p.sourcePath(app, version))
 	if errors.Is(err, os.ErrNotExist) {
-		return &workerError{text: "the source is gone"}
+		return orders{}, &workerError{text: "the source is gone"}
 	} else if err != nil {
-		return err
+		return orders{}, err
 	}
 	defer f.Close()
 	o, err := p.orders(ctx, app)
 	if err != nil {
-		return err
+		return orders{}, err
 	}
-	return p.worker.deploy(ctx, app, version, o[app], f)
+	return o[app], p.worker.deploy(ctx, app, version, o[app], f)
+}
+
+// sendChanged tells the worker the app's limits if they aren't those that it
+// has: the operator may change them while a source is on its way. It returns
+// what the worker has now.
+func (p *Publisher) sendChanged(ctx context.Context, app string, has orders) orders {
+	record, err := p.orders(ctx, app)
+	now, ok := record[app]
+	if err != nil || !ok || now == has {
+		return has
+	}
+	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+	defer cancel()
+	err = p.worker.setLimits(ctx, app, now)
+	if err != nil {
+		p.log.Warn("limits changed during a deployment", "app", app, "err", err)
+	}
+	if refused := (*workerError)(nil); err != nil && !errors.As(err, &refused) {
+		return has // so it is tried again
+	}
+	return now
 }
 
 // record writes what the worker said about a version. Who owns it, and which

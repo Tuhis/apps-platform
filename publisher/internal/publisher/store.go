@@ -152,6 +152,11 @@ CREATE TABLE hits (
 	value bigint NOT NULL,
 	PRIMARY KEY (app, time, kind)
 );
+`, `
+-- What the operator allows an app, or all apps of a person. NULL is the
+-- worker's default, also if that changes.
+ALTER TABLE apps ADD COLUMN memory_mb bigint, ADD COLUMN milli_cpu bigint, ADD COLUMN data_mb bigint;
+ALTER TABLE users ADD COLUMN memory_mb bigint, ADD COLUMN disk_mb bigint;
 `}
 
 // openDB returns two pools: one for queries, and one for locks. A lock holds its

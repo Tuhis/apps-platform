@@ -70,9 +70,27 @@ func importOld(dir string) error {
 	return publisher.Import(context.Background(), uri, data, dir, slog.New(slog.NewJSONHandler(os.Stdout, nil)))
 }
 
-// admin passes a command on to the publisher that runs in the same pod.
-func admin(args []string) error {
-	method, path := http.MethodPost, ""
+// limitsPath is empty if the arguments make no sense.
+func limitsPath(args []string) string {
+	q := url.Values{}
+	if args[0] == "--user" {
+		if args = args[1:]; len(args) == 0 {
+			return ""
+		}
+		q.Set("user", args[0])
+	} else {
+		q.Set("app", args[0])
+	}
+	for _, a := range args[1:] {
+		q.Add("set", a)
+	}
+	return "/limits?" + q.Encode()
+}
+
+// command is the request that an admin command stands for. The path is empty if
+// the arguments make no sense.
+func command(args []string) (method, path string) {
+	method = http.MethodPost
 	switch {
 	case len(args) == 2 && args[0] == "admin" && args[1] == "list":
 		method, path = http.MethodGet, "/list"
@@ -90,8 +108,19 @@ func admin(args []string) error {
 		path = "/feedback-delete/" + url.PathEscape(args[2])
 	case len(args) == 4 && args[0] == "admin" && args[1] == "role":
 		path = "/role/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
-	default:
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <username or ID> creator|viewer|none | access-init | feedback | feedback-delete <note>")
+	case len(args) >= 3 && args[0] == "admin" && args[1] == "limits":
+		path = limitsPath(args[2:])
+	}
+	return method, path
+}
+
+// admin passes a command on to the publisher that runs in the same pod.
+func admin(args []string) error {
+	method, path := command(args)
+	if path == "" {
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <username or ID> creator|viewer|none | access-init | feedback | feedback-delete <note> |\n" +
+			"  limits <app> [default | memory=<MB> cpu=<thousandths of a core> data=<MB>] |\n" +
+			"  limits --user <username or ID> [default | memory=<MB> disk=<MB>]")
 	}
 	req, err := http.NewRequest(method, "http://"+adminListen+path, nil)
 	if err != nil {

@@ -51,7 +51,8 @@ func (o orders) query() string {
 
 // orders reads what the record says about one app, or about all if app is "".
 func (p *Publisher) orders(ctx context.Context, app string) (map[string]orders, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT apps.name, users.number FROM apps JOIN users ON users.id = owner
+	rows, err := p.db.QueryContext(ctx, `SELECT apps.name, users.number, coalesce(apps.memory_mb, 0), coalesce(milli_cpu, 0), coalesce(data_mb, 0),
+			coalesce(users.memory_mb, 0), coalesce(disk_mb, 0) FROM apps JOIN users ON users.id = owner
 		WHERE deleted IS NULL AND $1 IN ('', apps.name)`, app)
 	if err != nil {
 		return nil, err
@@ -61,7 +62,7 @@ func (p *Publisher) orders(ctx context.Context, app string) (map[string]orders, 
 	for rows.Next() {
 		var name string
 		var o orders
-		if err := rows.Scan(&name, &o.Owner); err != nil {
+		if err := rows.Scan(&name, &o.Owner, &o.Limits.MemoryMB, &o.Limits.MilliCPU, &o.Limits.DataMB, &o.OwnerLimits.MemoryMB, &o.OwnerLimits.DiskMB); err != nil {
 			return nil, err
 		}
 		all[name] = o
