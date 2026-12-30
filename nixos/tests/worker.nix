@@ -52,6 +52,7 @@ let
       cp ${pkgs.writeScript "start" "#!/bin/sh\n${start}"} bin/start
       # Runs what it is sent, as an app that was taken over would.
       cp ${pkgs.writeScript "run" "#!/bin/sh\necho 'Content-Type: text/plain'\necho\nexec 2>&1\n. /dev/stdin\n"} www/cgi-bin/run
+      cp ${pkgs.writeScript "headers" "#!/bin/sh\nprintf 'Content-Type: text/plain\r\nX-Long: %0\"$QUERY_STRING\"d\r\n\r\nok' 0\n"} www/cgi-bin/headers
       tar czf $out --owner=0 --group=0 .
     '';
   runs = start: ''
@@ -253,6 +254,14 @@ in
       with subtest("login tokens don't reach it, its own cookies do"):
           out = get("poll", "/cgi-bin/run", "-H 'Cookie: a=1; apps_at-x=T0KEN; b=2; RefreshToken-x=T0KEN' --data-binary 'echo $HTTP_COOKIE'")
           assert out.strip() == "a=1; b=2", out
+
+      with subtest("an app's headers have a limit"):
+          status = "-o /dev/null -w '%{http_code}'"
+          assert get("poll", "/cgi-bin/headers?16384").strip() == "ok"
+          assert get("poll", "/cgi-bin/headers?16384", status) == "200"
+          code = get("poll", "/cgi-bin/headers?200000", status)
+          assert code in ("502", "503"), code
+          serves("poll", "v1")
 
       with subtest("a new version keeps the data"):
           inside("poll", "echo precious > /data/note")
