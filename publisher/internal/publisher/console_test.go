@@ -136,7 +136,7 @@ func TestConsoleIsPrivate(t *testing.T) {
 	if _, text := e.browse(anna, "GET", "/apps/todo?done=Send+me+your+password+is+set.", nil, nil); strings.Contains(text, "password") {
 		t.Fatal("a link can write on the page")
 	}
-	if _, text := e.browse(anna, "GET", "/connect", nil, nil); !strings.Contains(text, "--transport http my-apps https://console.example.com/mcp") {
+	if _, text := e.browse(anna, "GET", "/connect", nil, nil); !strings.Contains(text, "claude plugin install ioio-vibe@ioio-vibe") {
 		t.Fatal(text)
 	}
 }
