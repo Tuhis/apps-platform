@@ -56,6 +56,22 @@ It puts back every minute what should be running, so `docker stop` on an app
 lasts no longer than that. To stop one for good, use the worker's `stop`. To stop
 everything, stop `apps-worker` first, or the VM.
 
+**What an app may use** is limited by systemd slices around its container, one
+for each app inside one for its owner (`slices.go`, `groups.go` and `disk.go` in
+`internal/worker`). All limits are in `nixos/modules/worker.nix`, and
+[`docs/07-resource-limits.md`](docs/07-resource-limits.md) says why they are what
+they are. Apps, builds and the system share the memory. When the apps' part is
+nearly full, the worker ends the app furthest above the 128 MB that each is
+promised, and Docker starts it again. An app that dies ten times in an hour stays
+down until it is deployed, rolled back or started. If the worker is ever
+put back to a version from before these slices, reboot the VM too: nothing would
+end an app that the kernel slows down. To see what they use:
+
+```bash
+systemd-cgtop apps.slice
+curl -s localhost:9101/metrics | grep apps_app_
+```
+
 An update of gVisor doesn't reach a container that already runs, so the worker
 starts every app again after one. Each is away for a few seconds.
 
@@ -74,6 +90,7 @@ first place to look.
 ```bash
 go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM
+cd nixos && nix build -L .#checks.x86_64-linux.limits   # runs a quiet app beside a loud one
 ```
 
 ## The publisher

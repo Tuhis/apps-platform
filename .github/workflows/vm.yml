@@ -5,8 +5,8 @@
 #   changes and check: a workflow that is filtered out never reports, and the
 #   pull request waits forever, while a skipped job counts as passed. Both are
 #   required, or a failed changes job would skip check and let it through.
-# - check (pull requests that touch the VM, and main): builds the whole system and runs
-#   the tests in nixos/tests, which boot it.
+# - tests (pull requests that touch the VM, and main): builds the whole system and runs
+#   the tests in nixos/tests, which boot it. check says whether all of them passed.
 # - image (main only): pushes the disk image as ghcr.io/tuhis/apps-vm:<UTC time>.
 #   It is used only for a new or reset root disk. A running VM gets changes from
 #   comin, which doesn't wait for this workflow.
@@ -56,11 +56,16 @@ jobs:
           fi
           echo "vm=$vm" | tee -a "$GITHUB_OUTPUT"
 
-  check:
+  # Each on a runner of its own: they time things, and would disturb each other.
+  tests:
     needs: changes
     if: needs.changes.outputs.vm == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [system, isolation, worker, limits]
     steps:
       - uses: actions/checkout@v4
         with:
@@ -69,7 +74,28 @@ jobs:
         with:
           enable_kvm: true
       # flake.lock belongs to Renovate; CI never rewrites it.
-      - run: nix flake check -L --no-update-lock-file
+      - name: Test
+        env:
+          CHECK: ${{ matrix.check }}
+        run: |
+          # A check that the matrix doesn't have would never run.
+          nix eval --no-update-lock-file --raw .#checks.x86_64-linux \
+            --apply 'c: builtins.concatStringsSep " " (builtins.attrNames c)' | tee /dev/stderr |
+            grep -qx 'isolation limits system worker'
+          [ "$CHECK" != system ] || nix flake check --no-build --no-update-lock-file
+          nix build -L --no-link --no-update-lock-file ".#checks.x86_64-linux.$CHECK"
+
+  # The one that main's ruleset requires.
+  check:
+    needs: [changes, tests]
+    if: always() && needs.changes.outputs.vm == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - working-directory: .
+        env:
+          RESULT: ${{ needs.tests.result }}
+        run: test "$RESULT" = success
 
   image:
     if: github.ref == 'refs/heads/main'
