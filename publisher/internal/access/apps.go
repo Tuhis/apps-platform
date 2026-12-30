@@ -76,12 +76,12 @@ func (c *Client) App(ctx context.Context, app string) (*AppAccess, error) {
 	return a, err
 }
 
-// All reads everyone's role, and what there is about each app.
-func (c *Client) All(ctx context.Context) (map[string]Role, map[string]*AppAccess, error) {
-	roles, apps := map[string]Role{}, map[string]*AppAccess{}
+// All reads who has what, and what there is about each app.
+func (c *Client) All(ctx context.Context) (*Standing, map[string]*AppAccess, error) {
+	people, apps := newStanding(), map[string]*AppAccess{}
 	err := c.read(ctx, nil, func(t tuple) {
 		if t.Object == platform {
-			addRole(roles, t)
+			people.add(t)
 		} else if app, ok := strings.CutPrefix(t.Object, "app:"); ok {
 			if apps[app] == nil {
 				apps[app] = newAppAccess()
@@ -89,7 +89,7 @@ func (c *Client) All(ctx context.Context) (map[string]Role, map[string]*AppAcces
 			apps[app].add(t)
 		}
 	})
-	return roles, apps, err
+	return people, apps, err
 }
 
 // ChangeApp replaces the revision of what was read before, together with the

@@ -71,6 +71,11 @@ type Publisher struct {
 	logsAt      atomic.Int64            // when it last got lines from every source, in Unix seconds
 	logsDropped atomic.Int64
 
+	// What goes on after the request that began it, until Close.
+	closing context.Context
+	close   context.CancelFunc
+	jobs    sync.WaitGroup
+
 	alarmsAlive atomic.Int64 // when the worker's stream last gave a sign of life
 	alarmRetry  time.Duration
 
@@ -105,10 +110,15 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	p.alarmRetry = 5 * time.Second
 	p.workerUp.Store(-1)
 	p.accessDiffers.Store(-1)
+	p.closing, p.close = context.WithCancel(context.Background())
 	return p, nil
 }
 
-func (p *Publisher) Close() error { return errors.Join(p.inner.Close(), p.locks.Close(), p.db.Close()) }
+func (p *Publisher) Close() error {
+	p.close()
+	p.jobs.Wait()
+	return errors.Join(p.inner.Close(), p.locks.Close(), p.db.Close())
+}
 
 // userError is shown to the caller as it is. Anything else is logged, and the
 // caller learns only that it happened.
@@ -345,27 +355,37 @@ type Status struct {
 
 // Apps also returns what they use together, or nil if the worker didn't say.
 func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, live, last, `+newest+` FROM apps WHERE owner = $1 AND deleted IS NULL ORDER BY name`, u.ID)
+	all, _, use, _, err := p.statuses(ctx, "owner = $1", u.ID)
 	if err != nil {
 		return nil, nil, err
 	}
+	t, err := p.together(ctx, u, all, use)
+	return all, t, err
+}
+
+// statuses are the apps that a condition of ours picks. It also returns what
+// the worker has, whoever's it is, or why that isn't known.
+func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (all []Status, there map[string]workerApp, use *usage, workerErr, err error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT name, owner, stopped, live, last, `+newest+` FROM apps WHERE deleted IS NULL AND `+which+` ORDER BY name`, args...)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
 	defer rows.Close()
-	var all []Status
 	for rows.Next() {
-		s := Status{App: App{Owner: u.ID}}
-		if err := rows.Scan(&s.Name, &s.Stopped, &s.Live, &s.Last, &s.Newest); err != nil {
-			return nil, nil, err
+		var s Status
+		if err := rows.Scan(&s.Name, &s.Owner, &s.Stopped, &s.Live, &s.Last, &s.Newest); err != nil {
+			return nil, nil, nil, nil, err
 		}
 		all = append(all, s)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	there, workerErr := p.worker.apps(ctx)
+	there, workerErr = p.worker.apps(ctx)
 	if workerErr != nil {
 		p.log.Warn("asking the worker for its apps", "err", workerErr)
 	}
-	use := &usage{}
+	use = &usage{}
 	if workerErr == nil && len(all) > 0 {
 		use = p.usage(ctx)
 	}
@@ -374,7 +394,7 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 		s.Use, s.Away = use.Apps[s.Name], workerErr != nil
 		if s.Newest > 0 {
 			if s.Latest, err = getVersion(ctx, p.db, s.Name, s.Newest); err != nil {
-				return nil, nil, err
+				return nil, nil, nil, nil, err
 			}
 		}
 		w, ok := there[s.Name]
@@ -402,8 +422,7 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 			s.Live = w.Current
 		}
 	}
-	t, err := p.together(ctx, u, all, use)
-	return all, t, err
+	return all, there, use, workerErr, nil
 }
 
 func (p *Publisher) Logs(ctx context.Context, u User, app string, lines int) (string, error) {
@@ -505,32 +524,38 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 	if _, err := changeable(ctx, p.db, u, app); err != nil {
 		return err
 	}
-	return p.remove(context.WithoutCancel(ctx), u, app, fmt.Sprintf("%s deleted %s", u.Name, app))
+	return p.remove(context.WithoutCancel(ctx), u, app, fmt.Sprintf("%s deleted %s", u.Name, app), false)
 }
 
 // remove needs the app's lock. The operator gets the message if they were told
-// that the app was published.
-func (p *Publisher) remove(ctx context.Context, u User, app, message string) error {
-	// First on the worker: if the record can't be written after that, deleting
+// that the app was published, or always.
+func (p *Publisher) remove(ctx context.Context, u User, app, message string, always bool) error {
+	var recorded bool
+	if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM apps WHERE name = $1 AND deleted IS NULL)`, app).Scan(&recorded); err != nil {
+		return err
+	}
+	if !recorded {
+		// Only the audit log will tell that there was one, so it comes first: an
+		// attempt too many in it does no harm.
+		if there, err := p.worker.apps(ctx); err != nil {
+			return told(err)
+		} else if _, ok := there[app]; !ok {
+			return refuse("there is no app called %q", app)
+		}
+		if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.audit(ctx, tx, u, app, "app.deleted", "", message) }); err != nil {
+			return err
+		}
+	}
+	// Then on the worker: if the record can't be written after that, deleting
 	// again works.
-	err := p.worker.delete(ctx, app)
-	unknown := isStatus(err, http.StatusNotFound)
-	if err != nil && !unknown {
+	if err := p.worker.delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
 		return told(err)
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-		if unknown {
-			var recorded bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM apps WHERE name = $1 AND deleted IS NULL)`, app).Scan(&recorded); err != nil {
-				return err
-			} else if !recorded {
-				return refuse("there is no app called %q", app)
-			}
-		}
 		var announced bool
 		if err := tx.QueryRowContext(ctx, `SELECT announced FROM apps WHERE name = $1`, app).Scan(&announced); err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return err
-		} else if !announced {
+		} else if !announced && !always {
 			message = ""
 		}
 		for _, q := range []string{
@@ -544,6 +569,9 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string) err
 			if _, err := tx.ExecContext(ctx, q, app); err != nil {
 				return err
 			}
+		}
+		if !recorded {
+			return nil
 		}
 		return p.audit(ctx, tx, u, app, "app.deleted", "", message)
 	}); err != nil {

@@ -177,7 +177,7 @@ func TestSharedLimitsAreCloseAt80Percent(t *testing.T) {
 }
 
 func TestNumbersInWords(t *testing.T) {
-	for n, want := range map[int]string{1: "one", 5: "five", 10: "ten", 11: "11"} {
+	for n, want := range map[int]string{1: "one", 5: "five", 10: "ten", 11: "eleven", 13: "13"} {
 		if got := inWords(n); got != want {
 			t.Error(n, got)
 		}

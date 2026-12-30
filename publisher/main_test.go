@@ -11,6 +11,8 @@ func TestAdminCommands(t *testing.T) {
 		"admin stop todo":     "POST /stop/todo",
 		"admin role a/b none": "POST /role/a%2Fb/none",
 		"admin feedback":      "GET /feedback",
+		"admin operator a on": "POST /operator/a/on",
+		"admin operator a":    "",
 		"admin alarms":        "GET /alarms",
 		"admin alarm-ack 7":   "POST /alarm-ack/7",
 		"admin alarm-test":    "POST /alarm-test",

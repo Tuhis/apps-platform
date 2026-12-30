@@ -85,45 +85,83 @@ func (p *Publisher) adminLimits(rw http.ResponseWriter, r *http.Request) {
 	io.WriteString(rw, b.String())
 }
 
-// reportForLimits fails if there is a change to make and the worker has no
-// report, as it couldn't take the change either.
-func (p *Publisher) reportForLimits(ctx context.Context, changing bool) (*usage, error) {
+// reportForLimits fails if the worker has no report, as it couldn't take a
+// change either.
+func (p *Publisher) reportForLimits(ctx context.Context) error {
 	use, err := p.worker.usage(ctx)
 	refused := (*workerError)(nil)
 	switch {
-	case errors.As(err, &refused) && changing:
-		return nil, &userError{text: "nothing is changed, as the worker has no report now", output: refused.text}
 	case errors.As(err, &refused):
-		return &usage{Why: refused.text}, nil
-	case err != nil && changing:
-		return nil, fmt.Errorf("nothing is changed, as the worker doesn't answer: %w", err)
-	case use == nil && changing:
-		return nil, refuse("nothing is changed, as the worker is too old to change limits")
+		return &userError{text: "nothing is changed, as the worker has no report now", output: refused.text}
+	case err != nil:
+		return &halfDone{text: "nothing is changed, as the worker doesn't answer", err: err}
 	case use == nil:
-		return &usage{}, nil
+		return refuse("nothing is changed, as the worker is too old to change limits")
 	}
-	return use, nil
+	return nil
 }
 
 // notThere says that the worker hasn't got the app yet, and so couldn't check
 // what it was told.
 const notThere = "The worker has nothing to apply this to yet. It gets it, and checks it, with the next deployment.\n"
 
+// setAppLimits changes what one app may use. set is as in the command. waits
+// says that the worker has nothing to apply it to yet.
+func (p *Publisher) setAppLimits(ctx context.Context, by User, app string, set []string) (waits bool, err error) {
+	if err := p.reportForLimits(ctx); err != nil {
+		return false, err
+	}
+	if !appRE.MatchString(app) {
+		return false, refuse("there is no app called %q", app)
+	}
+	unlock, err := p.lock(ctx, app)
+	if err != nil {
+		return false, err
+	}
+	defer unlock()
+	record, err := p.orders(ctx, app)
+	if err != nil {
+		return false, err
+	}
+	o, ok := record[app]
+	if !ok {
+		return false, refuse("there is no app called %q", app)
+	}
+	if err := apply(set, appAllowances, &o.Limits); err != nil {
+		return false, err
+	}
+	// The worker first: what it refuses must not be in the record, or every
+	// deployment would be refused too.
+	if err := p.worker.setLimits(ctx, app, o); isStatus(err, http.StatusNotFound) {
+		waits = true
+	} else if err != nil {
+		return false, notChanged(err)
+	}
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE apps SET memory_mb = nullif($1::bigint, 0), milli_cpu = nullif($2::bigint, 0), data_mb = nullif($3::bigint, 0) WHERE name = $4`,
+			o.Limits.MemoryMB, o.Limits.MilliCPU, o.Limits.DataMB, app); err != nil {
+			return err
+		}
+		return p.audit(ctx, tx, by, app, "limits.changed", strings.Join(set, " "), news(by, "changed the limits of %s: %s", app, strings.Join(set, " ")))
+	}); err != nil {
+		return false, fmt.Errorf("the record isn't changed, and the worker will be told the old limits again: %w", err)
+	}
+	return waits, nil
+}
+
 // appLimits shows an app's limits, after changing them if there is something to
 // set.
 func (p *Publisher) appLimits(ctx context.Context, w io.Writer, app string, set []string) error {
-	use, err := p.reportForLimits(ctx, len(set) > 0)
-	if err != nil {
-		return err
+	if len(set) > 0 {
+		if waits, err := p.setAppLimits(ctx, operator, app, set); err != nil {
+			return err
+		} else if waits {
+			fmt.Fprint(w, notThere)
+		}
 	}
 	if !appRE.MatchString(app) {
 		return refuse("there is no app called %q", app)
 	}
-	unlock, err := p.lock(ctx, app)
-	if err != nil {
-		return err
-	}
-	defer unlock()
 	record, err := p.orders(ctx, app)
 	if err != nil {
 		return err
@@ -132,28 +170,7 @@ func (p *Publisher) appLimits(ctx context.Context, w io.Writer, app string, set 
 	if !ok {
 		return refuse("there is no app called %q", app)
 	}
-	if len(set) > 0 {
-		if err := apply(set, appAllowances, &o.Limits); err != nil {
-			return err
-		}
-		// The worker first: what it refuses must not be in the record, or every
-		// deployment would be refused too.
-		if err := p.worker.setLimits(ctx, app, o); isStatus(err, http.StatusNotFound) {
-			fmt.Fprint(w, notThere)
-		} else if err != nil {
-			return notChanged(err)
-		}
-		if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE apps SET memory_mb = nullif($1::bigint, 0), milli_cpu = nullif($2::bigint, 0), data_mb = nullif($3::bigint, 0) WHERE name = $4`,
-				o.Limits.MemoryMB, o.Limits.MilliCPU, o.Limits.DataMB, app); err != nil {
-				return err
-			}
-			return p.audit(ctx, tx, operator, app, "limits.changed", strings.Join(set, " "), "")
-		}); err != nil {
-			return fmt.Errorf("the record isn't changed, and the worker will be told the old limits again: %w", err)
-		}
-		use = p.usage(ctx)
-	}
+	use := p.usage(ctx)
 	var inForce Limits
 	a := use.Apps[app]
 	if a != nil {
@@ -180,57 +197,80 @@ func notChanged(err error) error {
 	} else if refused != nil {
 		return &userError{text: "nothing is changed, as the worker refused", output: refused.text}
 	}
-	return fmt.Errorf("the record isn't changed, as the worker didn't answer: %w", err)
+	return &halfDone{text: "the record isn't changed, as the worker didn't answer", err: err}
 }
 
-// userLimits is the same for what a person's apps may use together.
-func (p *Publisher) userLimits(ctx context.Context, w io.Writer, who string, set []string) error {
-	use, err := p.reportForLimits(ctx, len(set) > 0)
-	if err != nil {
-		return err
+// setUserLimits is the same for what the apps of the person with this ID may
+// use together.
+func (p *Publisher) setUserLimits(ctx context.Context, by User, id string, set []string) (waits bool, err error) {
+	if err := p.reportForLimits(ctx); err != nil {
+		return false, err
 	}
-	u, number, l, err := p.limitsOf(ctx, who)
+	// All of them are written, so two changes at a time would undo each other.
+	unlock, err := p.tryLock(ctx, "limits "+id)
+	if errors.Is(err, errLocked) {
+		return false, refuse("another change of their limits is under way. Try again")
+	} else if err != nil {
+		return false, err
+	}
+	defer unlock()
+	u, _, l, err := p.limitsOf(ctx, id)
 	if err != nil {
-		return err
+		return false, err
 	}
 	apps, err := p.appsOf(ctx, u)
+	if err != nil {
+		return false, err
+	}
+	if err := apply(set, userAllowances, &l); err != nil {
+		return false, err
+	}
+	// Until the record has it too, or the leader would tell the worker what
+	// the record says, by any of these apps.
+	for _, app := range apps {
+		unlock, err := p.lock(ctx, app)
+		if err != nil {
+			return false, err
+		}
+		defer unlock()
+	}
+	sent := false
+	for _, app := range apps { // one that is there carries it
+		if sent, err = p.sendOwnerLimits(ctx, app, l); err != nil {
+			return false, err
+		} else if sent {
+			break
+		}
+	}
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE users SET memory_mb = nullif($1::bigint, 0), disk_mb = nullif($2::bigint, 0) WHERE id = $3`, l.MemoryMB, l.DiskMB, u.ID); err != nil {
+			return err
+		}
+		return p.audit(ctx, tx, by, "", "limits.changed", u.ID+": "+strings.Join(set, " "), news(by, "changed the limits of %s: %s", called(u.Name, u.ID), strings.Join(set, " ")))
+	}); err != nil {
+		return false, fmt.Errorf("the record isn't changed, and the worker will be told the old limits again: %w", err)
+	}
+	return !sent, nil
+}
+
+// userLimits shows them, as appLimits does.
+func (p *Publisher) userLimits(ctx context.Context, w io.Writer, who string, set []string) error {
+	id, _, err := p.findPerson(ctx, who, nil)
 	if err != nil {
 		return err
 	}
 	if len(set) > 0 {
-		if err := apply(set, userAllowances, &l); err != nil {
+		if waits, err := p.setUserLimits(ctx, operator, id, set); err != nil {
 			return err
-		}
-		// Until the record has it too, or the leader would tell the worker what
-		// the record says, by any of these apps.
-		for _, app := range apps {
-			unlock, err := p.lock(ctx, app)
-			if err != nil {
-				return err
-			}
-			defer unlock()
-		}
-		sent := false
-		for _, app := range apps { // one that is there carries it
-			if sent, err = p.sendOwnerLimits(ctx, app, l); err != nil {
-				return err
-			} else if sent {
-				break
-			}
-		}
-		if !sent {
+		} else if waits {
 			fmt.Fprint(w, notThere)
 		}
-		if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-			if _, err := tx.ExecContext(ctx, `UPDATE users SET memory_mb = nullif($1::bigint, 0), disk_mb = nullif($2::bigint, 0) WHERE id = $3`, l.MemoryMB, l.DiskMB, u.ID); err != nil {
-				return err
-			}
-			return p.audit(ctx, tx, operator, "", "limits.changed", u.ID+": "+strings.Join(set, " "), "")
-		}); err != nil {
-			return fmt.Errorf("the record isn't changed, and the worker will be told the old limits again: %w", err)
-		}
-		use = p.usage(ctx)
 	}
+	u, number, l, err := p.limitsOf(ctx, id)
+	if err != nil {
+		return err
+	}
+	use := p.usage(ctx)
 	var inForce OwnerLimits
 	o := use.Owners[number]
 	if o != nil {
@@ -263,12 +303,8 @@ func (p *Publisher) sendOwnerLimits(ctx context.Context, app string, l OwnerLimi
 	return true, nil
 }
 
-// limitsOf finds a person as the command for roles does.
-func (p *Publisher) limitsOf(ctx context.Context, who string) (u User, number int64, l OwnerLimits, err error) {
-	id, _, err := p.findPerson(ctx, who, nil)
-	if err != nil {
-		return u, 0, l, err
-	}
+// limitsOf takes an ID, never a name.
+func (p *Publisher) limitsOf(ctx context.Context, id string) (u User, number int64, l OwnerLimits, err error) {
 	err = p.db.QueryRowContext(ctx, `SELECT id, name, number, coalesce(memory_mb, 0), coalesce(disk_mb, 0) FROM users WHERE id = $1`, id).Scan(&u.ID, &u.Name, &number, &l.MemoryMB, &l.DiskMB)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = refuse("nobody with the ID %s has signed in", id)

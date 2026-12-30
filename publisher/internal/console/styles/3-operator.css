@@ -1,0 +1,48 @@
+/* The operator's pages. */
+.pills { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.25rem; }
+.pills a { display: flex; align-items: center; min-height: 2.75rem; padding: .4rem 1.1rem; border-radius: 6rem; background: var(--card); font-weight: 600; text-decoration: none; }
+.pills a[aria-current] { background: var(--ink); color: var(--on-ink); }
+
+.entries > li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .75rem; padding: .85rem 0; border-top: 1px solid var(--line); }
+.entries > li:first-child { border-top: 0; }
+.entries .icon, .entries .face { width: 2.75rem; flex: none; }
+.entries > li > div { flex: 1 1 9rem; }
+.entries b { font: 600 1.06rem/1.25 var(--head); }
+.entries small { display: block; color: var(--soft); }
+
+.face { display: grid; place-items: center; width: 3.5rem; flex: none; aspect-ratio: 1; border-radius: 50%; font: 700 1.1rem var(--text); color: #17171a; background: #bfe3d0; }
+.tint1 { background: #ffd23f; }
+.tint2 { background: #bcd4ff; }
+.tint3 { background: #ffc7b8; }
+.tint4 { background: #d9ccff; }
+
+.op-hero { display: flex; flex-wrap: wrap; align-items: center; gap: .9rem 1.1rem; margin-bottom: 1.4rem; }
+.op-hero > div { flex: 1 1 10rem; }
+.op-hero .icon, .op-hero .face { width: 5.5rem; flex: none; }
+.op-hero h1 { font-size: 1.9rem; }
+.op-hero .face { font-size: 1.75rem; }
+.op-check { margin-bottom: 1.25rem; padding: .9rem 1.1rem; border-radius: 1.1rem; background: var(--warn-bg); color: var(--warn); font-weight: 600; }
+.op-end { margin-top: 1rem; }
+.op-wrong { margin-bottom: 1rem; padding: .9rem 1.1rem; border-radius: 1.1rem; background: var(--bad-bg); color: var(--bad); font-weight: 600; }
+.op-note { margin-bottom: .9rem; }
+.ask .about small { display: block; color: var(--soft); font-weight: 400; }
+.card .button { margin-top: .9rem; }
+.card > .rows { margin-top: .5rem; }
+.op-now { margin: -.4rem 0 .5rem; font-size: .906rem; }
+
+.pick { border: 0; margin: 0; padding: 0; display: grid; gap: .6rem; }
+.pick label { display: flex; align-items: center; gap: .75rem; min-height: 3.25rem; margin: 0; padding: .6rem 1rem; border: 2px solid var(--line); border-radius: 1.1rem; font-weight: 400; cursor: pointer; }
+.pick label:has(:checked) { border-color: var(--ink); }
+.pick label:has(:focus-visible) { outline: 3px solid var(--focus); outline-offset: 3px; }
+.pick input { width: 1.35rem; height: 1.35rem; margin: 0; flex: none; accent-color: var(--ink); outline: none; }
+.pick b { margin-right: .4rem; }
+
+@media (min-width: 47.5em) {
+  .op-hero .icon, .op-hero .face { width: 7rem; }
+  .op-hero h1 { font-size: 2.5rem; }
+}
+
+@media (forced-colors: active) {
+  .pills a, .face, .op-wrong, .op-check { border: 1px solid; }
+  .pills a[aria-current] { border-width: 3px; }
+}

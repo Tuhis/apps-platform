@@ -105,9 +105,9 @@ func (p *Publisher) oldUse(ctx context.Context, apps []Status) (all []console.Ol
 	return all, nil
 }
 
-// inWords writes a number up to ten as a word.
+// inWords writes a number up to twelve as a word.
 func inWords(n int) string {
-	if words := strings.Fields("no one two three four five six seven eight nine ten"); n >= 0 && n < len(words) {
+	if words := strings.Fields("no one two three four five six seven eight nine ten eleven twelve"); n >= 0 && n < len(words) {
 		return words[n]
 	}
 	return fmt.Sprint(n)

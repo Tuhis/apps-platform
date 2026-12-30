@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
@@ -30,7 +31,20 @@ func (p *Publisher) hasNewConsole(u User) bool {
 // frame is what the page has around it. current is the menu's entry for it.
 func (p *Publisher) frame(ctx context.Context, u User, title, current string) (console.Frame, error) {
 	viewer, err := p.isViewer(ctx, u)
-	return console.Frame{Brand: p.cfg.Name, Title: title, User: u.Name, Current: current, Viewer: viewer}, err
+	f := console.Frame{Brand: p.cfg.Name, Title: title, User: u.Name, Current: current, Viewer: viewer}
+	noRole := false
+	if told := (*userError)(nil); errors.As(err, &told) {
+		noRole = told.status == http.StatusForbidden
+	}
+	if err == nil || noRole {
+		// Without an answer there is just no entry.
+		yes, askErr := p.access.Shows(ctx, u.ID, access.Operate)
+		f.Operator = yes && askErr == nil
+	}
+	if noRole && f.Operator { // who needs no role to be here, and has nothing to connect
+		f.Viewer, err = true, nil
+	}
+	return f, err
 }
 
 // show sends a page. The policy is set here, so none can lack it.

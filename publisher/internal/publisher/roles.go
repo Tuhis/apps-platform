@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -15,10 +16,13 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
 )
 
-// Roles are kept in OpenFGA (docs/01-roles.md). Only the operator's commands
-// here change them, and those can't be reached from outside the pod.
+// Roles are kept in OpenFGA (docs/01-roles.md), and so is who is an operator
+// (docs/04-new-console.md, D17).
 
-const roleChanged = "role.changed" // the audit log's detail is "<user ID> <role>"
+const (
+	roleChanged     = "role.changed"     // the audit log's detail is "<user ID> <role>"
+	operatorChanged = "operator.changed" // and here "<user ID> on" or off. It is no role
+)
 
 // WatchAccess looks for OpenFGA until ctx ends.
 func (p *Publisher) WatchAccess(ctx context.Context) { p.access.Run(ctx) }
@@ -34,6 +38,7 @@ func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 	handle("GET /users", p.adminUsers)
 	handle("POST /role/{user}/{role}", p.adminRole)
 	p.sharingRoutes(handle)
+	handle("POST /operator/{user}/{on}", p.adminOperator)
 	handle("POST /access-init", func(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
 		unlock, err := p.roleLock(ctx)
 		if err != nil {
@@ -52,24 +57,101 @@ func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 func (p *Publisher) roleLock(ctx context.Context) (unlock func(), err error) {
 	unlock, err = p.tryLock(ctx, "roles")
 	if errors.Is(err, errLocked) {
-		return nil, errors.New("another change of roles is under way. Try again")
+		return nil, refuse("another change of roles is under way. Try again")
 	}
 	return unlock, err
 }
 
-// setRole needs roleLock. The audit log comes first: an attempt too many in it
-// does no harm.
-func (p *Publisher) setRole(ctx context.Context, user string, role access.Role) error {
+// setRole returns the role from before. The audit log comes first: an attempt
+// too many in it does no harm. name is for the notification.
+func (p *Publisher) setRole(ctx context.Context, by User, user, name string, role access.Role) (before access.Role, err error) {
+	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
+		return "", refuse("the role must be viewer, creator or none")
+	}
+	if !access.UserID.MatchString(user) {
+		return "", refuse("%.70q isn't an ID of the login", user)
+	}
+	unlock, err := p.roleLock(ctx)
+	if err != nil {
+		return "", err
+	}
+	defer unlock()
+	roles, err := p.access.Roles(ctx)
+	if err != nil {
+		return "", err
+	}
+	before = cmp.Or(roles[user], access.None)
+	message := news(by, "made %s a %s, was %s", called(name, user), role, before)
+	if role == access.None {
+		message = news(by, "took the role from %s, was %s", called(name, user), before)
+	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-		return p.audit(ctx, tx, operator, "", roleChanged, user+" "+string(role), "")
+		return p.audit(ctx, tx, by, "", roleChanged, user+" "+string(role), message)
+	}); err != nil {
+		return before, err
+	}
+	if err := p.access.SetRole(ctx, user, role); err != nil {
+		return before, &halfDone{fmt.Sprintf("%s may not have become %s", user, role), ". Run the command again", err}
+	}
+	return before, nil
+}
+
+// setOperator makes someone an operator, or no longer one. The operator's phone
+// hears of it in any case, also if it was the command. It is recorded before it
+// is written, as a role is.
+func (p *Publisher) setOperator(ctx context.Context, by User, user, name string, on bool) error {
+	if !access.UserID.MatchString(user) {
+		return refuse("%.70q isn't an ID of the login", user)
+	}
+	unlock, err := p.roleLock(ctx)
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	actor := by.Name
+	if by != operator {
+		actor = called(by.Name, by.ID)
+	}
+	detail, message := user+" on", fmt.Sprintf("%s made %s an operator", actor, called(name, user))
+	if !on {
+		detail, message = user+" off", fmt.Sprintf("%s took the operator's rights from %s", actor, called(name, user))
+	}
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		return p.audit(ctx, tx, by, "", operatorChanged, detail, message)
 	}); err != nil {
 		return err
 	}
-	if err := p.access.SetRole(ctx, user, role); err != nil {
-		return fmt.Errorf("%s may not have become %s. Run the command again: %w", user, role, err)
+	if err := p.access.SetOperator(ctx, user, on); err != nil {
+		return &halfDone{"whether " + user + " is an operator may not have changed", ". Try again", err}
 	}
 	return nil
 }
+
+func (p *Publisher) adminOperator(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
+	on := r.PathValue("on") == "on"
+	if !on && r.PathValue("on") != "off" {
+		return errors.New("say on or off")
+	}
+	now, err := p.access.Standing(ctx)
+	if err != nil {
+		return err
+	}
+	user, name, err := p.findPerson(ctx, r.PathValue("user"), now)
+	if err != nil {
+		return err
+	}
+	if err := p.setOperator(ctx, operator, user, name, on); err != nil {
+		return err
+	}
+	say := map[bool]string{true: "an operator", false: "not an operator"}
+	fmt.Fprintf(rw, "%s: %s, was %s\n", called(name, user), say[on], say[now.Operators[user]])
+	if name == "" {
+		fmt.Fprintln(rw, neverVisited)
+	}
+	return nil
+}
+
+const neverVisited = "This ID has never visited the console or connected an agent. If you didn't expect that, check that it is right."
 
 // The login's IDs look like this. Whoever chose such a username would otherwise
 // get the role of the person with that ID.
@@ -77,7 +159,7 @@ var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]
 
 // findPerson takes an ID or a username. A username only counts if exactly one
 // person in the record has it. name is empty for someone who never visited.
-func (p *Publisher) findPerson(ctx context.Context, who string, roles map[string]access.Role) (id, name string, err error) {
+func (p *Publisher) findPerson(ctx context.Context, who string, now *access.Standing) (id, name string, err error) {
 	people, err := p.people(ctx)
 	if err != nil {
 		return "", "", err
@@ -91,7 +173,7 @@ func (p *Publisher) findPerson(ctx context.Context, who string, roles map[string
 			named = append(named, u)
 		}
 	}
-	if _, ok := roles[who]; ok || uuidRE.MatchString(who) {
+	if now != nil && now.Knows(who) || uuidRE.MatchString(who) {
 		return who, "", nil
 	}
 	switch len(named) {
@@ -112,33 +194,21 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
 		return errors.New("the role must be viewer, creator or none")
 	}
-	unlock, err := p.roleLock(ctx)
+	now, err := p.access.Standing(ctx)
 	if err != nil {
 		return err
 	}
-	defer unlock()
-	roles, err := p.access.Roles(ctx)
+	user, name, err := p.findPerson(ctx, r.PathValue("user"), now)
 	if err != nil {
 		return err
 	}
-	user, name, err := p.findPerson(ctx, r.PathValue("user"), roles)
+	before, err := p.setRole(ctx, operator, user, name, role)
 	if err != nil {
 		return err
 	}
-	who := user
-	if name != "" {
-		who = fmt.Sprintf("%s (%s)", name, user)
-	}
-	before := roles[user]
-	if before == "" {
-		before = access.None
-	}
-	if err := p.setRole(ctx, user, role); err != nil {
-		return err
-	}
-	fmt.Fprintf(rw, "%s: %s, was %s\n", who, role, before)
+	fmt.Fprintf(rw, "%s: %s, was %s\n", called(name, user), role, before)
 	if name == "" {
-		fmt.Fprintln(rw, "This ID has never visited the console or connected an agent. If you didn't expect that, check that it is right.")
+		fmt.Fprintln(rw, neverVisited)
 	}
 	if role == access.None {
 		if apps, err := p.guestOf(ctx, user); err != nil {
@@ -217,33 +287,50 @@ func (p *Publisher) adminUsers(ctx context.Context, rw http.ResponseWriter, _ *h
 	if err != nil {
 		return err
 	}
-	roles, rolesErr := p.access.Roles(ctx)
+	now, askErr := p.access.Standing(ctx)
+	if askErr != nil {
+		now = &access.Standing{}
+	}
 	w := tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "NAME\tID\tROLE\tFIRST VISIT\tAPPS")
-	for _, u := range people {
-		role := roles[u.id]
-		switch {
-		case rolesErr != nil:
-			role = "unknown"
-		case role == "":
+	fmt.Fprintln(w, "NAME\tID\tROLE\tFIRST VISIT\tAPPS\tOPERATOR")
+	line := func(name, id, visit string, apps int) {
+		role, operates := now.Roles[id], "no"
+		if role == "" {
 			role = access.None
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d\n", u.name, u.id, role, u.firstSeen.Format(time.DateOnly), u.apps)
-		delete(roles, u.id)
+		if now.Operators[id] {
+			operates = "yes"
+		}
+		if askErr != nil {
+			role, operates = "unknown", "unknown"
+		}
+		fmt.Fprintf(w, "%s\t%.70s\t%s\t%s\t%d\t%s\n", name, id, role, visit, apps, operates)
 	}
-	var others []string
-	for id := range roles {
-		others = append(others, id)
+	for _, u := range people {
+		line(u.name, u.id, u.firstSeen.Format(time.DateOnly), u.apps)
 	}
-	slices.Sort(others)
-	for _, id := range others {
-		fmt.Fprintf(w, "-\t%.70s\t%s\tnever\t0\n", id, roles[id])
+	for _, id := range neverHere(people, now) {
+		line("-", id, "never", 0)
 	}
 	w.Flush()
-	if rolesErr != nil {
-		fmt.Fprintln(rw, "error:", rolesErr)
+	if askErr != nil {
+		fmt.Fprintln(rw, "error:", askErr)
 	}
 	return nil
+}
+
+// neverHere lists the IDs that have a role, or are an operator's, without a visit.
+func neverHere(people []person, now *access.Standing) (ids []string) {
+	for id := range now.Roles {
+		ids = append(ids, id)
+	}
+	for id := range now.Operators {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return slices.DeleteFunc(slices.Compact(ids), func(id string) bool {
+		return slices.ContainsFunc(people, func(u person) bool { return u.id == id })
+	})
 }
 
 // firstVisit is what the operator is told about someone new, with what they need

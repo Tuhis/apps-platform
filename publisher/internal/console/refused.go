@@ -6,6 +6,7 @@ type Refused struct {
 	Heading string
 	Reason  string // our words, with names in them
 	Output  Words  // what the app server said, or nothing
+	Back    string // another way back than to one's apps
 }
 
 func (*Refused) template() string { return "refused" }

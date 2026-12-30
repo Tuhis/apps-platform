@@ -415,8 +415,9 @@ func (p *Publisher) copyWaiting(ctx context.Context, copied map[string]int64) er
 
 // found is what a comparison leaves for the operator.
 type found struct {
-	apps  []difference
-	roles []roleDifference
+	apps      []difference
+	roles     []roleDifference
+	operators []operatorDifference
 }
 
 // roleDifference is a role that isn't the last one in the audit log, "" for none
@@ -426,7 +427,14 @@ type roleDifference struct {
 	openfga, record access.Role
 }
 
-func (f *found) count() int { return len(f.apps) + len(f.roles) }
+// operatorDifference is somebody who is an operator in OpenFGA and not after the
+// last change in the audit log, or the other way around.
+type operatorDifference struct {
+	user            string
+	openfga, record bool
+}
+
+func (f *found) count() int { return len(f.apps) + len(f.roles) + len(f.operators) }
 
 // compareAll compares every app and role. It puts right what OpenFGA has too
 // much and what is newer in the record, and returns the rest. With an error it may
@@ -436,7 +444,7 @@ func (p *Publisher) compareAll(ctx context.Context, copied map[string]int64) (*f
 	if err != nil {
 		return nil, err
 	}
-	roles, have, err := p.access.All(ctx)
+	people, have, err := p.access.All(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -466,66 +474,81 @@ func (p *Publisher) compareAll(ctx context.Context, copied map[string]int64) (*f
 		copied[app] = now
 		f.apps = append(f.apps, left...)
 	}
-	if f.roles, err = p.compareRoles(ctx, roles); err != nil {
+	if f.roles, f.operators, err = p.comparePeople(ctx, people); err != nil {
 		return nil, err
 	}
 	return f, failed
 }
 
-// lastRoles are the newest ones in the audit log.
-func (p *Publisher) lastRoles(ctx context.Context) (map[string]access.Role, error) {
+// lastChanges are the newest ones of this kind in the audit log, by person.
+func (p *Publisher) lastChanges(ctx context.Context, event string) (map[string]string, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT DISTINCT ON (split_part(detail, ' ', 1)) split_part(detail, ' ', 1), split_part(detail, ' ', 2)
-		FROM audit WHERE event = $1 ORDER BY split_part(detail, ' ', 1), id DESC`, roleChanged)
+		FROM audit WHERE event = $1 ORDER BY split_part(detail, ' ', 1), id DESC`, event)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	last := map[string]access.Role{}
+	last := map[string]string{}
 	for rows.Next() {
-		var user string
-		var role access.Role
-		if err := rows.Scan(&user, &role); err != nil {
+		var user, to string
+		if err := rows.Scan(&user, &to); err != nil {
 			return nil, err
 		}
-		last[user] = role
+		last[user] = to
 	}
 	return last, rows.Err()
 }
 
-// compareRoles changes nobody's role: which side is right can't be told.
-func (p *Publisher) compareRoles(ctx context.Context, roles map[string]access.Role) ([]roleDifference, error) {
-	differ := func(roles map[string]access.Role) (all []roleDifference, err error) {
-		last, err := p.lastRoles(ctx)
+// comparePeople changes nobody's role, and makes nobody an operator: which side
+// is right can't be told.
+func (p *Publisher) comparePeople(ctx context.Context, now *access.Standing) (roles []roleDifference, operators []operatorDifference, err error) {
+	differ := func() error {
+		roles, operators = nil, nil
+		last, err := p.lastChanges(ctx, roleChanged)
 		if err != nil {
-			return nil, err
+			return err
 		}
-		users := maps.Clone(last)
-		maps.Copy(users, roles)
+		users := maps.Clone(now.Roles)
+		for user, role := range last {
+			users[user] = access.Role(role)
+		}
 		for _, user := range slices.Sorted(maps.Keys(users)) {
-			d := roleDifference{user, roles[user], last[user]}
+			d := roleDifference{user, now.Roles[user], access.Role(last[user])}
 			if d.openfga == "" {
 				d.openfga = access.None
 			}
 			if d.openfga != d.record {
-				all = append(all, d)
+				roles = append(roles, d)
 			}
 		}
-		return all, nil
+		if last, err = p.lastChanges(ctx, operatorChanged); err != nil {
+			return err
+		}
+		either := maps.Clone(now.Operators)
+		for user := range last {
+			either[user] = true
+		}
+		for _, user := range slices.Sorted(maps.Keys(either)) {
+			if d := (operatorDifference{user, now.Operators[user], last[user] == "on"}); d.openfga != d.record {
+				operators = append(operators, d)
+			}
+		}
+		return nil
 	}
-	all, err := differ(roles)
-	if err != nil || all == nil {
-		return nil, err
+	if err := differ(); err != nil || roles == nil && operators == nil {
+		return nil, nil, err
 	}
 	// Perhaps one is being changed.
 	unlock, err := p.roleLock(ctx)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer unlock()
-	if roles, err = p.access.Roles(ctx); err != nil {
-		return nil, err
+	if now, err = p.access.Standing(ctx); err != nil {
+		return nil, nil, err
 	}
-	return differ(roles)
+	err = differ()
+	return roles, operators, err
 }
 
 func (p *Publisher) sharingRoutes(handle func(pattern string, f func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error)) {
@@ -569,9 +592,9 @@ func (p *Publisher) adminAccess(ctx context.Context, rw http.ResponseWriter, r *
 	} else {
 		fmt.Fprintf(rw, "%s is invite-only\n", app)
 	}
-	fmt.Fprintf(rw, "author: %s%s\n", called(names, s.Owner), note(access.Owner(s.Owner), s.Owner))
+	fmt.Fprintf(rw, "author: %s%s\n", called(names[s.Owner], s.Owner), note(access.Owner(s.Owner), s.Owner))
 	for _, g := range s.Guests {
-		fmt.Fprintf(rw, "guest: %s%s\n", called(names, g.ID), note(access.Guest(g.ID), g.ID))
+		fmt.Fprintf(rw, "guest: %s%s\n", called(names[g.ID], g.ID), note(access.Guest(g.ID), g.ID))
 	}
 	if err := errors.Join(haveErr, rolesErr); err != nil {
 		fmt.Fprintln(rw, "Whether that is in force isn't known:", err)
@@ -597,11 +620,12 @@ func (p *Publisher) names(ctx context.Context) (map[string]string, error) {
 	return names, err
 }
 
-func called(names map[string]string, id string) string {
-	if names[id] == "" {
+// called names a person so that nobody can be mistaken for them.
+func called(name, id string) string {
+	if name == "" {
 		return id
 	}
-	return fmt.Sprintf("%s (%s)", names[id], id)
+	return fmt.Sprintf("%s (%s)", name, id)
 }
 
 func (p *Publisher) adminShare(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
@@ -616,14 +640,14 @@ func (p *Publisher) adminShare(ctx context.Context, rw http.ResponseWriter, r *h
 		if who == "" {
 			return refuse("say who: a username or an ID")
 		}
-		roles, err := p.access.Roles(ctx)
+		now, err := p.access.Standing(ctx)
 		if err != nil {
 			return err
 		}
-		if user, _, err = p.findPerson(ctx, who, roles); err != nil {
+		if user, _, err = p.findPerson(ctx, who, now); err != nil {
 			return err
 		}
-		if what == "add" && roles[user] == "" {
+		if what == "add" && now.Roles[user] == "" {
 			return refuse("%s has no role, so they couldn't open it. Give them one first: `admin role`", who)
 		}
 	default:
@@ -682,6 +706,16 @@ func (p *Publisher) adminCompare(ctx context.Context, rw http.ResponseWriter, _ 
 		}
 		w.Flush()
 	}
+	if f.operators != nil {
+		fmt.Fprintln(rw, "Operators who differ from the audit log. OpenFGA counts. Set the right one with `admin operator`.")
+		w := tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
+		fmt.Fprintln(w, "NAME\tID\tOPENFGA\tAUDIT LOG")
+		say := map[bool]string{true: "operator", false: "not one"}
+		for _, d := range f.operators {
+			fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", names[d.user], d.user, say[d.openfga], say[d.record])
+		}
+		w.Flush()
+	}
 	return nil
 }
 
@@ -704,11 +738,11 @@ func (p *Publisher) adminSettle(ctx context.Context, rw http.ResponseWriter, r *
 	}
 	user := ""
 	if who != "" && who != "everyone" {
-		roles, err := p.access.Roles(ctx)
+		now, err := p.access.Standing(ctx)
 		if err != nil {
 			return err
 		}
-		if user, _, err = p.findPerson(ctx, who, roles); err != nil {
+		if user, _, err = p.findPerson(ctx, who, now); err != nil {
 			return err
 		}
 	}
@@ -783,14 +817,14 @@ func (p *Publisher) adminAskAll(ctx context.Context, rw http.ResponseWriter, _ *
 		for _, user := range slices.Sorted(maps.Keys(roles)) {
 			_, ok, err := p.access.MayOpen(ctx, user, app)
 			if err != nil {
-				return fmt.Errorf("no answer about %s and %s: %w", app, called(names, user), err)
+				return fmt.Errorf("no answer about %s and %s: %w", app, called(names[user], user), err)
 			}
 			if ok {
 				let++
 				continue
 			}
 			refused++
-			fmt.Fprintf(rw, "%s: not %s\n", app, called(names, user))
+			fmt.Fprintf(rw, "%s: not %s\n", app, called(names[user], user))
 		}
 	}
 	fmt.Fprintf(rw, "%d times yes, %d times no\n", let, refused)

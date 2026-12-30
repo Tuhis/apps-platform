@@ -440,7 +440,18 @@ func TestOpenFGAComesBackEmpty(t *testing.T) {
 
 func TestOpenFGAIsRestored(t *testing.T) {
 	e, _ := shared(t)
+	operates := func(who as, on bool) {
+		t.Helper()
+		if err := e.p.setOperator(t.Context(), operator, who.id, who.name, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	operates(anna, true)
+	operates(dave, true)
+	e.same()
 	restore := e.backupOpenFGA()
+	operates(dave, false)
+	operates(erin, true)
 	e.share("todo/remove/bob")
 	e.share("todo/add/erin")
 	e.publish(erin, "chess")
@@ -454,7 +465,13 @@ func TestOpenFGAIsRestored(t *testing.T) {
 	if len(f.apps) != 0 || !slices.Equal(f.roles, []roleDifference{{"id-carl", access.Viewer, access.None}}) {
 		t.Fatalf("%+v", f)
 	}
-	wantText(t, e.admin("GET", "/access-compare"), "carl  id-carl  viewer   none")
+	// Of the operators, the one removed since is one again, and the new one isn't.
+	if !slices.Equal(f.operators, []operatorDifference{{"id-dave", true, false}, {"id-erin", false, true}}) {
+		t.Fatalf("%+v", f.operators)
+	}
+	wantText(t, e.admin("GET", "/access-compare"), "carl  id-carl  viewer   none", "id-dave  operator  not one", "id-erin  not one   operator")
+	operates(dave, false)
+	operates(erin, true)
 	e.role(carl, access.None)
 	e.same()
 	e.wantIn("chess", anna, bob, erin)

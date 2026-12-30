@@ -195,8 +195,9 @@ The operator's commands run in the publisher's container:
 /publisher admin delete <app>
 /publisher admin rebuild-all     # after losing the VM's disk
 
-/publisher admin users           # name, ID, role, first visit, apps
+/publisher admin users           # name, ID, role, first visit, apps, whether an operator
 /publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
+/publisher admin operator <who> on    # may use the operator's pages in the new console. Or off
 /publisher admin access-init     # loads the model into OpenFGA; can be repeated
 
 /publisher admin access <app>             # who can open it, and whether that is in force
@@ -282,9 +283,9 @@ harmless program in the VM that must raise an alarm.
 
 ### The new console
 
-It is being built beside today's ([docs/04](docs/04-new-console.md)). `NEW_CONSOLE` says
-who gets it: IDs of logins with commas between, or `everyone`. Without it nobody does. A page
-that isn't built yet stays as it is today for them too.
+It replaces the one from before ([docs/04](docs/04-new-console.md)), whose pages stay for a
+while as the way back. `NEW_CONSOLE` says who gets it: IDs of logins with commas between, or
+`everyone`. Without it nobody does.
 
 Its pages are in `internal/console`, which knows neither the database nor the worker. Each
 is a struct with a template, and has samples with invented data in
@@ -298,6 +299,12 @@ go run ./gallery          # http://127.0.0.1:8090/gallery
 The browser tests open the same pages in Chromium and WebKit. They look for what doesn't fit
 the screen, can't be read or used, or is refused by the content policy. CI keeps a picture of
 every page with the run.
+
+Operators have pages of their own there, below `/operator`: every app, people with their roles
+and limits, repairs, and agents' notes. They do what the commands above do, except `access-init`,
+those about who can open an app (`access` and the other `access-` ones) and those about alarms,
+which have no page yet. For anyone else these addresses don't exist. The first operator is made with
+`admin operator`.
 
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one
 types a secret don't load it, and neither do refusals.

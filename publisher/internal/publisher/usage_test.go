@@ -568,7 +568,7 @@ func TestAStartDoesntUndoAStop(t *testing.T) {
 	e.worker.Lock()
 	e.worker.before = func(r *http.Request) {
 		if r.URL.Path == "/v1/usage" {
-			if err := e.p.setStopped(r.Context(), "todo", true); err != nil {
+			if err := e.p.setStopped(r.Context(), operator, "todo", true); err != nil {
 				t.Error(err)
 			}
 		}
@@ -586,7 +586,7 @@ func TestAStartDoesntUndoAStop(t *testing.T) {
 	e.worker.Lock()
 	e.worker.before = nil
 	e.worker.Unlock()
-	if err := e.p.setStopped(t.Context(), "todo", false); err != nil {
+	if err := e.p.setStopped(t.Context(), operator, "todo", false); err != nil {
 		t.Fatal(err)
 	}
 	wantText(t, e.must(anna, "start_app", args{"app": "todo"}), "runs again")

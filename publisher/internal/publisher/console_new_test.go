@@ -70,7 +70,7 @@ func TestNewConsoleIsForThoseNamed(t *testing.T) {
 }
 
 // fillIn makes an address from a route's pattern.
-var fillIn = strings.NewReplacer("{$}", "", "{app}", "todo", "{version}", "1", "{name}", "KEY")
+var fillIn = strings.NewReplacer("{$}", "", "{app}", "todo", "{version}", "1", "{name}", "KEY", "{id}", "id-anna", "{note}", "1")
 
 // onlyNew are the routes that today's console doesn't have.
 var onlyNew = regexp.MustCompile(`/(start|go-back|delete|saved|removed|remove|state)$`)
@@ -91,7 +91,7 @@ func TestEveryRouteNeedsALogin(t *testing.T) {
 			}
 			// Someone who may do nothing here gets no further either.
 			want := 403
-			if e.p.cfg.NewConsole == "" && onlyNew.MatchString(pattern) {
+			if e.p.cfg.NewConsole == "" && (onlyNew.MatchString(pattern) || strings.HasPrefix(path, "/operator")) {
 				want = 404 // for them there is no such address
 			}
 			if resp, _ := e.open(as{id: "id-stranger", name: "stranger"}, method, path, nil); resp.StatusCode != want {

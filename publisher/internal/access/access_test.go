@@ -419,6 +419,103 @@ func TestARelationThatIsNoRoleIsNotShown(t *testing.T) {
 	}
 }
 
+func TestAnOperatorHasNoRole(t *testing.T) {
+	t.Parallel()
+	c := accesstest.New(t).Client(t)
+	want := func(user string, operate, publish, open bool) {
+		t.Helper()
+		for q, want := range map[access.Question]bool{access.Operate: operate, access.Publish: publish, access.OpenApps: open} {
+			if got, err := c.May(t.Context(), user, q); err != nil || got != want {
+				t.Fatalf("%s, %s: %v %v", user, q, got, err)
+			}
+		}
+	}
+	set := func(user string, on bool) {
+		t.Helper()
+		if err := c.SetOperator(t.Context(), user, on); err != nil {
+			t.Fatal(err)
+		}
+	}
+	want("anna", false, false, false)
+	for range 2 { // it can be repeated
+		set("anna", true)
+	}
+	want("anna", true, false, false)
+	if err := c.SetRole(t.Context(), "anna", access.Creator); err != nil {
+		t.Fatal(err)
+	}
+	if err := c.SetRole(t.Context(), "bob", access.Creator); err != nil {
+		t.Fatal(err)
+	}
+	want("anna", true, true, true)
+	want("bob", false, true, true)
+	all, err := c.Standing(t.Context())
+	if err != nil || !reflect.DeepEqual(all, &access.Standing{Roles: map[string]access.Role{"anna": access.Creator, "bob": access.Creator}, Operators: map[string]bool{"anna": true}}) {
+		t.Fatal(all, err)
+	}
+	// Neither change touches the other.
+	if err := c.SetRole(t.Context(), "anna", access.None); err != nil {
+		t.Fatal(err)
+	}
+	want("anna", true, false, false)
+	for range 2 {
+		set("anna", false)
+	}
+	want("anna", false, false, false)
+	for _, id := range []string{"", "*", "a:b", "group:x#member", strings.Repeat("a", 65)} {
+		if c.SetOperator(t.Context(), id, true) == nil {
+			t.Errorf("an operator called %q", id)
+		}
+	}
+}
+
+// before is the model of the releases before NC8.
+const before = `{"schema_version":"1.1","type_definitions":[{"type":"user"},{"type":"platform","relations":{
+	"creator":{"this":{}},"viewer":{"union":{"child":[{"this":{}},{"computedUserset":{"relation":"creator"}}]}},
+	"can_publish":{"computedUserset":{"relation":"creator"}},"can_open_apps":{"computedUserset":{"relation":"viewer"}}},
+	"metadata":{"relations":{"creator":{"directly_related_user_types":[{"type":"user"}]},"viewer":{"directly_related_user_types":[{"type":"user"}]}}}}]}`
+
+func TestAnOlderReleaseBesideTheOperators(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	store := post(t, s, "/stores", fmt.Sprintf(`{"name":%q}`, s.Config.Store))["id"].(string)
+	old := post(t, s, "/stores/"+store+"/authorization-models", before)["authorization_model_id"].(string)
+	write := func(what, user, relation string) {
+		post(t, s, "/stores/"+store+"/write", fmt.Sprintf(`{"authorization_model_id":%q,%q:{"tuple_keys":[{"user":"user:%s","relation":%q,"object":"platform:apps"}]}}`, old, what, user, relation))
+	}
+	allowed := func(user, question string) bool {
+		return post(t, s, "/stores/"+store+"/check", fmt.Sprintf(`{"authorization_model_id":%q,"tuple_key":{"user":"user:%s","relation":%q,"object":"platform:apps"}}`, old, user, question))["allowed"] == true
+	}
+	write("writes", "anna", "creator")
+
+	c := access.New(s.Config, slog.New(slog.DiscardHandler))
+	if ok, err := c.May(t.Context(), "anna", access.Publish); ok || err == nil {
+		t.Fatal("an answer without this release's model", ok, err)
+	}
+	if done, err := c.Init(t.Context()); err != nil || !strings.HasPrefix(done, "loaded the model: ") {
+		t.Fatal(done, err)
+	}
+	for _, who := range []string{"anna", "bob"} {
+		if err := c.SetOperator(t.Context(), who, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The roles are the same, and being an operator is no right there.
+	if ok, err := c.May(t.Context(), "anna", access.Publish); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	if !allowed("anna", "can_publish") || allowed("bob", "can_publish") || allowed("bob", "can_open_apps") {
+		t.Fatal("the older release answers something else than before")
+	}
+	// What it changes counts here too.
+	write("deletes", "anna", "creator")
+	write("writes", "carl", "viewer")
+	want := &access.Standing{Roles: map[string]access.Role{"carl": access.Viewer}, Operators: map[string]bool{"anna": true, "bob": true}}
+	if got, err := c.Standing(t.Context()); err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatal(got, err)
+	}
+}
+
 // Only one of MayOpen's two questions fails.
 func TestHalfAnAnswerOpensNothing(t *testing.T) {
 	t.Parallel()

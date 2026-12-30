@@ -423,7 +423,7 @@ func (p *Publisher) closeAll(ctx context.Context, w io.Writer) error {
 	errLeft := errors.New("it isn't as it was")
 	closed, failed := map[string]bool{}, false
 	for _, a := range open {
-		who := called(names, a.owner)
+		who := called(names[a.owner], a.owner)
 		if roles[a.owner] != access.Creator {
 			fmt.Fprintf(w, "%s: SKIPPED, as its author %s can't publish any more. Settle it with `admin access %s everyone` or `invited`\n", a.name, who, a.name)
 			continue
@@ -481,7 +481,7 @@ func (p *Publisher) closeAll(ctx context.Context, w io.Writer) error {
 		} else if d := compareAccess(a.name, s, have); !d.same() {
 			text = waits
 		}
-		fmt.Fprintf(w, "%s: closed earlier (%s)%s\n", a.name, called(names, a.owner), text)
+		fmt.Fprintf(w, "%s: closed earlier (%s)%s\n", a.name, called(names[a.owner], a.owner), text)
 	}
 	if failed {
 		return errors.New("not all of it worked. Run it again")
