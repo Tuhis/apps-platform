@@ -8,7 +8,7 @@ agents, each behind a shared login, without trusting the code they publish.
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
 | `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use |
 | `publisher/` | The part outside it that decides who may do what | In use |
-| `plugin/` | App templates (`plugin/templates`), later also a Claude Code plugin | Templates only |
+| `plugin/` | The Claude Code plugin: a skill, app templates and the MCP server's address | In use |
 
 The Kubernetes manifests and the design are in a private repo.
 
@@ -121,3 +121,17 @@ cd publisher && go test ./...
 
 Settings are environment variables: see `main.go`. The `publisher` workflow
 pushes `ghcr.io/tuhis/apps-publisher`.
+
+## The Claude Code plugin
+
+For people with an invitation. `.claude-plugin/marketplace.json` makes this repo
+a marketplace with one plugin, `plugin/`:
+
+```bash
+claude plugin marketplace add Tuhis/apps-platform
+claude plugin install ioio-vibe@ioio-vibe
+```
+
+What an app must do is not in the skill but in the server's instructions
+(`publisher/internal/publisher/instructions.md`), which every client gets. It has
+no version number, so every commit counts as a new version.

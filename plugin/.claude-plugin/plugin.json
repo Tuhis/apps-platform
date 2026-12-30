@@ -1,0 +1,6 @@
+{
+  "name": "ioio-vibe",
+  "description": "Publish small web apps that only invited friends can open. For people with an invitation.",
+  "author": { "name": "Tuhis" },
+  "repository": "https://github.com/Tuhis/apps-platform"
+}
