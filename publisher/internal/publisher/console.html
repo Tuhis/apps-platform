@@ -58,12 +58,6 @@ claude plugin install ioio-vibe@ioio-vibe</pre>
 <li>Install <code>ioio-vibe</code> from the list.</li>
 <li>Connect the plugin's <code>ioio-vibe</code> connector and sign in.</li>
 </ol>
-<h2>Without the plugin</h2>
-<p>The plugin adds templates and a short guide for Claude. Publishing works without it, also in claude.ai:</p>
-<ul>
-<li>claude.ai and Claude Desktop: in Settings, open Connectors and add a custom connector with the URL <code>{{.Data.PublicURL}}/mcp</code>. It needs no client ID.</li>
-<li>Claude Code: <code>claude mcp add --scope user --transport http {{.Data.Name}} {{.Data.PublicURL}}/mcp</code></li>
-</ul>
 <h2>First time</h2>
 <p>When you sign in, you may be asked to give Claude access. Then ask it to make something and publish it.</p>
 <h2>Good to know</h2>
