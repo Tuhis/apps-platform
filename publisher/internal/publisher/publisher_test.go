@@ -530,6 +530,7 @@ func TestOthersAppsDontExist(t *testing.T) {
 	for tool, more := range map[string]args{
 		"prepare_upload": {}, "put_files": {"base_version": 1}, "deploy": {"upload_id": waiting}, "get_deployment": {"version": 1}, "get_logs": {},
 		"rollback": {"version": 1}, "request_secret": {"name": "KEY"}, "download_source": {"version": 1}, "download_data": {}, "delete_app": {},
+		"send_feedback": {"kind": "error", "text": "It failed."},
 	} {
 		more["app"] = "todo"
 		theirs, ok := e.call(bob, tool, more)

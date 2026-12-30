@@ -451,6 +451,9 @@ func (p *Publisher) tidy(ctx context.Context) error {
 	if _, err := p.db.ExecContext(ctx, `DELETE FROM downloads WHERE expires < unixepoch()`); err != nil {
 		return err
 	}
+	if _, err := p.db.ExecContext(ctx, `DELETE FROM feedback WHERE time < unixepoch() - $1`, int64(keepNote.Seconds())); err != nil {
+		return err
+	}
 	files, err := os.ReadDir(filepath.Join(p.cfg.DataDir, "uploads"))
 	if err != nil {
 		return err

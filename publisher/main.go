@@ -84,10 +84,14 @@ func admin(args []string) error {
 		method, path = http.MethodGet, "/users"
 	case len(args) == 2 && args[0] == "admin" && (args[1] == "access-init" || args[1] == "access-start"):
 		path = "/" + args[1]
+	case len(args) == 2 && args[0] == "admin" && args[1] == "feedback":
+		method, path = http.MethodGet, "/feedback"
+	case len(args) == 3 && args[0] == "admin" && args[1] == "feedback-delete":
+		path = "/feedback-delete/" + url.PathEscape(args[2])
 	case len(args) == 4 && args[0] == "admin" && args[1] == "role":
 		path = "/role/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
 	default:
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <user ID> creator|viewer|none | access-init | access-start")
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <user ID> creator|viewer|none | access-init | access-start | feedback | feedback-delete <note>")
 	}
 	req, err := http.NewRequest(method, "http://"+adminListen+path, nil)
 	if err != nil {
