@@ -1,14 +1,19 @@
 # R4 — A new console
 
 **Scope**: the look of the console, its pages and main flows, what it is built with, and
-how it replaces today's. No change to the VM, the worker or the MCP server, and no new
-right for anyone.
+how it replaces today's. Creators can also start, go back and delete there, and the
+operator gets pages for apps, people, limits and agents' notes. No change to the VM, the
+worker or the MCP server.
 
 **Builds on**: the [publisher](../README.md#the-publisher), its console as it is after
-[R7's `RL8`](07-resource-limits.md#the-console), and [R1's roles](01-roles.md). R2, R3 and
+[R7's `RL8`](07-resource-limits.md#the-console), R7's `start_app` (`RL3`) and limits for
+one app or person (`RL6`), and [R1's roles](01-roles.md). R2, R3 and
 R5 in [`ROADMAP.md`](../ROADMAP.md) put their parts into it.
 
 **Chunk prefix**: `NC`.
+
+*Revised 2026-12-30 after the owner's answers. The first draft moved all pages to the new
+look and then changed them one by one, and had neither actions nor pages for the operator.*
 
 ## Why
 
@@ -28,7 +33,9 @@ What people come for:
 | Creator | See how close an app is to its limits, and when it hit one | R7 |
 | Creator | See and change who can open an app; invite someone | R2, R3 |
 | Viewer | Find an app that someone shared, and open it | R5 |
+| Creator | Start a stopped app, go back to an older version, delete an app, without an agent at hand | New (OD5) |
 | Former creator | Download what their apps kept | Today |
+| Operator | Give someone a role, change limits, stop an app, read agents' notes | Today with commands; new here (OD6) |
 
 Most of these take one look or one tap, and many happen on a phone.
 
@@ -36,13 +43,15 @@ Most of these take one look or one tap, and many happen on a phone.
 
 | Goal | Verified by |
 |---|---|
-| Every page works and reads well at 320 px and at 1,280 px, in light and dark | `NC1` browser tests on every page and state; the owner's look at each chunk |
+| Every page works and reads well at 320 px and at 1,280 px, in light and dark | `NC1` browser tests on every page and state; the owner's look before the switch |
 | Whether something is wrong is the first thing one reads, in words | `NC2` tests |
 | Everything a person must be able to do works without scripts | `NC5`: the browser tests pass with scripts turned off |
-| No page has a known accessibility fault, and every flow works with a keyboard and a screen reader | `NC1`: axe on every page and state; `NC5`: a pass by hand |
-| Text from apps, their authors and the app server can't become markup or script | `NC1` to `NC5` tests with hostile text in every field, and the policy in [Containment](#containment) |
+| No page has a known accessibility fault, and every flow works with a keyboard and a screen reader | `NC1`: axe on every page and state; `NC7`: a pass by hand |
+| Text from apps, their authors and the app server can't become markup or script | `NC1` to `NC8` tests with hostile text in every field, and the policy in [Containment](#containment) |
 | Each of today's protections still holds | The tests listed in [Containment](#containment) |
 | Links that agents have given keep working | `NC4` test |
+| No app is deleted, stopped or changed by a page of an app, or by a tap too many | `NC6` and `NC8` tests |
+| Only the operator gets the operator's pages, and hears of every change made there | `NC8` tests |
 | A new page can be built from existing parts, and seen without a database | `NC1`: the gallery |
 
 ## Questions for the owner
@@ -51,10 +60,12 @@ Most of these take one look or one tap, and many happen on a phone.
 |---|---|---|---|
 | OD1 | Which look? Three were drawn: a **home screen** with big icons, a **workbench** with a sidebar and tables, and a **headline** page whose colour follows the state | **The home screen, with the workbench's charts on an app's own page and the headline's plain sentences for problems.** With at most five apps for each person, tables stay mostly empty, and viewers can have the same page as creators | As recommended, 2026-12-30, and after a second round the look in [the reference images](#the-look) |
 | OD2 | Which agents does the page about connecting one explain? | – | Claude Code, and Claude Desktop together with claude.ai, 2026-12-30 |
-| OD3 | What is it built with? See [the comparison](#what-to-build-it-with) | **Server-rendered Go templates, as today, with one small script of our own.** No framework, and no build step | Open |
-| OD4 | Does it replace today's console at once, or page by page? | **The new look comes to all pages at once, and then the pages get their new layout one by one.** Nobody sees two looks side by side, and each step is small enough to review and to undo | Open |
-| OD5 | Can people do more in it than today: start a stopped app, go back to an older version, delete an app? | **Not in R4.** Agents already go back and delete, and will start one with R7's `start_app` (`RL3`). Each of the three here is one more thing that a hostile page could try to set off. Starting and going back would be handy on a phone, so the app's page has room for them later | Open |
-| OD6 | Does the operator get pages in it: people, roles, limits, agents' notes? | **No.** The operator's commands can't be reached from outside. As web pages, a mistake in the console could give someone a role or stop everyone's apps | Open |
+| OD3 | What is it built with? See [the comparison](#what-to-build-it-with) | **Server-rendered Go templates, as today, with one small script of our own.** No framework, and no build step | As recommended, 2026-12-30 |
+| OD4 | Does it replace today's console at once, or page by page? | The new look on all pages at once, and then the pages one by one | **All at once**, 2026-12-30. Until then it is merged in steps that only chosen accounts see: first the owner, with real apps, then everyone (D14) |
+| OD5 | Can people do more in it than today: start a stopped app, go back to an older version, delete an app? | Not in R4. Agents already go back and delete, and will start one with R7's `start_app` (`RL3`). Each of the three here is one more thing that a hostile page could try to set off | **All three**, 2026-12-30. To delete one, its name must be typed, as recommended |
+| OD6 | Does the operator get pages in it: people, roles, limits, agents' notes? | No. The operator's commands can't be reached from outside. As web pages, a mistake in the console could give someone a role or stop everyone's apps | **Yes, all of it**, 2026-12-30, as the last part of R4, after the switch |
+| OD7 | How are the operator's pages kept apart from the rest? | An address of their own, with a login that ends after an hour. A flaw in the console, or a browser left open, then couldn't act as the operator | **The same console, without another login**, 2026-12-30. [What that means](#what-od7-accepts) |
+| OD8 | What stays a command, even so? | **Making someone an operator, and recovery and setup**: `rebuild-all`, `access-init`, and what R2 and R12 add of that kind. Then nobody who gets into the pages can stay there, and what is needed when the pages are down doesn't depend on them | To be confirmed. The design follows the recommendation |
 
 ## Decisions
 
@@ -70,9 +81,16 @@ Most of these take one look or one tap, and many happen on a phone.
 | D8 | **The script never turns text into HTML.** It writes text, or loads the page again. The browser enforces it with [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API). | Updating parts of a page with HTML from the server is where such scripts usually go wrong. |
 | D9 | **Pages where one types a secret load no script at all**, and their policy allows none. | Whatever happens to the script one day, it can't read a secret. It costs the "saving" animation. |
 | D10 | **Two typefaces are served from here**: [Gabarito](https://github.com/naipefoundry/gabarito) for headings and names, [Figtree](https://github.com/erikdkennedy/figtree) for the rest. Together 52 KB, both under the SIL Open Font License, whose text is in the repo beside them. | They carry most of the look. Nothing is fetched from another site. Letters that they lack come from the system's own font. |
-| D11 | **Fonts, styles and the script have a hash of their content in their address**, and may be cached for good. Pages still aren't. A copy that gets a hash it doesn't know answers with its own file, not to be cached. | Else 52 KB of fonts load again with every page. During an update, two releases answer side by side. |
+| D11 | **Fonts, styles and the script have a hash of their content in their address**, and may be cached for good. Pages still aren't. A copy of the publisher that gets a hash it doesn't know answers with its own file, not to be cached. | Else 52 KB of fonts load again with every page. During an update, two releases answer side by side. |
 | D12 | **Times are shown in the person's own time zone if the script runs, and otherwise in UTC, with "UTC" beside them.** | The server doesn't know the zone. "Yesterday at 21:40" that is two hours off is worse than a UTC time that says so. |
 | D13 | **Browser tests run with Playwright, in Chromium and WebKit**, as a job of their own that can't publish anything. | WebKit is what every iPhone uses. The usual Go libraries for this, chromedp and rod, drive only Chrome. Its packages come from npm, but never into the image. |
+| D14 | **A setting says who gets the new console**: nobody, a list of login IDs, or everyone. The same addresses then show the new page if there is one, and today's if not. Routes, access and actions are the same code for both. After the switch, today's pages and the setting are removed. | OD4. Each step can be merged and deployed without anyone else seeing it, the owner tries it with real apps, and the way back is the setting. |
+| D15 | **What can't be undone has a page of its own**, which says what will be lost. Deleting needs the app's name typed, and the server compares it. Going back needs one more tap. Starting needs none. | The page works without a script, and nothing is deleted by a tap too many. |
+| D16 | **Actions here call the same functions as the agents' tools**, with the same checks, limits and audit log. | One place decides. An app that the operator stopped can't be started from here either. |
+| D17 | **Being the operator is a relation of its own in OpenFGA**, `operator`, with the question `can_operate`. Only `publisher admin operator <who> on` or `off` writes it. It isn't a role: the operator also is a creator or a viewer, or neither. | It is asked at each request like the others, and no page can give it (OD8). |
+| D18 | **The operator's pages load no script**, as those for secrets (D9). For everyone else, their addresses answer like ones that don't exist. | They show the most text from others, and can do the most. |
+| D19 | **Every change on the operator's pages is recorded with the person who made it, and sent to the operator's phone** in the same transaction, as other notifications are. | With OD7, this is how someone else at work there is noticed. |
+| D20 | **The operator's pages show no more than the commands do**: no data, source, secrets' names or logs of other people's apps. | The operator can get at those in other ways, but one stolen session shouldn't. |
 
 ## The look
 
@@ -90,6 +108,14 @@ exact to the pixel, and where they differ from the text, the text counts.
 **Entering a secret, the page after it, and connecting an agent.**
 
 ![The page for a secret, its confirmation, and the page for connecting an agent](04-new-console/secret-and-agent.png)
+
+**Starting, going back and deleting.**
+
+![A stopped app, going back to a version and deleting an app](04-new-console/actions.png)
+
+**The operator's pages**: apps, one app, people, a role, and agents' notes.
+
+![The operator's pages at phone and computer widths, light and dark](04-new-console/operator.png)
 
 Known differences:
 
@@ -113,7 +139,7 @@ Known differences:
 | **Build and tests on GitHub's runners** | As today | As today, and a job with browsers | Node in the image's build, a second lock file that decides what is published, and a JSON API that needs tests of its own |
 | **Extending it** | One language, one way. Agents know both well | The same. Someone who adds a page needs no script | The most examples to copy from, but two languages, and every page is made twice: as an API and as a view |
 
-The console has about ten pages that show things, and four forms. A framework pays off when
+The console has about fifteen pages that show things, and ten small forms. A framework pays off when
 much changes on the screen without a new page, and here little does. If a later item needs
 that, it can bring one for its page: the views get plain structs (D5), so an API could give
 out the same.
@@ -127,7 +153,9 @@ out the same.
 | [htmx](https://htmx.org) or a similar library | It lets attributes in the page load and insert HTML. That is what D8 rules out, and we need four small things |
 | Parts of a page that update with HTML from the server | D8. The page loads again when something changed, which looks the same here |
 | Icons that authors upload or their agents draw | Pictures from hostile people on the page where secrets are typed. R5 can ask again what an app says about itself |
-| The old and the new console side by side, with a switch | Two of everything to keep safe, for a handful of people |
+| A switch in the page between the old and the new console | OD4. The setting of D14 is for trying it out, and goes away |
+| Pages for the operator that a browser shows only after another login, or at another address | Recommended, but the owner chose the convenience (OD7). The pages are apart in the code, so it can still be done |
+| Asking "are you sure?" with a script | It wouldn't be there without one, and doesn't say what will be lost |
 | A new address for the console | Agents have given links to the old one |
 | Comparing screenshots in CI pixel by pixel | They differ with each browser update. The tests ask what is on the page, and a person looks at the pictures |
 | Tailwind or another CSS toolkit | A build step or a very large file, for one stylesheet |
@@ -137,9 +165,10 @@ out the same.
 **Nothing changes for an app.** It gets no new way out, and it can't reach the console from
 the VM today or after this. `isolation.nix` and `worker.nix` need no new case.
 
-What changes is what the console's pages may load. The policy today, and after `NC5`:
+What changes is what the console's pages may load, and what can be done there. The policy
+today, and after `NC5`:
 
-| Part of the content policy | Today | Pages for secrets and refusals | Other pages |
+| Part of the content policy | Today | Pages for secrets, refusals and the operator | Other pages |
 |---|---|---|---|
 | `default-src`, `frame-ancestors`, `base-uri` | `'none'` | The same | The same |
 | `style-src`, `form-action` | `'self'` | The same | The same |
@@ -160,6 +189,7 @@ Today's protections, from the code, and how each is kept:
 | Forms from other origins are refused (`http.CrossOriginProtection`) | It wraps the whole router, as today | `TestConsoleSecrets`: refused from another site and from an app's, works from here |
 | The download of data starts only from the console or the address bar | Untouched | The same request from an app's page is refused, and works from here |
 | The page can't be framed, may load nothing from elsewhere, and sends forms only home | The table above. The policy is set where pages are rendered, so none can lack it | Every page of the gallery and every refusal is checked for its exact policy |
+| No page writes a role ([docs/01](01-roles.md), D8) | **Given up** with OD6. The checks below stand in its place | `NC8` tests |
 | `nosniff`; pages aren't stored; no address is given to other sites (`Referrer-Policy`) | The same, except that the files of D11 may be cached | A test for the headers of pages, files and downloads |
 | A secret is never shown, stored or logged here, and its size is limited while reading | The form and its handler keep doing what they do, with R12's change. No page gets the value, not even after an error | `TestConsoleSecrets`; `NC4` with the value searched for in every answer |
 | Text from elsewhere is escaped, and what the app server said is marked as such | Go's `html/template`, and D4. No template marks text as safe HTML | Hostile text in every field of every page, in Go and in a real browser |
@@ -172,7 +202,24 @@ What a hostile author or app could try with this change:
 | Run a script in the console through a name, an error or a log line | Escaping first, then the policy: only our file runs. With D8 that file can't make markup from text |
 | Look like the console: a name or message that reads as our words | Names of apps and secrets allow only a few characters. The rest is marked as someone else's words (D4), and never in the sentence (D3) |
 | Put numbers from the VM into the drawing | Numbers are checked when they arrive (R7), and positions are computed from them, never copied |
+| Start, go back or delete through the author's browser | The console refuses forms from other origins, can't be framed, and changes nothing when a page is only loaded. Shown for each action: refused from an app's origin, works from here |
+| Become a creator, or get higher limits, through the operator's browser | The same, and only the operator's account may ask. An app can link the operator to a page, but the change is theirs to confirm |
+| Fool the operator with a name or a note | A role goes to the login's ID, which stands on the page beside the name. Names and notes are marked as someone else's words (D4) |
 | Break the layout with a very long word | It wraps anywhere, tested at 320 px |
+
+### What OD7 accepts
+
+- **Whoever uses the operator's signed-in browser is the operator**, for as long as that
+  login lasts. They can give roles, change limits, and stop and delete apps.
+- **A flaw in any page of the console** that lets someone else's script run could do the
+  same while the operator visits it. Two things would have to fail for that: the escaping,
+  and the policy that runs only our own file.
+
+What limits it: nobody can become an operator there, or stay one after `operator <who>
+off`, which counts from the next request (D17, OD8). Every change is on the operator's
+phone within moments (D19). What the pages show is little (D20). A deleted app's data is
+kept for 14 days. What is left is the owner's decision, and a separate login can be added
+without a new design of the pages.
 
 A stolen npm package in the browser tests could make a test pass or print nonsense. It runs
 in a job without secrets and without the right to publish, and the image is built without
@@ -189,12 +236,16 @@ it.
 | `/apps/<app>/secrets/<NAME>` | Enter or replace a secret. **This is the link that agents give** | The same |
 | `/apps/<app>/secrets/<NAME>/saved` | What happened to it | New. It was a line on the app's page |
 | `/apps/<app>/secrets/<NAME>/remove` | Asks once more before a secret is removed | New |
+| `/apps/<app>/start` | Starts an app that was stopped after crashes. Only a form's target, on the app's page | New |
+| `/apps/<app>/versions/<n>/go-back` | Go back to a version | New |
+| `/apps/<app>/delete` | Delete an app | New |
 | `/connect` | Connect an agent | The same |
+| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
-| `/assets/<hash>/<file>` | D11 | New. `/console.css` stays for one release, for pages of the one before |
+| `/assets/<hash>/<file>` | D11 | New. `/console.css` stays as long as today's pages |
 
-The menu has two entries, Apps and Your agent: at the bottom on a phone, at the top on a
+The menu has two entries, Apps and Your agent, and a third for the operator: at the bottom on a phone, at the top on a
 computer. A viewer has nothing to connect, so they get none. The round button with one's
 initial opens the name one is signed in with, and signing out. It is a `<details>`, so it
 needs no script.
@@ -205,7 +256,7 @@ is no page about it for them. The tile "One more" is there while the person may 
 create one, and leads to Your agent.
 
 On an app's page, from the top: name and **Open app**, the sentence if something is wrong,
-the meters, the charts, who can open it (R2), secrets, versions, data. On a phone that is
+the meters, the charts, who can open it (R2), secrets, versions, data, and deleting it. On a phone that is
 long, but the order is by how often each is the reason to come.
 
 ### The sentence
@@ -293,6 +344,46 @@ sends nothing twice. It has one of three answers, and the third is the one from 
 
 Removing a secret asks once more, on a page of its own. Today one tap removes it.
 
+### Starting, going back and deleting
+
+They need a creator who owns the app, as every change does. A former creator doesn't see
+them.
+
+| | Offered | What happens |
+|---|---|---|
+| **Start it again** | In the red panel, when an app was stopped after crashes. Not when the operator stopped it | As `start_app`: the same version, and a new count of crashes. The panel says that it helps only if the cause was elsewhere |
+| **Go back** | Beside each version that the app server can still run, but the one that runs | As `rollback`, with its limit of 50 a day. The page says that only the code goes back, and that what the app has saved stays |
+| **Delete this app** | At the end of the app's page | As `delete_app`. The page says how much the app keeps, offers the data once more, and wants the name typed. While a version is being deployed it refuses, and says so |
+
+After each, the browser is sent to a page that shows how things are now, from the record.
+
+### The operator's pages
+
+| Page | Shows | Can change |
+|---|---|---|
+| **Apps** | Every app with its owner, state and use, and those that only the app server knows. The sentence counts what is stopped | – |
+| **One app** | Its limits, which of them are its own and since when, and what it uses | Its limits; stop and release it; delete it, with the name typed. An app that only the app server knows can only be deleted |
+| **People** | Name, ID, role, first visit, number of apps. Whoever has no role comes first, and is the sentence | Their role, and the limits for all their apps together |
+| **Notes** | Agents' notes, the newest first, as someone else's words, with who, when and which app | Close and remove one |
+
+They do what the commands do, through the same functions: the limits that the worker
+refuses are refused here, and `none` warns that it takes copies away too. Someone who has a
+role but never visited is on the list with their ID alone. A new person who can't be on it
+yet, because they never visited, still needs the command. The commands all stay.
+
+R2's operator commands for one app's access get their place on **One app** once R2 is there.
+
+### The switch
+
+1. `NC1` to `NC6` are merged one after another. Only the accounts in the setting see them:
+   first none, then the owner.
+2. The owner uses it with their own apps, on a phone and a computer, until they say so.
+3. The setting becomes "everyone". Links, addresses and the database stay, so the way back
+   is the setting.
+4. A week later, `NC7` removes today's pages and the setting.
+
+The setting is made on the private side, like the others.
+
 ### The script
 
 | | Without it |
@@ -326,7 +417,7 @@ They use what is here, so that nothing is built twice:
 | R5 | The list for viewers, and "Shared with you" below a creator's own apps. The tile takes a second line, here the author | The same tile and icon |
 
 What they allow and what they say is theirs to decide. If R2 is built first, it adds plain
-pages to today's console, and `NC1` and `NC3` take them along.
+pages to today's console, and `NC3` takes them along.
 
 ### Tests
 
@@ -342,23 +433,27 @@ pages to today's console, and `NC1` and `NC3` take them along.
 
 ## Chunks
 
-After [`RL8`](07-resource-limits.md#chunks) is merged. Each chunk ends with the owner
-looking at it. The way back from each is the publisher's release before it: none changes
-the database.
+After [`RL8`](07-resource-limits.md#chunks) is merged. Until the switch, the way back from
+each is the setting of D14, and after it the release before. Only `NC8` changes what is
+stored: a relation in OpenFGA that older releases ignore.
 
 | Chunk | What | Done when |
 |---|---|---|
-| **NC1** | The ground: the package, the stylesheet with its tokens, fonts, files with a hash, the frame with the menu, the components that today's pages need, the gallery and the browser tests. All of today's pages move into it with the content they have | Every page and state of today is in the gallery, and the browser tests pass on all of them in both browsers. Each row of [today's protections](#containment) has a test that fails when the protection is taken out. Hostile text in every field shows as text. A page asked from one release loads its files from the other. All tests of `RL8` pass. The image has nothing from npm in it. `README.md` says how to look at the gallery |
+| **NC1** | The ground: the setting, the package, the stylesheet with its tokens, fonts, files with a hash, the frame with the menu, the first components, the gallery and the browser tests. The refusals are the first pages made of it | With the setting empty, every page is the same as before, byte for byte. With one account in it, only that one gets the new pages, and today's where there is none yet. The browser tests pass in both browsers. Each row of [today's protections](#containment) has a test that fails when the protection is taken out, and runs for both consoles. Hostile text in every field shows as text. A page from one release loads its files from the other. The image has nothing from npm in it. `README.md` says how to look at the gallery |
 | **NC2** | The list of apps, with icons and the sentence, and Your agent | Tests: for every row of [the sentence](#the-sentence), alone and with a worse one, the right one wins. Every state that the worker and the publisher know has words, and an unknown one shows as "Not known". An icon's drawing doesn't change between releases. An app that is stopped has no arrow. A former creator can still get at their apps. The steps for Claude Code, Claude Desktop and claude.ai were each followed with a real account, up to a published app |
 | **NC3** | An app's page: meters, charts, versions, data | `RL8`'s criteria hold on the new page. A number that is close to its limit says so in words. An app without numbers, without versions and with the app server away each have their page. The download of data still can't be set off by an app's page |
 | **NC4** | Entering, replacing and removing a secret, and the page after it | A link made by the release before opens the form, on a phone after signing in too. Each of the three answers is shown when it is true, and a made-up link to the page after saving claims nothing that isn't so. These pages load no script, and one put there on purpose doesn't run. The value is in no answer, log line or address. Removing takes two steps. The whole flow was done on a real phone, from an agent's link |
-| **NC5** | The script | With scripts off, all earlier tests pass. With them on: a build's end shows within 10 seconds without a tap, and a page with text in a field never loads again by itself. Times are right in a zone with daylight saving. A chart can be read by finger and by keyboard. An attempt to write HTML from the script is refused by the browser. Then by hand: every flow on an iPhone and an Android phone, and with VoiceOver or NVDA |
+| **NC5** | The script | With scripts off, all earlier tests pass. With them on: a build's end shows within 10 seconds without a tap, and a page with text in a field never loads again by itself. Times are right in a zone with daylight saving. A chart can be read by finger and by keyboard. An attempt to write HTML from the script is refused by the browser |
+| **NC6** | Starting, going back and deleting. Needs `RL3` | Tests, for each of the three: the owner can; another creator, a viewer, a former creator and someone without a role can't, and the answers for an app that doesn't exist are the same. A form from an app's origin is refused, and the same from here works. Loading a page changes nothing. An app that the operator stopped can't be started. A wrong, empty or differently spelled name deletes nothing, and the right one does. All count towards the same limits as the agent's, and are in the audit log |
+| **NC7** | [The switch](#the-switch), then without today's pages | Before: every flow by hand on an iPhone and an Android phone, and with VoiceOver or NVDA, and the owner has said yes. After it: every address that the old console had still answers, for each kind of person. A week later, today's pages and the setting are gone, and so are their tests. `README.md` and the texts for agents are true again |
+| **NC8** | The operator's pages. Needs `RL6` | Tests: every address below `/operator` answers an operator, and everyone else, creators included, exactly as an address that doesn't exist. Taking the relation away counts from the next request. No page and no tool writes it. Each change does the same as its command, is recorded with the person's ID, and sends one notification. Each is refused from an app's origin and works from here. A role goes to the ID on the page, also when two people have the same name. Hostile names and notes show as text. No page holds a secret's name, a log or a link to data or source. OpenFGA failing means a refusal. In production, someone new gets a role from the owner's phone |
 
 ## Out of scope
 
 - **What R2, R3 and R5 decide**: who may open what, invitations, and what an app says about
   itself.
-- **More things to do** in the console (OD5), and pages for the operator (OD6).
+- **A login of its own for the operator's pages** (OD7), and what stays a command (OD8).
+- **Publishing from the console.** Agents do that.
 - **The login page, and the page that refuses to open an app.** The first is the private
   side's. The second is the access check's, a separate program: it can take over the colours
   later.
