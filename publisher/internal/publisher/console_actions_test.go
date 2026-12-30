@@ -2,7 +2,6 @@ package publisher
 
 import (
 	"fmt"
-	"net/http"
 	"net/url"
 	"strings"
 	"testing"
@@ -116,7 +115,7 @@ func TestActionsByRole(t *testing.T) {
 		if a.page {
 			e.has(e.page(path), `method="post" action="`+path+`"`, `href="/apps/todo">Cancel`)
 		}
-		resp := e.post(anna, path, form)
+		resp, _ := e.post(anna, path, form)
 		where := "/apps/todo"
 		if a.name == "delete" {
 			where = "/"
@@ -138,20 +137,6 @@ func TestActionsByRole(t *testing.T) {
 			e.hasNot(text, "/versions/1/go-back")
 		}
 	})
-}
-
-// post doesn't follow a redirect.
-func (e *env) post(who as, path string, form url.Values) *http.Response {
-	e.t.Helper()
-	r, _ := http.NewRequest("POST", e.url+path, strings.NewReader(form.Encode()))
-	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
-	r.Header.Set("Sec-Fetch-Site", "same-origin")
-	resp, err := who.RoundTrip(r)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	resp.Body.Close()
-	return resp
 }
 
 func TestActionsOnlyFromHere(t *testing.T) {
@@ -264,14 +249,14 @@ func TestDeletingNeedsTheName(t *testing.T) {
 	}
 	e.has(e.page("/apps/todo/delete"), "How much it keeps isn’t known right now.")
 	e.worker.down = false
-	if resp := e.post(anna, "/apps/todo/delete", url.Values{"name": {"todo"}}); resp.StatusCode != 303 || e.worker.apps["todo"] != nil {
+	if resp, _ := e.post(anna, "/apps/todo/delete", url.Values{"name": {"todo"}}); resp.StatusCode != 303 || e.worker.apps["todo"] != nil {
 		t.Fatal(resp.StatusCode)
 	}
 	if got := e.events("todo"); got != "anna published todo; anna deleted todo" {
 		t.Error(got)
 	}
 	// A second tap finds what there is: nothing.
-	if resp := e.post(anna, "/apps/todo/delete", url.Values{"name": {"todo"}}); resp.StatusCode != 400 {
+	if resp, _ := e.post(anna, "/apps/todo/delete", url.Values{"name": {"todo"}}); resp.StatusCode != 400 {
 		t.Error(resp.StatusCode)
 	}
 }
@@ -295,7 +280,7 @@ func TestGoingBackOnlyToWhatRuns(t *testing.T) {
 	}
 	// Tapped twice, it goes back once.
 	for range 2 {
-		if resp := e.post(anna, "/apps/todo/versions/1/go-back", nil); resp.StatusCode != 303 {
+		if resp, _ := e.post(anna, "/apps/todo/versions/1/go-back", nil); resp.StatusCode != 303 {
 			t.Fatal(resp.StatusCode)
 		}
 	}

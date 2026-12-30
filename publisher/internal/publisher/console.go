@@ -140,6 +140,9 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		return p.sendData(rw, r, u, r.PathValue("app"))
 	})
 	handle("GET /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {
+		if p.hasNewConsole(u) {
+			return p.newSecretPage(rw, r, u)
+		}
 		app, name := r.PathValue("app"), r.PathValue("name")
 		if _, err := p.RequestSecret(r.Context(), u, app, name); err != nil {
 			return err
@@ -154,31 +157,35 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		}
 		app, name := r.PathValue("app"), r.PathValue("name")
 		if r.PostForm.Has("remove") {
-			if err := p.SetSecret(r.Context(), u, app, name, nil); err != nil {
+			if err := p.SetSecret(r.Context(), u, app, name, nil); p.hasNewConsole(u) {
+				return p.newSecretDone(rw, r, u, true, err)
+			} else if err != nil {
 				return err
 			}
 			return done(rw, r, app, name+" is removed.")
 		}
 		// Browsers send line breaks as CRLF, and a pasted key often ends in one.
 		value := strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get("value"), "\r\n", "\n"))
-		if err := p.SetSecret(r.Context(), u, app, name, &value); err != nil {
+		if err := p.SetSecret(r.Context(), u, app, name, &value); p.hasNewConsole(u) {
+			return p.newSecretDone(rw, r, u, false, err)
+		} else if err != nil {
 			return err
 		}
 		return done(rw, r, app, name+" is set.")
 	})
-	for _, route := range []struct {
-		pattern string
-		f       func(rw http.ResponseWriter, r *http.Request, u User) error
-	}{
-		{"POST /apps/{app}/start", p.startPage},
-		{"GET /apps/{app}/versions/{version}/go-back", p.goBackPage},
-		{"POST /apps/{app}/versions/{version}/go-back", p.goBackPage},
-		{"GET /apps/{app}/delete", p.deletePage},
-		{"POST /apps/{app}/delete", p.deletePage},
-	} {
-		patterns = append(patterns, route.pattern)
-		mux.HandleFunc(route.pattern, answer(access.Publish, route.f))
+	// The new console's own.
+	newer := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
+		patterns = append(patterns, pattern)
+		mux.HandleFunc(pattern, answer(q, f))
 	}
+	newer(access.Publish, "POST /apps/{app}/start", p.startPage)
+	newer(access.Publish, "GET /apps/{app}/versions/{version}/go-back", p.goBackPage)
+	newer(access.Publish, "POST /apps/{app}/versions/{version}/go-back", p.goBackPage)
+	newer(access.Publish, "GET /apps/{app}/delete", p.deletePage)
+	newer(access.Publish, "POST /apps/{app}/delete", p.deletePage)
+	newer(access.Publish, "GET /apps/{app}/secrets/{name}/saved", p.newSecretNow(false))
+	newer(access.Publish, "GET /apps/{app}/secrets/{name}/removed", p.newSecretNow(true))
+	newer(access.Publish, "GET /apps/{app}/secrets/{name}/remove", p.newSecretRemovePage)
 	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		if u, ok := userFrom(r.Header); ok && !p.hasNewConsole(u) {
 			today.ServeHTTP(rw, r)

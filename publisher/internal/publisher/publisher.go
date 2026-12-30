@@ -336,6 +336,7 @@ type Status struct {
 	Versions []int    // those that rollback can use
 	Secrets  []string // names
 	Use      *AppUse  // nil if the worker didn't say
+	Away     bool     // the worker didn't answer, so Versions and Secrets aren't known
 }
 
 // Apps also returns what they use together, or nil if the worker didn't say.
@@ -366,7 +367,7 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 	}
 	for i := range all {
 		s := &all[i]
-		s.Use = use.Apps[s.Name]
+		s.Use, s.Away = use.Apps[s.Name], workerErr != nil
 		if s.Newest > 0 {
 			if s.Latest, err = getVersion(ctx, p.db, s.Name, s.Newest); err != nil {
 				return nil, nil, err
