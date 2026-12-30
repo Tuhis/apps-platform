@@ -177,8 +177,9 @@ The operator's commands run in the publisher's container:
 /publisher admin delete <app>
 /publisher admin rebuild-all     # after losing the VM's disk
 
-/publisher admin users           # name, ID, role, first visit, apps
+/publisher admin users           # name, ID, role, first visit, apps, whether an operator
 /publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
+/publisher admin operator <who> on    # may use the operator's pages in the new console. Or off
 /publisher admin access-init     # loads the model into OpenFGA; can be repeated
 
 /publisher admin access <app>             # who can open it, and whether that is in force
@@ -258,6 +259,10 @@ go run ./gallery          # http://127.0.0.1:8090/gallery
 The browser tests open the same pages in Chromium and WebKit. They look for what doesn't fit
 the screen, can't be read or used, or is refused by the content policy. CI keeps a picture of
 every page with the run.
+
+Operators have pages of their own there, below `/operator`: every app, people with their roles
+and limits, repairs, and agents' notes. They do what the commands above do. For anyone else
+these addresses don't exist. The first operator is made with `admin operator`.
 
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one
 types a secret don't load it, and neither do refusals.
