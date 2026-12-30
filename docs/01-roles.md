@@ -14,6 +14,12 @@ for relationship-based access control (ReBAC). No change to the VM or the worker
 publisher's database, let anyone who can sign in open apps, and left the proxy as it
 is.*
 
+*Revised again the same day: the owner dropped the watching period ("we're under
+active development"). There was to be a mode, `watch`, that let everything through and
+logged what it would have refused, for three days before `enforce`. Without the three
+days nothing needed the mode, so it is gone from D12, from [moving today's
+users](#moving-todays-users) and from the chunks.*
+
 ## Why
 
 Whoever can sign in can do everything today: open every app, connect an agent and
@@ -34,7 +40,7 @@ R1 brings it in with the smallest use there is.
 | A changed role counts from the next request, on every copy | RO2 and RO3 tests with two copies |
 | If OpenFGA is away or answers nonsense, everything is refused | RO2 and RO3 tests: stopped, slow, a wrong key, an answer that isn't one |
 | A refused person learns why and whom to ask, and isn't sent to sign in again | RO3 tests; RO4 with a browser, Claude Code and claude.ai |
-| Nobody who opens apps today loses them by the update | RO1: every account has a role; RO2 to RO4: `watch` finds nobody who was missed |
+| Nobody who opens apps today loses them by the update | RO1: every account in the login has a role, or was left out on purpose. Checked again right before RO4 |
 | Only the operator can make someone a creator | RO1 test: the public handler has no route that writes a role |
 
 ## Questions for the owner
@@ -65,7 +71,7 @@ R1 brings it in with the smallest use there is.
 | D9 | **A creator who becomes a viewer is frozen, nothing is undone.** A request under way and a queued deployment are finished. After that the author can take copies (data, source) but change nothing. | OD2. Stopping apps hurts their visitors, so it is a separate choice. There are no other backups of the data. `none` takes the copies away too, so the command warns of that. |
 | D10 | **A refused agent gets a JSON-RPC error that says why**, with HTTP status 200, for every MCP method. | Measured, see [What an agent sees](#what-an-agent-sees): after a 403, Claude Code asks the person to sign in, which can't help. |
 | D11 | **Apps aren't told the role.** They get the same two identity headers as today. | No app needs it, and it would tell every author who may publish. |
-| D12 | **A setting, `ACCESS`, switches it on: `off`, `watch`, `enforce`.** `watch` asks and logs what it would refuse, but lets everything through. The publisher and the access check each have their own. **Until `enforce`, the proxy also lets a signed-in request through if the access check doesn't answer**: no connection, no answer in time, or a 5xx. A refusal of the access check is therefore never a 5xx, also when it couldn't ask OpenFGA. | Before `enforce`, neither an update nor a broken access check can lock anyone out. The way back from it is a setting for each: the access check's and the proxy's open the apps again, the publisher's opens the MCP server and the console. They go away, with `enforce` for good, in RO5. |
+| D12 | **Two switches turn it on, both in RO4.** For apps, it is whether the proxy asks the access check. That check has no setting of its own and always refuses whom it should, and the proxy refuses from the first moment if it gets no answer. For the MCP server and the console, it is the publisher's setting `ACCESS`: `off` or `enforce`. *Revised 2026-12-30: there was a third value, `watch`, and a time in which the proxy let requests through without an answer.* | Until RO4 nobody is refused, whatever breaks. Each switch is also the way back. `ACCESS` goes away, with `enforce` for good, in RO5. |
 
 ## Considered and rejected
 
@@ -138,14 +144,13 @@ model an ID and keeps the old ones, so:
 - At start, the publisher and the access check each look for the model that equals their
   own file, and always ask with its ID. A release and the one before it can run side by
   side, each with its own model.
-- Without a match, or while OpenFGA is away, they keep looking. Under `watch` a copy
-  becomes ready all the same, lets everything through and logs that it couldn't ask.
-  Under `enforce` it keeps running but doesn't become ready until it has found its model.
-  An update then stops, and the copies from before keep answering.
-- Under `off` a copy is always ready. The commands look for the model themselves, and say
-  so if it is missing.
-- A copy that isn't ready can't explain itself. If all of them restart under `enforce`
-  while OpenFGA is away, people get the proxy's error, and the publisher's open addresses
+- Without a match, or while OpenFGA is away, they keep looking. Such a copy keeps running
+  but doesn't become ready until it has found its model. An update then stops, and the
+  copies from before keep answering. Once ready, a copy stays so.
+- With `ACCESS` at `off` a publisher is always ready. The commands look for the model
+  themselves, and say so if it is missing.
+- A copy that isn't ready can't explain itself. If all of them restart while OpenFGA is
+  away, people get the proxy's error, and the publisher's open addresses
   are away too. Accepted: it is safe and rare.
 - `access-init` for a changed model is run in a new copy, which has the new file. Admin
   commands work in a copy that isn't ready.
@@ -153,7 +158,8 @@ model an ID and keeps the old ones, so:
 Tried on 2026-12-30 with OpenFGA 1.23.1, storing in memory:
 
 - Replacing `creator` by `viewer` in one write works, and none of 300 changes was
-  followed by an old answer. With Postgres this is still to be shown (RO1).
+  followed by an old answer. The same holds with Postgres and two servers, where the one
+  that is asked isn't the one that was told (`TestNoOldAnswers`).
 - A check took 2 ms, and 7 ms at the 99th percentile, from the same machine.
 - A second model with groups (`viewer: [user, group#member] or creator`) kept the
   roles given under the first, and a group's member became a viewer.
@@ -265,7 +271,7 @@ other reason.
   that aren't page loads get a line of text.
 - **An app, while OpenFGA is away**: status 403 as well, "Access can't be checked
   right now. Try again in a few minutes." Not a 503: a proxy may take any 5xx from such a
-  check for a failure and show its own error, or let the request through (D12).
+  check for a failure and show its own error.
 - **An app, while no access check is ready**: the proxy's own error, without our page.
 - **The console, for a viewer**: "You can open the apps that people here share with you:
   ask them for the address. To publish your own, ask the operator to make you a
@@ -279,18 +285,17 @@ other reason.
    record: creator to those who have ever created an app, viewer to the others (OD4,
    OD8). It prints both lists.
 2. The record knows only those who have visited the console or connected an agent. The
-   operator compares it with the login's accounts and gives the rest a role by ID.
-3. While both parts watch, nothing is refused, and the log names whoever would be. The
-   operator gives them a role, or doesn't.
-4. In RO4, first the access check and the publisher enforce, then the proxy refuses
-   without an answer. Enforcement counts as on, and is tested, only after both.
+   operator compares it with the login's accounts and gives the rest a role by ID. Since
+   nothing watches, this is what catches somebody who was missed.
+3. In RO4 the comparison is repeated. Then the access check is asked about every account,
+   in production, before the proxy starts to ask it.
 
-| After | The publisher | The access check | The proxy, if it gets no answer |
+| After | The publisher | The access check | The proxy |
 |---|---|---|---|
 | RO1 | `off` | Isn't there | Doesn't ask |
-| RO2 | `off` | `watch` | Lets signed-in requests through |
-| RO3 | `watch` | `watch` | Lets signed-in requests through |
-| RO4 | `enforce` | `enforce` | Refuses |
+| RO2 | `off` | Runs | Doesn't ask. The order was proven in a copy |
+| RO3 | `off` | Runs | Doesn't ask |
+| RO4 | `enforce` | Runs | Asks, and refuses without an answer |
 
 People who could publish and become viewers aren't told beforehand (OD4). Their agent
 and the console explain it. The canary probe's user created the canary app, so it starts
@@ -307,14 +312,11 @@ version of `canary/` is being published.
 - **The proxy** asks the access check on every request to an app, **after** it has
   checked the login and set the identity headers. It sends the host and the user's ID,
   and no cookie or token. It waits longer than the access check itself does (D7), so
-  that people see the page that says why. From RO4 on it refuses if there is no answer;
-  until then it lets the request through (D12). That applies to the access check alone:
-  the login check always refuses when it fails. A proxy may by default ask before it
-  checks the login. Then the check sees no user and refuses everyone, so RO2 proves the
-  order first.
+  that people see the page that says why. It refuses if there is no answer. A proxy may
+  by default ask before it checks the login. Then the check sees no user and refuses
+  everyone, so RO2 proves the order first.
 - **Alerts**, from RO2 on, when OpenFGA or the access check is down, or when either
-  program can't ask OpenFGA, as with a wrong key: first because nothing is being
-  watched, and from RO4 on because no app opens.
+  program can't ask OpenFGA, as with a wrong key: from RO4 on no app opens then.
 
 ### What it leaves ready
 
@@ -331,9 +333,9 @@ version of `canary/` is being published.
 | Chunk | What | Done when |
 |---|---|---|
 | **RO1** | The model, a client for OpenFGA in the publisher, `ACCESS` (`off` by default), the commands. On the private side: OpenFGA runs | Tests against a real OpenFGA on Postgres: each role allows exactly what the model says; a role is set, changed, removed, audited and listed, also before a first visit; no old answer after a change, with two servers; `access-start` gives the right roles, also to those who deleted all their apps, can be repeated, leaves someone alone who was set to `none`, gives everyone their role on a second run after OpenFGA failed halfway through the first, and refuses to run under `enforce`; `access-init` can be repeated, and after a changed model is loaded, the release before still works; a malformed ID or unknown role is refused; no request to the public handler changes a role. Without OpenFGA configured, everything works as before. In production: from the VM, OpenFGA can't be reached, while the publisher reaches it, and every account in the login has a role or was left out on purpose. README lists the commands |
-| **RO2** | The access check. On the private side: the proxy asks it, in `watch` | Tests: viewer and creator pass, no role is refused, and so are a missing, double or malformed ID; each failure of OpenFGA is a refusal within three seconds; `watch` lets all of these through and logs them. Before production, in a throwaway copy of the proxy and login: a signed-in request arrives with its user, one without a login never gets as far, a forged ID header doesn't count, no cookie or token is sent, and a WebSocket is checked too. With the access check stopped, hanging, and answering with a 5xx, signed-in requests still reach the app, and ones without a login still don't. A copy that starts while OpenFGA is away is ready under `watch`, and under `enforce` becomes ready by itself once OpenFGA is back. The page for "can't be checked" reaches the browser through the proxy. The access check counts separately what OpenFGA decided and when it couldn't ask. Then, in production, apps work as before |
-| **RO3** | The publisher's checks, the console's pages, the skill's text. In production: `watch` | Tests: each failure of OpenFGA (stopped, slow, a wrong key, an answer that isn't one) is a refusal within three seconds; `watch` lets all refusals through and logs them, and a copy that starts while OpenFGA is away becomes ready; under `enforce` such a copy becomes ready by itself once OpenFGA is back. For each row of [Where it is checked](#where-it-is-checked) that the publisher serves, all three kinds of user get what it says, with every MCP tool taken from the server's own list. A role changed through one copy counts on the other's next request. An upload token from before is refused, and works once the role is back. A queued deployment goes live after its author became a viewer. A former creator downloads data and source |
-| **RO4** | The last step of [moving today's users](#moving-todays-users): `enforce`. The canary probe also asks as a second user of its own, without a role | For three days, `watch` has logged nobody who was refused an app, except those left out on purpose. Refused agents of viewers don't count: that is meant (OD4). It was asked all the while: its count of OpenFGA's decisions matches the proxy's count of requests to apps, every time it couldn't ask is explained, and no alert is open. Then: a new account is refused everywhere; as a viewer it opens an app, and is refused in Claude Code and claude.ai with the reason shown; as a creator it publishes; as a viewer again its app still runs. With OpenFGA stopped, apps and publishing are refused with the pages and messages above, and with the access check stopped, apps are. Both work again by themselves afterwards. An app that answers the user without a role raises `apps_canary_login_bypass`, tried once on purpose |
+| **RO2** | The access check. On the private side it runs, and the proxy's change is ready but not made | Tests: viewer and creator pass, no role is refused, and so are a missing, double or malformed ID; each failure of OpenFGA is a refusal within three seconds. Before production, in a throwaway copy of the proxy and login: a signed-in request arrives with its user, one without a login never gets as far, a forged ID header doesn't count, no cookie or token is sent, and a WebSocket is checked too. With the access check stopped, hanging, and answering with a 5xx, no request reaches the app, and ones without a login still get the login. A copy that starts while OpenFGA is away becomes ready by itself once OpenFGA is back. The page for "can't be checked" reaches the browser through the proxy. The access check counts separately what OpenFGA decided and when it couldn't ask. Then, in production, the access check answers rightly for each role, and apps work as before |
+| **RO3** | The publisher's checks, the console's pages, the skill's text. In production they are `off` | Tests: each failure of OpenFGA (stopped, slow, a wrong key, an answer that isn't one) is a refusal within three seconds; a copy that starts while OpenFGA is away becomes ready by itself once OpenFGA is back, and at once if `ACCESS` is `off`. For each row of [Where it is checked](#where-it-is-checked) that the publisher serves, all three kinds of user get what it says, with every MCP tool taken from the server's own list. A role changed through one copy counts on the other's next request. An upload token from before is refused, and works once the role is back. A queued deployment goes live after its author became a viewer. A former creator downloads data and source |
+| **RO4** | The last step of [moving today's users](#moving-todays-users): `enforce`. The canary probe also asks as a second user of its own, without a role | Before: RO1 to RO3 are done, every account has its role or was left out on purpose, and the access check in production says so for each. After, or the switches go back: a new account is refused everywhere; as a viewer it opens an app, and is refused in Claude Code and claude.ai with the reason shown; as a creator it publishes; as a viewer again its app still runs. With OpenFGA stopped, apps and publishing are refused with the pages and messages above, and with the access check stopped, apps are. Both work again by themselves afterwards. An app that answers the user without a role raises `apps_canary_login_bypass`, tried once on purpose |
 | **RO5** | `ACCESS` and `access-start` go away and `enforce` is what is left. README describes the roles and the access check | A publisher or access check without OpenFGA configured doesn't start. R1 is marked done |
 
 ## Out of scope
