@@ -109,11 +109,17 @@ let
   hijacked = pkgs.runCommandCC "hijacked" { } ''
     mkdir -p $out/bin
     cat > hijacked.c <<'C'
+    #define _GNU_SOURCE
+    #include <fcntl.h>
     #include <stdlib.h>
     #include <sys/wait.h>
     #include <unistd.h>
     int main(int argc, char **argv) {
+      int p[2]; char c;
+      if (pipe2(p, O_CLOEXEC)) return 1;
       if (!fork()) { sleep(1); execv(argv[1], argv + 1); _exit(1); }
+      close(p[1]);
+      read(p[0], &c, 1); /* until the other program has started */
       return getenv("WAIT") && wait(0) < 0;
     }
     C
@@ -502,7 +508,7 @@ in
           # One from the store, but started by gVisor.
           vm.succeed("WAIT=1 ${hijacked}/bin/runsc $(command -v id)")
           alarm("program", "^/nix/store/.*/coreutils$")
-          # And one whose parent is gone before anybody can look.
+          # And one whose parent ends as soon as it has started.
           vm.succeed("${hijacked}/bin/runsc $(command -v id) >/dev/null 2>&1")
           alarm("program", "^/nix/store/.*/coreutils$")
           # One from the store too, among an app's processes, with an innocent parent.

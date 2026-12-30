@@ -82,6 +82,7 @@
         isolation = pkgs.testers.runNixOSTest ./tests/isolation.nix;
         worker = pkgs.testers.runNixOSTest ./tests/worker.nix;
         limits = pkgs.testers.runNixOSTest ./tests/limits.nix;
+        cost = pkgs.testers.runNixOSTest ./tests/cost.nix;
         network-limits = pkgs.testers.runNixOSTest ./tests/network-limits.nix;
       };
     };
