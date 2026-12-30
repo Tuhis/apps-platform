@@ -247,8 +247,9 @@ on the owner.
   the role, ready to paste.
 
 Inviting someone: create the account, copy its ID from the login's administration,
-`admin role <id> viewer` or `creator`, send the invitation. **A forgotten command
-means that nothing works for them.** The page they see says to ask the operator.
+`admin role <id> viewer` or `creator`, send the invitation. It has to be the ID, as they
+haven't visited yet. **A forgotten command means that nothing works for them.** The page
+they see says to ask the operator.
 
 ### What an agent sees
 
@@ -269,6 +270,8 @@ haven't been tried: RO4.
 *Added 2026-12-30, in RO4:* Claude Code 2.1.358 against the real server, signed in as
 someone without a role and then as a viewer: `claude mcp list` shows "Failed to connect"
 with the whole reason. After `admin role … creator` it connected without a new login.
+When a creator became a viewer while connected, the next tool call was refused with the
+whole reason, and after the role was back, calls worked again without reconnecting.
 claude.ai is still to be looked at.
 
 > You are signed in as anna, who can open apps here but not publish them. Ask the

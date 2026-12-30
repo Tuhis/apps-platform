@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // docker is the little of the Engine API the worker needs. Not the CLI: it
@@ -117,8 +118,20 @@ func (d *docker) stop(ctx context.Context, name string) error {
 	return ignore(d.call(ctx, "POST", "/containers/"+name+"/stop?t=10", nil, nil), 404)
 }
 
+// remove asks again when Docker fails: it does if the container ends just as
+// it is killed, and an app would be down until the next round.
 func (d *docker) remove(ctx context.Context, name string) error {
-	return ignore(d.call(ctx, "DELETE", "/containers/"+name+"?force=1&v=1", nil, nil), 404)
+	for try := 1; ; try++ {
+		err := ignore(d.call(ctx, "DELETE", "/containers/"+name+"?force=1&v=1", nil, nil), 404)
+		if try == 3 || !isStatus(err, 500) {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(time.Second):
+		}
+	}
 }
 
 func (d *docker) ensureNetwork(ctx context.Context, name string) error {

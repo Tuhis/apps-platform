@@ -139,8 +139,8 @@ func versionPath(app string, version int) string {
 	return fmt.Sprintf("%s/deployments/%d", appPath(app), version)
 }
 
-func (c *workerClient) deploy(ctx context.Context, app string, version int, source io.Reader) error {
-	return c.do(ctx, 5*time.Minute, http.MethodPut, versionPath(app, version), source, nil)
+func (c *workerClient) deploy(ctx context.Context, app string, version int, o orders, source io.Reader) error {
+	return c.do(ctx, 5*time.Minute, http.MethodPut, versionPath(app, version)+o.query(), source, nil)
 }
 
 type workerDeployment struct{ State, Error, Log, Output string }
