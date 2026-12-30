@@ -439,7 +439,7 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string) err
 			message = ""
 		}
 		for _, q := range []string{
-			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = false, stopped = false WHERE name = $1`,
+			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = false, stopped = false, memory_mb = NULL, milli_cpu = NULL, data_mb = NULL WHERE name = $1`,
 			`DELETE FROM versions WHERE app = $1`,
 			`DELETE FROM uploads WHERE app = $1`,
 			`DELETE FROM downloads WHERE app = $1`,

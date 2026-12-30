@@ -15,7 +15,7 @@ in {
   name = "audit-cost";
   nodes = { plain = node false; audited = node true; };
   testScript = ''
-    import re, statistics
+    import statistics
     start_all()
     both = [plain, audited]
     for m in both:
@@ -27,7 +27,7 @@ in {
     for i in range(9):
         for m in (both if i % 2 else both[::-1]):
             out = m.succeed("wrk -t2 -c4 -d4s http://127.0.0.1:20001/index.html")
-            if i: rps[m].append(float(re.search(r"Requests/sec:\s+([\d.]+)", out)[1]))
+            if i: rps[m].append(float(out.split("Requests/sec:")[1].split()[0]))
             out = m.succeed("t=$(date +%s%N); for i in $(seq 100); do curl -s -o /dev/null http://127.0.0.1:20001/; done; echo $((($(date +%s%N)-t)/100000))")
             if i: lat[m].append(float(out))
     for what, r in [("requests/s", rps), ("us per curl", lat)]:

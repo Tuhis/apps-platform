@@ -30,6 +30,7 @@ func (p *Publisher) AdminHandler() http.Handler {
 	}
 	mux.HandleFunc("GET /list", p.adminList)
 	mux.HandleFunc("POST /rebuild-all", p.adminRebuildAll)
+	mux.HandleFunc("/limits", p.adminLimits)
 	handle("POST /stop/{app}", p.AdminStop)
 	handle("POST /release/{app}", p.AdminRelease)
 	handle("POST /delete/{app}", p.AdminDelete)

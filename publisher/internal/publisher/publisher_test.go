@@ -153,8 +153,17 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			fail(f.noLimits, "no such limits")
 			return
 		}
-		a.orders = orders{}
-		json.Unmarshal(b, &a.orders)
+		var o orders
+		json.Unmarshal(b, &o)
+		if o.Limits.MemoryMB > 4096 || o.OwnerLimits.MemoryMB > 8192 {
+			fail(400, "at most 4096 MB of memory")
+			return
+		}
+		if used, _ := a.use["memory"].(int); o.Limits.MemoryMB > 0 && o.Limits.MemoryMB < int64(used>>20) {
+			fail(409, fmt.Sprintf("it uses %d MB now", used>>20))
+			return
+		}
+		a.orders = o
 		f.owners[a.Owner] = a.OwnerLimits
 	case "PUT deployments":
 		f.queries[name] = r.URL.RawQuery
