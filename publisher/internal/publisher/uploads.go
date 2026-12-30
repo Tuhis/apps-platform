@@ -162,7 +162,7 @@ func (p *Publisher) receive(rw http.ResponseWriter, r *http.Request) (*archiveIn
 		return nil, "", refuse("the upload broke off. Call prepare_upload and try again")
 	}
 	if n > maxUpload {
-		return nil, "", p.limit(r.Context(), u, app, refuse("the archive is larger than %d MB. Leave out dependencies and build output", maxUpload>>20))
+		return nil, "", p.noted(r.Context(), u, app, overLimit("the size of an upload", "the archive is larger than %d MB. Leave out dependencies and build output", maxUpload>>20))
 	}
 	if err := f.Close(); err != nil {
 		return nil, "", err
