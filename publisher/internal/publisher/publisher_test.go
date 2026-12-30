@@ -917,7 +917,7 @@ func TestLimitsAndNames(t *testing.T) {
 	for range 3 {
 		e.refused(anna, "create_app", args{"name": "more"}, "Delete one first")
 	}
-	if got := e.events("limit"); got != "anna reached a limit" {
+	if got := e.events("limit"); got != "anna reached a limit: apps at the same time" {
 		t.Fatalf("notifications: %q", got)
 	}
 	e.must(anna, "delete_app", args{"app": "app0"})

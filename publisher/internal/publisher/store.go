@@ -102,6 +102,8 @@ CREATE TABLE log_positions (
 	app      text COLLATE "C" PRIMARY KEY, -- '' for the VM's own services
 	position bigint NOT NULL   -- in nanoseconds
 );
+`, `
+CREATE INDEX audit_user ON audit(user_id, event, time); -- for the limits
 `}
 
 // openDB returns two pools: one for queries, and one for locks. A lock holds its

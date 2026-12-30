@@ -90,6 +90,7 @@ func (p *Publisher) Close() error { return errors.Join(p.locks.Close(), p.db.Clo
 type userError struct {
 	text   string
 	output string // from the worker: untrusted
+	limit  string // which limit it is, if it is one: see noted
 }
 
 func (e *userError) Error() string { return e.text }
@@ -186,27 +187,6 @@ func (p *Publisher) Seen(ctx context.Context, u User) error {
 	})
 }
 
-// limit records that a user ran into a limit, and tells the operator at most
-// once a day per app.
-func (p *Publisher) limit(ctx context.Context, u User, app string, reason error) error {
-	err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-		var today int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM audit WHERE event = 'limit.reached' AND app = $1 AND user_id = $2 AND time > $3`,
-			app, u.ID, time.Now().Add(-24*time.Hour).Unix()).Scan(&today); err != nil || today > 0 {
-			return err
-		}
-		where := ""
-		if app != "" {
-			where = " with " + app
-		}
-		return p.audit(ctx, tx, u, app, "limit.reached", reason.Error(), u.Name+" reached a limit"+where)
-	})
-	if err != nil {
-		p.log.Error("recording a limit", "err", err)
-	}
-	return reason
-}
-
 func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 	if !appRE.MatchString(name) {
 		return refuse("bad app name: 3 to 40 of a-z, 0-9 and -, starting with a letter and not ending with -")
@@ -239,7 +219,6 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 		}
 		return taken
 	}
-	var full error
 	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
 		var owner string
 		var deleted bool
@@ -258,12 +237,13 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 			return err
 		}
 		if apps >= maxApps {
-			full = refuse("you have %d apps, which is the most one person can have. Delete one first", apps)
-			return full
+			return overLimit("apps at the same time", "you have %d apps, which is the most one person can have. Delete one first", apps)
 		}
 		if !known && names >= maxNames {
-			full = refuse("you have used %d names, which is the most one person can have. Reuse a deleted app's name", names)
-			return full
+			return overLimit("app names", "you have used %d names, which is the most one person can have. Reuse a deleted app's name", names)
+		}
+		if err := maxCreated.allow(ctx, tx, u); err != nil {
+			return err
 		}
 		if known {
 			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = $1 WHERE name = $2`, time.Now().Unix(), name)
@@ -275,10 +255,7 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 		}
 		return p.audit(ctx, tx, u, name, "app.created", "", "")
 	})
-	if full != nil {
-		return p.limit(ctx, u, "", full)
-	}
-	return err
+	return p.noted(ctx, u, "", err)
 }
 
 // Status is an app as list_apps shows it.
@@ -398,7 +375,8 @@ func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
 	return p.remove(context.WithoutCancel(ctx), u, app, fmt.Sprintf("%s deleted %s", u.Name, app))
 }
 
-// remove needs the app's lock.
+// remove needs the app's lock. The operator gets the message if they were told
+// that the app was published.
 func (p *Publisher) remove(ctx context.Context, u User, app, message string) error {
 	// First on the worker: if the record can't be written after that, deleting
 	// again works.
@@ -415,6 +393,12 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string) err
 			} else if !recorded {
 				return refuse("there is no app called %q", app)
 			}
+		}
+		var announced bool
+		if err := tx.QueryRowContext(ctx, `SELECT announced FROM apps WHERE name = $1`, app).Scan(&announced); err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		} else if !announced {
+			message = ""
 		}
 		for _, q := range []string{
 			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = false, stopped = false WHERE name = $1`,
