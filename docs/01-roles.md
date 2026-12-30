@@ -186,7 +186,7 @@ whether an app exists.
 |---|---|
 | Apps, the MCP server, the console, uploads | From the next request. A refused agent has to reconnect |
 | Requests and deployments under way | They finish (D9) |
-| A connection to an app that is open, such as a WebSocket | It lasts until it closes. R2 has to settle this for access per app |
+| A connection to an app that is open, such as a WebSocket | It lasts until it closes. R2 has to settle this for access per app. *2026-12-30: [settled there](02-app-access.md#how-soon-a-change-counts), for roles too* |
 
 Taking everything away at once is still done in the login.
 
@@ -207,7 +207,10 @@ limit on apps, who may reuse a name, the audit log, notifications) and as a
 
 **Decided: the database** (OD7). What must be unique, counted or recorded together
 belongs in a transaction. OpenFGA is the authority on everything that exists only as
-access: roles now, and in R2 who may open an app.
+access: roles now, and in R2 who may open an app. *Revised 2026-12-30, in
+[R2's design](02-app-access.md#decisions) (D2): who may open an app is recorded in the
+database too, and copied like ownership. Guests are counted, recorded with the audit log
+and removed with the app, so they belong in a transaction. Roles stay in OpenFGA.*
 
 **R1 copies nothing yet.** Changing an app needs `can_publish` from OpenFGA and
 ownership from the database, as today. R2 is the first to ask something that depends
@@ -337,6 +340,8 @@ version of `canary/` is being published.
 
 - **R2** changes the access check's question from the platform to one app, adds
   relations for apps, and starts the copy of ownership. Its check outside the VM exists.
+  *Revised 2026-12-30: it [asks both questions](02-app-access.md#decisions), so that taking
+  away a role still closes every app.*
 - **R3**: accepting an invitation has to write the viewer role. That code gets a way to
   write only that, so that D8 stays true.
 - **R5** gets a first page for viewers to replace, and can ask OpenFGA which apps to
