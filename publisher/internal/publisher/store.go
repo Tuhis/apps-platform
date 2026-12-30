@@ -199,13 +199,13 @@ CREATE TRIGGER apps_access BEFORE UPDATE ON apps FOR EACH ROW
 	WHEN ((OLD.deleted IS NULL) <> (NEW.deleted IS NULL)) EXECUTE FUNCTION apps_access();
 `}
 
-// openDB returns two pools: one for queries, and one for locks. A lock holds its
-// connection, and would deadlock with the queries made under it if they shared
-// one.
-func openDB(uri string) (db, locks *sql.DB, err error) {
+// openDB returns three pools: one for queries, one for locks, and one for those
+// that are taken while holding another. A lock holds its connection, and would
+// deadlock with what is done under it if they shared a pool.
+func openDB(uri string) (db, locks, inner *sql.DB, err error) {
 	cfg, err := pgx.ParseConfig(uri)
 	if err != nil {
-		return nil, nil, err // pgx leaves the password out
+		return nil, nil, nil, err // pgx leaves the password out
 	}
 	// Notice within some 20 s that the other side is gone without a word, as
 	// when its node loses power. By default that takes hours, for which the
@@ -221,17 +221,18 @@ func openDB(uri string) (db, locks *sql.DB, err error) {
 			cfg.RuntimeParams[k] = v
 		}
 	}
-	db, locks = stdlib.OpenDB(*cfg), stdlib.OpenDB(*cfg)
+	db, locks, inner = stdlib.OpenDB(*cfg), stdlib.OpenDB(*cfg), stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(10)
 	locks.SetMaxOpenConns(16)
-	for _, d := range []*sql.DB{db, locks} {
+	inner.SetMaxOpenConns(8)
+	for _, d := range []*sql.DB{db, locks, inner} {
 		d.SetMaxIdleConns(4)
 		d.SetConnMaxIdleTime(5 * time.Minute)
 	}
 	if err := migrate(db); err != nil {
-		return nil, nil, errors.Join(err, db.Close(), locks.Close())
+		return nil, nil, nil, errors.Join(err, db.Close(), locks.Close(), inner.Close())
 	}
-	return db, locks, nil
+	return db, locks, inner, nil
 }
 
 func giveUpEarly(fd uintptr) {

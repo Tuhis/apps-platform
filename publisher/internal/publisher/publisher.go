@@ -54,6 +54,7 @@ type Publisher struct {
 	log    *slog.Logger
 	db     *sql.DB
 	locks  *sql.DB // connections that each hold a lock
+	inner  *sql.DB // the same, for locks that are taken under another
 	worker *workerClient
 	access *access.Client // or nil
 
@@ -92,18 +93,18 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 			return nil, err
 		}
 	}
-	db, locks, err := openDB(cfg.DatabaseURL)
+	db, locks, inner, err := openDB(cfg.DatabaseURL)
 	if err != nil {
 		return nil, err
 	}
-	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, worker: newWorkerClient(&cfg),
+	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, inner: inner, worker: newWorkerClient(&cfg),
 		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 3 * time.Second}
 	p.workerUp.Store(-1)
 	p.accessDiffers.Store(-1)
 	return p, nil
 }
 
-func (p *Publisher) Close() error { return errors.Join(p.locks.Close(), p.db.Close()) }
+func (p *Publisher) Close() error { return errors.Join(p.inner.Close(), p.locks.Close(), p.db.Close()) }
 
 // userError is shown to the caller as it is. Anything else is logged, and the
 // caller learns only that it happened.

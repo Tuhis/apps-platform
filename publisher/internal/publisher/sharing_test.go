@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/http"
@@ -679,5 +680,104 @@ func TestRolesThatDiffer(t *testing.T) {
 	e.p.access.SetRole(t.Context(), "id-anna", access.None)
 	if f := e.compare(); len(f.roles) != 2 || f.roles[0] != (roleDifference{"id-anna", access.None, access.Creator}) {
 		t.Fatalf("%+v", f)
+	}
+}
+
+// The access lock is taken under the app's, so it must not wait for connections
+// that others hold who want the same.
+func TestManyChangesAtOnce(t *testing.T) {
+	e, _ := enforced(t)
+	start := time.Now()
+	var creating sync.WaitGroup
+	for i := range 40 {
+		creating.Go(func() {
+			err := e.p.CreateApp(t.Context(), User{anna.id, anna.name}, fmt.Sprintf("app-%d", i))
+			var told *userError
+			if err != nil && !errors.As(err, &told) {
+				t.Error(err)
+			}
+		})
+	}
+	creating.Wait()
+	if n := e.count(`SELECT count(*) FROM apps`); n != maxApps {
+		t.Fatal(n)
+	}
+	t.Log(time.Since(start))
+}
+
+// Raising a record's revision must make nothing in it look new.
+func TestARaisedRevisionLetsNobodyIn(t *testing.T) {
+	e, _ := shared(t)
+	e.share("todo/everyone")
+	restore := e.backupRecord()
+	e.share("todo/invited")
+	e.share("todo/add/carl")
+	restore()
+	e.compare()
+	e.compare()
+	e.wantIn("todo", anna, bob)
+}
+
+// A record that is behind catches up, so that what comes later counts.
+func TestAReusedNameAfterARestore(t *testing.T) {
+	e, _ := shared(t)
+	restore := e.backupRecord()
+	for range 4 {
+		e.share("todo/add/carl")
+	}
+	restore()
+	e.compare()
+	e.exec(`UPDATE apps SET deleted = 1, access_set = true WHERE name = 'todo'`) // as the release before does it
+	e.compare()
+	e.wantIn("todo")
+	e.exec(`UPDATE apps SET deleted = NULL WHERE name = 'todo'`)
+	if e.count(`SELECT count(*) FROM apps WHERE access_set`) != 0 {
+		t.Fatal("a name that is used again counts as set")
+	}
+	e.compare()
+	if have := e.openfga("todo"); !have.Grants[access.Owner(anna.id)] {
+		t.Fatal(have)
+	}
+}
+
+// One app that can't be put right hides nothing.
+func TestAComparisonThatFailsInPart(t *testing.T) {
+	e, s := shared(t)
+	restore := e.backupRecord()
+	e.publish(anna, "chess") // which only OpenFGA will know
+	e.share("todo/remove/bob")
+	restore()
+	noWrites(s)
+	copied := map[string]int64{}
+	f, err := e.p.compareAll(t.Context(), copied)
+	if err == nil || f == nil || len(f.apps) != 1 || f.apps[0].app != "todo" {
+		t.Fatal(f, err)
+	}
+	if err := e.p.copyWaiting(t.Context(), copied); err == nil || e.p.accessWaiting.Load() != 1 {
+		t.Fatal(err, e.p.accessWaiting.Load())
+	}
+	wantText(t, e.admin("GET", "/access-compare"), "THIS ISN'T ALL", "todo", "bob")
+	writes(s)
+	if err := e.p.copyWaiting(t.Context(), copied); err != nil || e.p.accessWaiting.Load() != 0 {
+		t.Fatal(err, e.p.accessWaiting.Load())
+	}
+	if have := e.openfga("chess"); len(have.Grants) != 0 {
+		t.Fatal(have)
+	}
+}
+
+// Giving back what a comparison found is no choice of who may open the app.
+func TestGivingIsNotChoosing(t *testing.T) {
+	e, _ := shared(t)
+	e.share("todo/everyone")
+	restore := e.backupRecord()
+	e.exec(`UPDATE apps SET access_set = false`)
+	e.share("todo/invited")
+	restore()
+	e.exec(`UPDATE apps SET access_set = false`)
+	e.admin("POST", "/access-compare/give/todo")
+	e.wantIn("todo", anna, bob, carl, erin)
+	if e.count(`SELECT count(*) FROM apps WHERE access_set`) != 0 {
+		t.Fatal("it counts as set")
 	}
 }

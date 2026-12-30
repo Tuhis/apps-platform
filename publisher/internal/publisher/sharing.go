@@ -94,7 +94,7 @@ func getSharing(ctx context.Context, q rowsQuerier, app string) (map[string]*sha
 
 func (p *Publisher) accessLock(ctx context.Context, app string) (unlock func(), err error) {
 	for end := time.Now().Add(p.accessWait); ; {
-		unlock, err = p.tryLock(ctx, "access "+app)
+		unlock, err = p.tryLockIn(ctx, p.inner, "access "+app) // the caller may have the app's lock
 		if !errors.Is(err, errLocked) || time.Now().After(end) {
 			return unlock, err
 		}
@@ -326,12 +326,14 @@ func (p *Publisher) KeepAccess(ctx context.Context) {
 			found, err := p.compareAll(ctx, copied)
 			if err == nil {
 				next = time.Now().Add(compareEvery)
+			} else if ctx.Err() == nil {
+				p.log.Warn("comparing who may do what", "err", err)
+			}
+			if found != nil {
 				p.accessDiffers.Store(int64(found.count()))
 				if found.count() > 0 {
 					p.log.Warn("who may do what isn't the same in OpenFGA as in the record: see `publisher admin access-compare`", "differences", found.count())
 				}
-			} else if ctx.Err() == nil {
-				p.log.Warn("comparing who may do what", "err", err)
 			}
 		}
 		if err := p.copyWaiting(ctx, copied); err != nil && ctx.Err() == nil {
@@ -343,6 +345,10 @@ func (p *Publisher) KeepAccess(ctx context.Context) {
 	}
 }
 
+// failedCopy stands in for a revision, for an app that a comparison couldn't put
+// right. The record may not even know it.
+const failedCopy = -2
+
 func (p *Publisher) copyWaiting(ctx context.Context, copied map[string]int64) error {
 	rows, err := p.db.QueryContext(ctx, `SELECT name, access_rev FROM apps`)
 	if err != nil {
@@ -350,13 +356,18 @@ func (p *Publisher) copyWaiting(ctx context.Context, copied map[string]int64) er
 	}
 	defer rows.Close()
 	var waiting []string
+	for app, rev := range copied {
+		if rev == failedCopy {
+			waiting = append(waiting, app)
+		}
+	}
 	for rows.Next() {
 		var app string
 		var rev int64
 		if err := rows.Scan(&app, &rev); err != nil {
 			return err
 		}
-		if had, ok := copied[app]; !ok || rev > had {
+		if had, ok := copied[app]; !ok || had != failedCopy && rev > had {
 			waiting = append(waiting, app)
 		}
 	}
@@ -394,7 +405,8 @@ type roleDifference struct {
 func (f *found) count() int { return len(f.apps) + len(f.roles) }
 
 // compareAll compares every app and role. It puts right what OpenFGA has too
-// much and what is newer in the record, and returns the rest.
+// much and what is newer in the record, and returns the rest. With an error it may
+// still have found something.
 func (p *Publisher) compareAll(ctx context.Context, copied map[string]int64) (*found, error) {
 	records, err := getSharing(ctx, p.db, "")
 	if err != nil {
@@ -424,7 +436,7 @@ func (p *Publisher) compareAll(ctx context.Context, copied map[string]int64) (*f
 		left, now, err := p.copyAccess(ctx, app)
 		if err != nil {
 			failed = err
-			delete(copied, app)
+			copied[app] = failedCopy
 			continue
 		}
 		copied[app] = now
@@ -613,11 +625,13 @@ func (p *Publisher) adminShare(ctx context.Context, rw http.ResponseWriter, r *h
 }
 
 func (p *Publisher) adminCompare(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
-	f, err := p.compareAll(ctx, map[string]int64{})
-	if err != nil {
-		return err
-	}
-	if f.count() == 0 {
+	f, failed := p.compareAll(ctx, map[string]int64{})
+	if failed != nil {
+		if f == nil || f.count() == 0 {
+			return failed
+		}
+		fmt.Fprintf(rw, "THIS ISN'T ALL, as something failed: %v\n", failed)
+	} else if f.count() == 0 {
 		fmt.Fprintln(rw, "no differences")
 		return nil
 	}
@@ -701,8 +715,11 @@ func (p *Publisher) adminSettle(ctx context.Context, rw http.ResponseWriter, r *
 			switch id := g.User(); {
 			case what == "drop" && g == access.Owner(id):
 				return "", refuse("%s is its author's. Give it back to them, or delete it", app)
+			case what == "give" && g == access.Everyone:
+				// Not setEveryone: that somebody chose this isn't known.
+				_, err = tx.ExecContext(ctx, `UPDATE apps SET everyone_rev = $1 WHERE name = $2`, rev, app)
 			case g == access.Everyone:
-				_, err = setEveryone(ctx, tx, app, what == "give", rev)
+				_, err = setEveryone(ctx, tx, app, false, rev)
 			case g == access.Owner(id):
 				_, err = tx.ExecContext(ctx, `UPDATE apps SET owner_rev = $1 WHERE name = $2`, rev, app)
 			case what == "give":
