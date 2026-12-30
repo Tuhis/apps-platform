@@ -1,5 +1,5 @@
-# What the tests need: Postgres, and two OpenFGA servers that share a database
-# in it, as in production. See ../README.md. Renovate keeps the versions.
+# What the tests need: Postgres, two OpenFGA servers that share a database in it,
+# as in production, and the login, Keycloak, in the version that is in use. See ../README.md. Renovate keeps the versions.
 #
 #   docker compose -f compose.test.yaml up -d --wait
 name: publisher-test
@@ -37,3 +37,15 @@ services:
   openfga-2:
     <<: *server
     ports: ["127.0.0.1:8182:8080"]
+  keycloak:
+    # Production's is updated only to a version that has passed here.
+    image: quay.io/keycloak/keycloak:26.8.4
+    command: [start-dev, --import-realm]
+    environment: {KC_BOOTSTRAP_ADMIN_USERNAME: admin, KC_BOOTSTRAP_ADMIN_PASSWORD: test-admin}
+    volumes: ["./internal/registrar/keycloaktest/realm.json:/opt/keycloak/data/import/test-realm.json:ro"]
+    ports: ["127.0.0.1:8183:8080"]
+    healthcheck:
+      # The realm of the tests answers. The image has no curl.
+      test: [CMD, bash, -c, 'exec 3<>/dev/tcp/127.0.0.1/8080 && printf "GET /realms/test HTTP/1.0\r\n\r\n" >&3 && read -r answer <&3 && [[ $$answer == *" 200 "* ]]']
+      interval: 2s
+      retries: 200

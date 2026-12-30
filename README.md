@@ -235,6 +235,7 @@ cd publisher
 docker compose -f compose.test.yaml up -d --wait
 export TEST_DATABASE_URL=postgres://postgres:x@127.0.0.1:5433/postgres
 export TEST_OPENFGA_URLS=http://127.0.0.1:8181,http://127.0.0.1:8182
+export TEST_KEYCLOAK_URL=http://127.0.0.1:8183   # takes a minute or two to start
 go test ./...
 ```
 
@@ -304,6 +305,28 @@ At `METRICS_LISTEN` are `/ready`, which waits for OpenFGA and the model, `/alive
 | `apps_access_check_openfga_up` | 1 if OpenFGA answered the last one. It is asked at least every 15 seconds |
 
 The publisher has the same two as `apps_publisher_access_…`.
+
+### The registrar
+
+`/publisher registrar` is a separate program in the same image. It makes accounts in the
+login, Keycloak, for people who will join through a link
+([`docs/03-invite-links.md`](docs/03-invite-links.md#the-registrar)). Nothing uses it yet.
+It is apart from the publisher because of its credential, which has rights over the accounts
+in one group and over no others: a test for each of them is in
+`internal/registrar/login_test.go`.
+
+It takes one order from whoever has its key: `POST /accounts` with a `username` and a
+one-time `password`. The answer's `result` is `made`, with the account's `id`, or `in use`,
+`refused` or `failed`, after which nothing was made, or `unknown`: the login's answer was
+lost, so the account may be there. It never tries twice. It makes at most 100 accounts in 24
+hours, by a count that a restart sets back. `names.go` has the names that nobody gets.
+
+At `METRICS_LISTEN` are `/ready`, which waits until the login gives it a token, `/alive` and:
+
+| Metric | Is |
+|---|---|
+| `apps_registrar_orders_total` | Its orders by `result`: `made`, `refused` (also if the name is in use), `failed` or `unknown` |
+| `apps_registrar_login_up` | 1 if the login gave a token when last asked, which is each minute |
 
 ### The canary
 
