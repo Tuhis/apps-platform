@@ -537,7 +537,9 @@ func TestDownloadData(t *testing.T) {
 	e.refused(anna, "download_data", args{"app": "todo"}, "no data")
 	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
 	var data bytes.Buffer
-	gz, _ := gzip.NewReader(bytes.NewReader(pack("todo.db", strings.Repeat("rows ", 100000))))
+	rows := make([]byte, 500000)
+	rand.Read(rows) // so that what breaks off has sent something, compressed or not
+	gz, _ := gzip.NewReader(bytes.NewReader(pack("todo.db", string(rows))))
 	io.Copy(&data, gz)
 	set := func(logs string) {
 		e.worker.Lock()
@@ -564,19 +566,28 @@ func TestDownloadData(t *testing.T) {
 		t.Error("not in the audit log", user, err)
 	}
 
-	// What breaks off must not look complete.
-	set("breaks off")
-	if run() == nil {
-		t.Error("half an archive passed for a whole one")
-	}
-	set("too large")
-	if run() == nil {
-		t.Error("a refusal passed for an archive")
+	// What breaks off must not look complete, or cost the copy from before.
+	for _, how := range []string{"breaks off", "too large"} {
+		set(how)
+		if run() == nil {
+			t.Error(how, "and passed for a whole archive")
+		}
+		if got, _ := os.ReadFile(dir + "/todo-data.tar.gz"); !bytes.Equal(got, f) {
+			t.Error(how, "and replaced the copy from before")
+		}
 	}
 
 	text := e.must(anna, "download_data", args{"app": "todo"})
 	path := find(t, `(/downloads/\w+)`, text)
 	h := map[string]string{"Download-Token": find(t, `Download-Token: (\w+)`, text)}
+	// "Try the same again" has to work.
+	free1, _ := e.p.takeSlot(anna.id)
+	free2, _ := e.p.takeSlot(anna.id)
+	if status, got := e.request("GET", path, h, nil); status != 400 || !strings.Contains(got, "too many") {
+		t.Error(status, got)
+	}
+	free1()
+	free2()
 	if status, got := e.request("GET", path, h, nil); status != 400 || !strings.Contains(got, "more than 10 MB") {
 		t.Error(status, got)
 	}

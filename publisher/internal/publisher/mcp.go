@@ -297,8 +297,9 @@ If the command can't connect, use put_files instead. If it prints another error,
 			if err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("The person can download it in a browser, under Data on this page: %s/apps/%s\n\nTo download it on this machine:\n\ncurl -sS --fail -o %s-data.tar.gz -H 'Download-Token: %s' %s/downloads/%s\n\nIf that fails, throw away the file. The page shows the reason when the person tries it there.",
-				p.cfg.PublicURL, in.App, in.App, token, p.cfg.PublicURL, id), nil
+			file := in.App + "-data.tar.gz"
+			return fmt.Sprintf("The person can download it in a browser, under Data on this page: %s/apps/%s\n\nTo download it on this machine:\n\ncurl -sS --fail -o %s.part -H 'Download-Token: %s' %s/downloads/%s && mv %s.part %s\n\nIf that fails, delete only the .part file, if there is one: %s would be a copy from before. The page shows the reason when the person tries it there.",
+				p.cfg.PublicURL, in.App, file, token, p.cfg.PublicURL, id, file, file, file), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "delete_app", Annotations: &mcp.ToolAnnotations{OpenWorldHint: &no},

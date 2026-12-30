@@ -101,6 +101,11 @@ func (p *Publisher) console() http.Handler {
 		default:
 			return refuse("use the link on the app's page here")
 		}
+		free, err := p.takeSlot(u.ID)
+		if err != nil {
+			return err
+		}
+		defer free()
 		return p.sendData(rw, r, u, r.PathValue("app"))
 	})
 	handle("GET /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {

@@ -302,16 +302,12 @@ const (
 )
 
 // sendData sends a copy of an app's data, which is made while the app is
-// paused for a moment. It returns an error only if it hasn't sent anything.
+// paused for a moment. It returns an error only if it hasn't sent anything. The
+// caller has taken a slot.
 func (p *Publisher) sendData(rw http.ResponseWriter, r *http.Request, u User, app string) error {
 	if _, err := hasData(r.Context(), p.db, u, app); err != nil {
 		return err
 	}
-	free, err := p.takeSlot(u.ID)
-	if err != nil {
-		return err
-	}
-	defer free()
 	ctx, cancel := context.WithTimeout(r.Context(), dataDownload)
 	defer cancel()
 	// Before the copy: the record must not miss one that broke off.
@@ -366,10 +362,20 @@ func (p *Publisher) downloadHandler(rw http.ResponseWriter, r *http.Request) {
 	var version int
 	var u User
 	h := sha256.Sum256([]byte(r.Header.Get("Download-Token")))
-	err := p.db.QueryRowContext(r.Context(), `DELETE FROM downloads WHERE id = ? AND token = ? AND expires > ? RETURNING app, version`,
-		r.PathValue("id"), h[:], time.Now().Unix()).Scan(&app, &version)
-	if err == nil {
-		err = p.db.QueryRowContext(r.Context(), `SELECT users.id, users.name FROM apps JOIN users ON users.id = owner WHERE apps.name = ?`, app).Scan(&u.ID, &u.Name)
+	id, now := r.PathValue("id"), time.Now().Unix()
+	err := p.db.QueryRowContext(r.Context(), `SELECT app, version, users.id, users.name FROM downloads JOIN apps ON apps.name = app JOIN users ON users.id = owner
+		WHERE downloads.id = ? AND token = ? AND expires > ?`, id, h[:], now).Scan(&app, &version, &u.ID, &u.Name)
+	if err == nil && version == 0 {
+		// Before the token is used up: this refusal says to try the same again.
+		free, err := p.takeSlot(u.ID)
+		if err != nil {
+			p.failText(rw, r, err)
+			return
+		}
+		defer free()
+	}
+	if err == nil { // only one of two at the same time gets a row back
+		err = p.db.QueryRowContext(r.Context(), `DELETE FROM downloads WHERE id = ? AND token = ? AND expires > ? RETURNING version`, id, h[:], now).Scan(&version)
 	}
 	if errors.Is(err, sql.ErrNoRows) {
 		p.failText(rw, r, refuse("this download token is wrong, used or too old. Ask for a new one"))
