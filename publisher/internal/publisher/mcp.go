@@ -112,7 +112,11 @@ func (p *Publisher) explain(what string, u User, err error) string {
 	if err != error(told) { // told() has joined the cause to it
 		p.log.Warn("tool failed", "tool", what, "user", u.ID, "err", err)
 	}
-	return told.text + "." + untrusted("What the app server said", told.output)
+	text := told.text + "."
+	if told.limit != "" {
+		text += " Tell the person."
+	}
+	return text + untrusted("What the app server said", told.output)
 }
 
 type (

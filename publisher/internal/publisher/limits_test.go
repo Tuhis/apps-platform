@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -90,5 +91,110 @@ func TestOneLimitNotificationPerDay(t *testing.T) {
 	e.p.noted(t.Context(), u, "one", refuse("no"))
 	if count() != 3 {
 		t.Error(count(), "recorded")
+	}
+}
+
+// did records that anna did something n times, just now.
+func (e *env) did(event string, n int) {
+	e.t.Helper()
+	if _, err := e.p.db.Exec(`INSERT INTO audit (time, user_id, app, event, detail) SELECT unixepoch(), $1, 'todo', $2, '' FROM generate_series(1, $3)`, anna.id, event, n); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func TestDeploymentsPerDay(t *testing.T) {
+	e := setup(t)
+	e.must(anna, "create_app", args{"name": "todo"})
+	e.did("deploy.started", 199)
+	last := args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}
+	e.must(anna, "deploy", last)
+	over := args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}
+	e.refused(anna, "deploy", over, "Don't try again now")
+	e.refused(anna, "deploy", over, "Tell the person")
+	// An answer that got lost can still be asked for again.
+	if text := e.must(anna, "deploy", last); !strings.Contains(text, "Version 1 of") {
+		t.Error(text)
+	}
+	if got := e.events("limit"); got != "anna reached a limit: deployments" {
+		t.Errorf("notifications: %q", got)
+	}
+	e.publish(bob, "bobs")
+	// The refusal didn't cost the upload.
+	e.age(25 * time.Hour)
+	if text := e.must(anna, "deploy", over); !strings.Contains(text, "Version 2 of") {
+		t.Error(text)
+	}
+}
+
+func TestDeploymentsAtTheSameTime(t *testing.T) {
+	first, second, _ := two(t)
+	u := User{anna.id, anna.name}
+	deploy := func(e *env, app string) error {
+		_, err := e.p.Deploy(t.Context(), u, app, e.upload(anna, app, "Dockerfile", "slow"))
+		return err
+	}
+	for _, app := range []string{"one", "two", "three"} {
+		first.must(anna, "create_app", args{"name": app})
+	}
+	for _, app := range []string{"one", "two"} {
+		if err := deploy(first, app); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := deploy(second, "three"); err == nil || !strings.Contains(err.Error(), "2 deployments under way") {
+		t.Fatal(err)
+	}
+	first.publish(bob, "bobs")
+	first.worker.Lock()
+	first.worker.release = true
+	first.worker.Unlock()
+	first.waitFor("the deployments", func() bool {
+		all, err := first.p.allUnfinished(t.Context())
+		return err == nil && len(all) == 0
+	})
+	if err := deploy(second, "three"); err != nil {
+		t.Fatal(err)
+	}
+	if got := first.events("limit"); got != "" {
+		t.Errorf("notifications: %q", got)
+	}
+}
+
+func TestRollbacksPerDay(t *testing.T) {
+	e := setup(t)
+	e.publish(anna, "todo")
+	e.must(anna, "rollback", args{"app": "todo", "version": 1})
+	e.did("rollback.started", 48)
+	// One that fails has restarted the app too.
+	e.worker.Lock()
+	e.worker.apps["todo"].states[1] = "failed"
+	e.worker.Unlock()
+	e.refused(anna, "rollback", args{"app": "todo", "version": 1}, "no longer has version 1")
+	e.refused(anna, "rollback", args{"app": "todo", "version": 1}, "Don't try again now")
+	if got := e.events("limit"); got != "anna reached a limit: rollbacks" {
+		t.Errorf("notifications: %q", got)
+	}
+}
+
+func TestDataDownloadsPerDay(t *testing.T) {
+	e := setup(t)
+	e.publish(anna, "todo")
+	e.worker.apps["todo"].data = []byte("a tar")
+	e.did("data.downloaded", 19)
+	text := e.must(anna, "download_data", args{"app": "todo"})
+	if status, _ := e.browse(anna, "GET", "/apps/todo/data", nil, nil); status != 200 {
+		t.Fatal(status)
+	}
+	// The command that the agent has got meanwhile, the tool and the console.
+	h := map[string]string{"Download-Token": find(t, `Download-Token: (\w+)`, text)}
+	if status, got := e.request("GET", find(t, `(/downloads/\w+)`, text), h, nil); status != 400 || !strings.Contains(got, "Don't try again now") {
+		t.Error(status, got)
+	}
+	e.refused(anna, "download_data", args{"app": "todo"}, "Tell the person")
+	if status, got := e.browse(anna, "GET", "/apps/todo/data", nil, nil); status != 400 || !strings.Contains(got, "20 data downloads") || strings.Contains(got, "Tell the person") {
+		t.Error(status, got)
+	}
+	if got := e.events("limit"); got != "anna reached a limit: data downloads" {
+		t.Errorf("notifications: %q", got)
 	}
 }

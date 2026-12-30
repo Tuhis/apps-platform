@@ -289,6 +289,10 @@ func (p *Publisher) PrepareData(ctx context.Context, u User, app string) (id, to
 	if _, err := hasData(ctx, p.db, u, app); err != nil {
 		return "", "", err
 	}
+	// Again in sendData. The command there shows no reason.
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return maxDownloaded.allow(ctx, tx, u) }); err != nil {
+		return "", "", p.noted(ctx, u, app, err)
+	}
 	id, token, hash := newToken()
 	_, err = p.db.ExecContext(ctx, `INSERT INTO downloads (id, app, version, token, expires) VALUES ($1, $2, 0, $3, $4)`, id, app, hash, time.Now().Add(ticketLife).Unix())
 	return id, token, err
@@ -317,8 +321,13 @@ func (p *Publisher) sendData(rw http.ResponseWriter, r *http.Request, u User, ap
 	ctx, cancel := context.WithTimeout(r.Context(), dataDownload)
 	defer cancel()
 	// Before the copy: the record must not miss one that broke off.
-	if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.audit(ctx, tx, u, app, "data.downloaded", "", "") }); err != nil {
-		return err
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if err := maxDownloaded.allow(ctx, tx, u); err != nil {
+			return err
+		}
+		return p.audit(ctx, tx, u, app, maxDownloaded.event, "", "")
+	}); err != nil {
+		return p.noted(ctx, u, app, err)
 	}
 	data, err := p.worker.data(ctx, app)
 	if err != nil {

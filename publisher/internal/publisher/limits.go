@@ -18,7 +18,27 @@ type atMost struct {
 	what  string // for the operator and for the person: plural, and never text from outside
 }
 
-var maxCreated = atMost{10, 24 * time.Hour, "app.created", "new apps"}
+// Far above what an agent needs that fixes and deploys all evening.
+var (
+	maxCreated    = atMost{10, 24 * time.Hour, "app.created", "new apps"}
+	maxDeployed   = atMost{200, 24 * time.Hour, "deploy.started", "deployments"}
+	maxRolledBack = atMost{50, 24 * time.Hour, "rollback.started", "rollbacks"}
+	maxDownloaded = atMost{20, 24 * time.Hour, "data.downloaded", "data downloads"}
+)
+
+// maxUnderWay is how many deployments one person can have at the same time.
+// The worker builds one after another, and others wait for their turn.
+const maxUnderWay = 2
+
+func mayDeploy(ctx context.Context, tx *sql.Tx, u User) error {
+	var n int
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM versions JOIN apps ON apps.name = app WHERE owner = $1 AND state NOT IN ('live', 'failed')`, u.ID).Scan(&n); err != nil {
+		return err
+	} else if n >= maxUnderWay {
+		return refuse("you have %d deployments under way, which is the most at the same time. Follow them with get_deployment, then call deploy again with the same upload_id", n)
+	}
+	return maxDeployed.allow(ctx, tx, u)
+}
 
 // allow refuses if the user has done it too often. The refusal says when to go
 // on, or an agent would keep trying. Pass it to noted, outside the transaction.
@@ -31,7 +51,7 @@ func (m atMost) allow(ctx context.Context, tx *sql.Tx, u User) error {
 		return err
 	}
 	next := time.Unix(oldest, 0).Add(m.in + time.Minute).UTC() // shown without seconds
-	return overLimit(m.what, "that is %d %s in %d hours, which is the most for one person. Don't try again now: the next is possible at %s UTC. Tell the person",
+	return overLimit(m.what, "that is %d %s in %d hours, which is the most for one person. Don't try again now: the next is possible at %s UTC",
 		m.n, m.what, int(m.in.Hours()), next.Format("2006-01-02 15:04"))
 }
 

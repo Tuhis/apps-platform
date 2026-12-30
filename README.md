@@ -99,9 +99,10 @@ An author can download a copy of what their app keeps in `/data`, with a command
 from `download_data` or in the console. It is streamed from the worker, which
 pauses the app for a moment to copy it. There are no other backups.
 
-One person can have 5 apps and create 10 in 24 hours
-(`internal/publisher/limits.go`). The count comes from the audit log, so it
-holds for all copies together. Deleting an app is never refused for a limit.
+One person can have 5 apps and 2 deployments under way. In 24 hours they can
+create 10 apps, deploy 200 times, roll back 50 times and download data 20 times
+(`internal/publisher/limits.go`). The counts come from the audit log, so they
+hold for all copies together. Deleting an app is never refused for a limit.
 
 What the operator wants to know (a first sign-in, a published app and its
 deletion, the first limit someone reaches in 24 hours) goes to an ntfy topic. It

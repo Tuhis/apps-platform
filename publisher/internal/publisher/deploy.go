@@ -59,6 +59,9 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		if err := p.readyUpload(ctx, tx, app, upload); err != nil {
 			return err
 		}
+		if err := mayDeploy(ctx, tx, u); err != nil {
+			return err
+		}
 		if version, err = p.addVersion(ctx, tx, a, ahead, p.uploadPath(upload), upload); err != nil {
 			return err
 		}
@@ -69,7 +72,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		return p.audit(ctx, tx, u, app, "deploy.started", fmt.Sprintf("version %d", version), "")
 	})
 	if err != nil || !started {
-		return version, err
+		return version, p.noted(ctx, u, app, err)
 	}
 	os.Remove(p.uploadPath(upload))
 	if err := p.prune(ctx, app); err != nil {
