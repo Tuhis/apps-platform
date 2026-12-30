@@ -47,6 +47,7 @@ func TestTheOtherCopyFinishesADeployment(t *testing.T) {
 	first, second, _ := two(t)
 	first.must(anna, "create_app", args{"name": "todo"})
 	id := first.upload(anna, "todo", "Dockerfile", "slow")
+	first.p.wait = 100 * time.Millisecond
 	if text := first.must(anna, "deploy", args{"app": "todo", "upload_id": id}); !strings.Contains(text, "still running") {
 		t.Fatal(text)
 	}

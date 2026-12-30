@@ -331,7 +331,7 @@ func (e *env) another() (p *Publisher, url string, stop func()) {
 	if err != nil {
 		e.t.Fatal(err)
 	}
-	p.poll, p.wait, p.leadEvery = 5*time.Millisecond, 300*time.Millisecond, 10*time.Millisecond
+	p.poll, p.wait, p.leadEvery = 5*time.Millisecond, 5*time.Second, 10*time.Millisecond
 	ctx, cancel := context.WithCancel(context.Background())
 	ended := make(chan struct{})
 	go func() {
@@ -866,6 +866,7 @@ func TestDeploymentsSurviveARestart(t *testing.T) {
 	// The worker takes the source, but its answer is lost: not sent twice.
 	e.worker.drop = 1
 	id := e.upload(anna, "todo", "Dockerfile", "slow")
+	e.p.wait = 100 * time.Millisecond
 	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": id}); !strings.Contains(text, "still running") {
 		t.Fatal(text)
 	}
@@ -1082,7 +1083,6 @@ func TestLastRefusalIsKept(t *testing.T) {
 	e := setup(t)
 	e.must(anna, "create_app", args{"name": "todo"})
 	e.worker.busy = true
-	e.p.wait = 5 * time.Second
 	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "version 4 is still being deployed") {
 		t.Fatal(text)
 	}
@@ -1092,7 +1092,6 @@ func TestConflictIsNotFailure(t *testing.T) {
 	e := setup(t)
 	e.must(anna, "create_app", args{"name": "todo"})
 	e.worker.conflict = true
-	e.p.wait = 5 * time.Second
 	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "was deployed") {
 		t.Fatal(text)
 	}
@@ -1105,7 +1104,6 @@ func TestRefusalOfALargeSourceIsHeard(t *testing.T) {
 	rand.Read(noise)
 	id := e.upload(anna, "todo", "Dockerfile", "FROM scratch", "noise", string(noise))
 	e.worker.refuse = 507
-	e.p.wait = 5 * time.Second
 	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": id}); !strings.Contains(text, "no thanks") {
 		t.Fatal(text)
 	}
