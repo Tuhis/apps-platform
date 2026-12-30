@@ -11,7 +11,7 @@ import (
 )
 
 // alarmStream is the worker's end: what a test sends on it goes to whoever
-// listens. "hang up" ends the stream.
+// listens. "hang up" ends the stream, and "last: " does so after a line.
 type alarmStream struct {
 	lines  chan string
 	after  chan string // what each listener asked for
@@ -34,8 +34,12 @@ func (s *alarmStream) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			if l == "hang up" {
 				return
 			}
+			l, last := strings.CutPrefix(l, "last: ")
 			fmt.Fprintln(rw, l)
 			rw.(http.Flusher).Flush()
+			if last { // or it could take a line that is for the next listener
+				return
+			}
 		}
 	}
 }
@@ -137,7 +141,7 @@ func TestAHostileAlarmStream(t *testing.T) {
 	s.lines <- line("killed", "runsc", "s=1;i=1")
 	e.open("killed", 1)
 	for _, bad := range []string{"rubbish", `[1]`, `{"kind":7}`, `{"detail":"` + strings.Repeat("x", 5000) + `"}`} {
-		s.lines <- bad
+		s.lines <- "last: " + bad
 		if after := <-s.after; after != "s=1;i=1" {
 			t.Errorf("after %.20s: %s", bad, after)
 		}
