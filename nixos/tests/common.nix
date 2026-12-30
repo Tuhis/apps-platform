@@ -46,6 +46,7 @@ in
       KeyFile = "${certs}/apps-worker.key";
       CAFile = "${certs}/ca.crt";
       StartTimeout = "20s";
+      LookEvery = "3s";
       BuildTimeout = "60s";
       BuildDisk = 512 * 1024 * 1024;
       BuildMemory = 1024 * 1024 * 1024;

@@ -23,9 +23,7 @@ import (
 // kernel, by the app's slice, and from Docker. Nothing here is the app's word.
 
 const (
-	lookEvery  = 15 * time.Second
 	keptEvents = 20
-	keptLooks  = int(time.Hour / lookEvery)
 )
 
 // Event is a limit that an app hit, or its death.
@@ -80,7 +78,7 @@ func (w *Worker) Watch(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(lookEvery):
+		case <-time.After(w.cfg.LookEvery.Duration):
 		}
 	}
 }
@@ -171,7 +169,7 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, now 
 		}
 		u.Deaths = append(u.Deaths, now.Unix())
 		// Docker may tell of the end only by the next look.
-		if u.explained.IsZero() || now.Sub(u.explained) > 2*lookEvery {
+		if u.explained.IsZero() || now.Sub(u.explained) > 2*w.cfg.LookEvery.Duration {
 			u.add(now, "exited", x.code)
 		}
 	}
@@ -189,7 +187,7 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, now 
 	if s := now.Sub(u.at).Seconds(); !u.at.IsZero() && s > 0 {
 		u.milliCPU = int64(max(0, cpu-u.cpu) / s * 1000)
 		u.looks = append(u.looks, look{memory, min(s, max(0, held-u.held)), min(s, max(0, waited-u.io))})
-		if len(u.looks) > keptLooks {
+		if len(u.looks) > int(time.Hour/w.cfg.LookEvery.Duration) {
 			u.looks = u.looks[1:]
 		}
 	}

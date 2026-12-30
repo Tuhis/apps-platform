@@ -31,6 +31,20 @@ in
     { nodes, ... }:
     ''
       ${prelude nodes}
+      import contextlib, traceback
+
+      failures = []
+
+      @contextlib.contextmanager
+      def case(name):
+          """One case that fails doesn't hide what the others find."""
+          try:
+              with subtest(name):
+                  yield
+          except Exception as e:
+              traceback.print_exc()
+              failures.append(f"{name}: {type(e).__name__} {e}"[:1000])
+
       def usage():
           """What the worker knows once it has looked again."""
           before = api("GET", "/usage")["at"]
@@ -65,7 +79,7 @@ in
       def cgroup(app, file):
           return vm.succeed(f"cat /sys/fs/cgroup/apps.slice/*.slice/apps-*-a{app}.slice/{file}").strip()
 
-      with subtest("an app moves to its owner's group once the owner is known"):
+      with case("an app moves to its owner's group once the owner is known"):
           deploy("quiet", 1, "${app}")
           deploy("loud", 1, "${app}", "?owner=8")
           get("quiet", "/keep?text=precious")
@@ -80,7 +94,7 @@ in
           assert container("quiet") == same
           assert [o["owner"] for o in usage()["owners"]] == [7, 8]
 
-      with subtest("limits change while the app runs"):
+      with case("limits change while the app runs"):
           same = container("loud")
           limits("loud", owner=8, limits={"memory_mb": 128, "milli_cpu": 500, "data_mb": 20})
           assert container("loud") == same
@@ -93,7 +107,7 @@ in
           assert of(usage(), "loud")["limits"]["memory_mb"] == 128
 
       # An app of its own for each: it has no other event then.
-      with subtest("the report names the limit that was hit, and no other"):
+      with case("the report names the limit that was hit, and no other"):
           assert kinds("quiet") == [], of(usage(), "quiet")
           for i, (name, path, want) in enumerate([
               ("memory", "/hold?n=400", "memory"),
@@ -112,14 +126,14 @@ in
               assert set(found) == ({want} if want else set()), (name, found)
           assert kinds("quiet") == []
 
-      with subtest("events outlive the worker, and are told once"):
+      with case("events outlive the worker, and are told once"):
           before = {a["name"]: a["events"] for a in usage()["apps"]}
           vm.succeed("systemctl restart apps-worker")
           client.wait_until_succeeds("nc -z ${nodes.vm.networking.primaryIPAddress} 8444", timeout=60)
           client.wait_until_succeeds(f"{curl()}/usage | grep '\"at\"'", timeout=60)
           assert {a["name"]: a["events"] for a in usage()["apps"]} == before
 
-      with subtest("ten series for each app, whatever it does"):
+      with case("ten series for each app, whatever it does"):
           metrics = client.succeed("curl -s http://${nodes.vm.networking.primaryIPAddress}:9101/metrics")
           assert metrics.count('app="loud"') == metrics.count('app="memory"') == 10, metrics
 
@@ -147,7 +161,7 @@ in
           return vm.succeed("systemctl show -p Id -p NRestarts -p ActiveEnterTimestamp docker sshd apps-caddy apps-worker")
 
       crew = [f"crew{i}" for i in range(5)]
-      with subtest("one person's apps share their memory, and only one of theirs is ended"):
+      with case("one person's apps share their memory, and only one of theirs is ended"):
           for i, name in enumerate(crew):
               deploy(name, 1, "${app}", "?owner=40&owner_memory_mb=512")
           usage()
@@ -174,7 +188,7 @@ in
           limits("crew4", owner=40, owner_limits={"memory_mb": 512})
           vm.wait_until_succeeds(f"grep -x {512 * 2**20} /sys/fs/cgroup/apps.slice/apps-u40.slice/memory.high", timeout=90)
 
-      with subtest("all apps together stop neither the system nor a build"):
+      with case("all apps together stop neither the system nor a build"):
           before = running()
           hogs = [f"hog{i}" for i in range(4)]
           for i, name in enumerate(hogs):
@@ -199,7 +213,7 @@ in
           for name in hogs + ["loud"]:
               api("DELETE" if name in hogs else "POST", f"/apps/{name}" + ("" if name in hogs else "/stop"))
 
-      with subtest("a person with five busy apps gets no more CPU than a person with one"):
+      with case("a person with five busy apps gets no more CPU than a person with one"):
           def busy(app):
               return int(vm.succeed(f"awk '/usage_usec/ {{print $2}}' /sys/fs/cgroup/apps.slice/apps-u{app}.slice/cpu.stat"))
           limits("memory", owner=20, limits={"milli_cpu": 4000})
@@ -215,7 +229,7 @@ in
           time.sleep(12)
           assert of(usage(), "crew0")["held_back"] > 0
 
-      with subtest("the quiet app doesn't notice them"):
+      with case("the quiet app doesn't notice them"):
           def unlimit():
               vm.succeed("systemctl set-property --runtime apps-u40.slice CPUWeight=10000")
               for d in vm.succeed("ls -d /sys/fs/cgroup/apps.slice/apps-u40.slice/apps-*").split():
@@ -227,7 +241,7 @@ in
               vm.succeed("systemctl set-property --runtime apps-u40.slice CPUWeight=100")
           compare("CPU", lambda: [order(a, "/burn?n=4&s=13") for a in crew], unlimit, limit)
 
-      with subtest("disk speed"):
+      with case("disk speed"):
           deploy("disk", 1, "${app}", "?owner=70&memory_mb=128")
           order("disk", "/fill?n=300")
           vm.succeed("sync")
@@ -263,7 +277,7 @@ in
               assert quiet["failed"] == 0 and quiet["p95"] <= 3 * alone["p95"], (path, alone, quiet)
           assert of(usage(), "disk")["io_wait"] > 0
 
-      with subtest("one person's disk space is theirs alone"):
+      with case("one person's disk space is theirs alone"):
           deploy("hoard", 1, "${app}", "?owner=80&owner_disk_mb=100")
           order("hoard", "/fill?n=60")
           deploy("hoard", 2, "${app}", "?owner=80&owner_disk_mb=2000")  # this makes a copy
@@ -278,7 +292,7 @@ in
           deploy("other", 1, "${app}", "?owner=81")
           api("DELETE", "/apps/other")
 
-      with subtest("an app that keeps dying is stopped, and its visitors are told"):
+      with case("an app that keeps dying is stopped, and its visitors are told"):
           order("mistake", "/doom")
           for _ in range(300):
               if of(api("GET", "/usage"), "mistake")["crashed"]:
@@ -289,7 +303,7 @@ in
           assert "dying, as told" in api("GET", "/apps/mistake/logs")["log"]
           vm.fail("docker container inspect app-mistake")
 
-      with subtest("limits last through a reboot"):
+      with case("limits last through a reboot"):
           vm.succeed("sync")
           vm.shutdown()
           vm.start()
@@ -301,5 +315,9 @@ in
           vm.succeed("rm /appdata/apps/mistake/data/die")
           api("POST", "/apps/mistake/start")
           assert get("mistake") == "ok\n" and not of(usage(), "mistake")["crashed"]
+
+      for f in failures:
+          print("FAILED", f)
+      assert not failures
     '';
 }

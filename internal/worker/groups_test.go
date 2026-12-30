@@ -30,6 +30,8 @@ func TestChooseWhomToEnd(t *testing.T) {
 			{"a", "u1", 300 * mb}, {"b", "u2", 350 * mb}, {"c", "u2", 28 * mb}}, want: "a"},
 		"only within the full group": {apps: []appMemory{
 			{"a", "u1", 500 * mb}, {"b", "u2", 150 * mb}, {"c", "u2", 20 * mb}, {"d", "u2", 300 * mb}}, group: "u2", want: "d"},
+		"a full group, whose promises are more than it may use": {apps: []appMemory{
+			{"a", "u1", 78 * mb}, {"b", "u1", 78 * mb}, {"c", "u1", 18 * mb}, {"d", "u1", 325 * mb}, {"e", "u1", 18 * mb}}, group: "u1", want: "d"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			for range 2 { // the order doesn't matter

@@ -100,16 +100,16 @@ type appMemory struct {
 // nearly full: of the person whose apps are furthest above their promises
 // together, the one furthest above its own.
 func choose(apps []appMemory, group string, promise int64) (victim appMemory, found bool) {
-	over := map[string]int64{}
-	for _, a := range apps {
-		if group == "" || a.group == group {
+	worst := group
+	if group == "" {
+		over := map[string]int64{}
+		for _, a := range apps {
 			over[a.group] += a.used - promise
 		}
-	}
-	worst := ""
-	for g, n := range over {
-		if n > 0 && (worst == "" || n > over[worst] || n == over[worst] && g < worst) {
-			worst = g
+		for g, n := range over {
+			if n > 0 && (worst == "" || n > over[worst] || n == over[worst] && g < worst) {
+				worst = g
+			}
 		}
 	}
 	for _, a := range apps {

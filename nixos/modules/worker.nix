@@ -38,6 +38,7 @@ let
     LastPort = 20200;
 
     StartTimeout = "30s";
+    LookEvery = "15s";
     BuildTimeout = "10m";
     TrashFor = "336h"; # 14 days
     KeepVersions = 3;

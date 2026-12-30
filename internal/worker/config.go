@@ -33,6 +33,7 @@ type Config struct {
 	LastPort  int
 
 	StartTimeout  Duration
+	LookEvery     Duration // at what apps use
 	BuildTimeout  Duration
 	TrashFor      Duration
 	KeepVersions  int
