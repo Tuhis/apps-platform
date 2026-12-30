@@ -163,15 +163,49 @@ CREATE SEQUENCE sendings;
 ALTER TABLE versions
 	ADD COLUMN seq bigint GENERATED ALWAYS AS IDENTITY, -- in the order they were asked for
 	ADD COLUMN sent bigint; -- in the order that the worker got them, NULL if it didn't yet
+`, `
+-- Who can open an app: see sharing.go. Each change has a revision, and what lets
+-- someone in has that of the change that added it. An app that the release
+-- before creates is open to everyone with a role.
+ALTER TABLE apps
+	ADD COLUMN everyone     boolean NOT NULL DEFAULT true,
+	ADD COLUMN access_rev   bigint NOT NULL DEFAULT 1, -- the last change
+	ADD COLUMN owner_rev    bigint NOT NULL DEFAULT 1,
+	ADD COLUMN everyone_rev bigint NOT NULL DEFAULT 1,
+	ADD COLUMN access_set   boolean NOT NULL DEFAULT false; -- someone chose everyone or not
+
+CREATE TABLE guests (
+	app     text COLLATE "C" NOT NULL REFERENCES apps(name),
+	user_id text NOT NULL, -- the operator may add someone who never visited
+	rev     bigint NOT NULL,
+	added   bigint NOT NULL,
+	PRIMARY KEY (app, user_id)
+);
+
+-- Here, so that it also holds while the release before deletes an app or uses
+-- its name again.
+CREATE FUNCTION apps_access() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	NEW.access_rev := greatest(NEW.access_rev, OLD.access_rev + 1);
+	NEW.access_set := false;
+	DELETE FROM guests WHERE app = NEW.name;
+	IF NEW.deleted IS NULL THEN
+		NEW.owner_rev := NEW.access_rev;
+		NEW.everyone_rev := NEW.access_rev;
+	END IF;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER apps_access BEFORE UPDATE ON apps FOR EACH ROW
+	WHEN ((OLD.deleted IS NULL) <> (NEW.deleted IS NULL)) EXECUTE FUNCTION apps_access();
 `}
 
-// openDB returns two pools: one for queries, and one for locks. A lock holds its
-// connection, and would deadlock with the queries made under it if they shared
-// one.
-func openDB(uri string) (db, locks *sql.DB, err error) {
+// openDB returns three pools: one for queries, one for locks, and one for those
+// that are taken while holding another. A lock holds its connection, and would
+// deadlock with what is done under it if they shared a pool.
+func openDB(uri string) (db, locks, inner *sql.DB, err error) {
 	cfg, err := pgx.ParseConfig(uri)
 	if err != nil {
-		return nil, nil, err // pgx leaves the password out
+		return nil, nil, nil, err // pgx leaves the password out
 	}
 	// Notice within some 20 s that the other side is gone without a word, as
 	// when its node loses power. By default that takes hours, for which the
@@ -187,17 +221,18 @@ func openDB(uri string) (db, locks *sql.DB, err error) {
 			cfg.RuntimeParams[k] = v
 		}
 	}
-	db, locks = stdlib.OpenDB(*cfg), stdlib.OpenDB(*cfg)
+	db, locks, inner = stdlib.OpenDB(*cfg), stdlib.OpenDB(*cfg), stdlib.OpenDB(*cfg)
 	db.SetMaxOpenConns(10)
 	locks.SetMaxOpenConns(16)
-	for _, d := range []*sql.DB{db, locks} {
+	inner.SetMaxOpenConns(8)
+	for _, d := range []*sql.DB{db, locks, inner} {
 		d.SetMaxIdleConns(4)
 		d.SetConnMaxIdleTime(5 * time.Minute)
 	}
 	if err := migrate(db); err != nil {
-		return nil, nil, errors.Join(err, db.Close(), locks.Close())
+		return nil, nil, nil, errors.Join(err, db.Close(), locks.Close(), inner.Close())
 	}
-	return db, locks, nil
+	return db, locks, inner, nil
 }
 
 func giveUpEarly(fd uintptr) {

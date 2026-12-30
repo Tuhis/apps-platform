@@ -16,6 +16,23 @@
           "viewer": {"directly_related_user_types": [{"type": "user"}]}
         }
       }
+    },
+    {"type": "revision"},
+    {
+      "type": "app",
+      "relations": {
+        "owner": {"this": {}},
+        "guest": {"this": {}},
+        "copied": {"this": {}},
+        "can_open": {"union": {"child": [{"computedUserset": {"relation": "owner"}}, {"computedUserset": {"relation": "guest"}}]}}
+      },
+      "metadata": {
+        "relations": {
+          "owner": {"directly_related_user_types": [{"type": "user"}]},
+          "guest": {"directly_related_user_types": [{"type": "user"}, {"type": "platform", "relation": "viewer"}]},
+          "copied": {"directly_related_user_types": [{"type": "revision"}]}
+        }
+      }
     }
   ]
 }

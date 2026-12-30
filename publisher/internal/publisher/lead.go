@@ -17,7 +17,11 @@ var errLocked = errors.New("locked")
 
 // tryLock takes a lock, or returns errLocked if any copy has it.
 func (p *Publisher) tryLock(ctx context.Context, name string) (unlock func(), err error) {
-	conn, err := p.hold(ctx, name)
+	return p.tryLockIn(ctx, p.locks, name)
+}
+
+func (p *Publisher) tryLockIn(ctx context.Context, pool *sql.DB, name string) (unlock func(), err error) {
+	conn, err := hold(ctx, pool, name)
 	if err != nil {
 		return nil, err
 	}
@@ -25,10 +29,10 @@ func (p *Publisher) tryLock(ctx context.Context, name string) (unlock func(), er
 }
 
 // hold takes a lock and returns the connection it lives in.
-func (p *Publisher) hold(ctx context.Context, name string) (*sql.Conn, error) {
+func hold(ctx context.Context, pool *sql.DB, name string) (*sql.Conn, error) {
 	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
-	conn, err := p.locks.Conn(ctx)
+	conn, err := pool.Conn(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -84,7 +88,7 @@ const leadTimeout = 5 * time.Second
 func (p *Publisher) Lead(ctx context.Context, jobs ...func(context.Context)) {
 	const name = "leader"
 	for {
-		conn, err := p.hold(ctx, name)
+		conn, err := hold(ctx, p.locks, name)
 		if err == nil {
 			p.lead(ctx, conn, jobs)
 			release(conn, name)

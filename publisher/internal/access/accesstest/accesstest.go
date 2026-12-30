@@ -3,6 +3,7 @@
 package accesstest
 
 import (
+	"bytes"
 	"crypto/rand"
 	"errors"
 	"io"
@@ -26,6 +27,7 @@ import (
 type Server struct {
 	Config access.Config
 	fault  atomic.Pointer[string]
+	prefix string // of apps in the store
 	// Fails this many requests to an address that contains Path, then none.
 	Drop     atomic.Int64
 	DropPath atomic.Pointer[string]
@@ -40,7 +42,7 @@ var Failures = []string{"stopped", "slow", "wrong key", "error", "nonsense", "em
 
 // New returns the first server, with an empty store name of the test's own.
 func New(t testing.TB) *Server {
-	return start(t, 0, "test-"+strings.ToLower(rand.Text()))
+	return start(t, 0, "test-"+strings.ToLower(rand.Text()), "")
 }
 
 var shared struct {
@@ -51,7 +53,8 @@ var shared struct {
 
 // Creators returns the first server, where these are creators. All tests of a
 // package share its store, as making hundreds at once is too slow, so none may
-// change a role in it.
+// change a role in it, or read all of it. Each has its own apps there, as it
+// goes by other names than the test says.
 func Creators(t testing.TB, users ...string) *Server {
 	t.Helper()
 	shared.Do(func() {
@@ -66,13 +69,13 @@ func Creators(t testing.TB, users ...string) *Server {
 	if shared.err != nil {
 		t.Fatal(shared.err)
 	}
-	return start(t, 0, shared.store)
+	return start(t, 0, shared.store, strings.ToLower(rand.Text())+".")
 }
 
 // Other returns the second server, with the same store.
-func (s *Server) Other(t testing.TB) *Server { return start(t, 1, s.Config.Store) }
+func (s *Server) Other(t testing.TB) *Server { return start(t, 1, s.Config.Store, s.prefix) }
 
-func start(t testing.TB, n int, store string) *Server {
+func start(t testing.TB, n int, store, prefix string) *Server {
 	t.Helper()
 	urls := strings.Split(os.Getenv("TEST_OPENFGA_URLS"), ",")
 	if len(urls) != 2 {
@@ -82,11 +85,30 @@ func start(t testing.TB, n int, store string) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := &Server{}
+	s := &Server{prefix: prefix}
 	s.Fail("")
 	s.DropPath.Store(new(string))
 	proxy := httputil.NewSingleHostReverseProxy(to)
 	proxy.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
+	if prefix != "" {
+		direct := proxy.Director
+		proxy.Director = func(r *http.Request) {
+			direct(r)
+			if r.Body == nil {
+				return
+			}
+			b, _ := io.ReadAll(r.Body)
+			b = bytes.ReplaceAll(b, []byte(`"app:`), []byte(`"app:`+prefix))
+			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+		}
+		proxy.ModifyResponse = func(r *http.Response) error {
+			b, err := io.ReadAll(r.Body)
+			b = bytes.ReplaceAll(b, []byte(`"app:`+prefix), []byte(`"app:`))
+			r.Body, r.ContentLength = io.NopCloser(bytes.NewReader(b)), int64(len(b))
+			r.Header.Del("Content-Length")
+			return err
+		}
+	}
 	hs := httptest.NewUnstartedServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		s.Asked.Add(1)
 		if strings.HasSuffix(r.URL.Path, "/write") {

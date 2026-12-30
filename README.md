@@ -180,6 +180,13 @@ The operator's commands run in the publisher's container:
 /publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
 /publisher admin access-init     # loads the model into OpenFGA; can be repeated
 
+/publisher admin access <app>             # who can open it, and whether that is in force
+/publisher admin access <app> everyone    # everyone with a role. Or invited: its author and guests
+/publisher admin access <app> add <who>   # a guest. Or remove
+/publisher admin access-compare           # what the record and OpenFGA disagree on
+/publisher admin access-compare give <app> [<who>]   # the record is right. Or drop: OpenFGA is
+/publisher admin access-ask-all           # asks about everyone and every app who may open it
+
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
 
@@ -213,6 +220,15 @@ gives them a role: the notification about their first visit has the command.
 The publisher asks at each request, so a changed role counts from the next one, and it
 refuses if OpenFGA gives no answer (`internal/publisher/may.go`). `/ready` at
 `METRICS_LISTEN` waits until it can ask. For apps, the proxy asks the access check below.
+
+The database has the record of who can open which app, and OpenFGA gets a copy of it
+([`docs/02-app-access.md`](docs/02-app-access.md)). **The access check doesn't ask for that
+yet**, so for now every viewer can open every app, whatever `admin access` says. The leading
+publisher copies what waits every few seconds, and compares everything once a minute. It takes
+away what OpenFGA has too much, and never adds what could come from a restored backup: that
+is for the operator to decide with `access-compare`. Two metrics need an alert:
+`apps_publisher_access_copies_waiting`, if it stays above 0 for some minutes, and
+`apps_publisher_access_differences` above 0.
 
 ```bash
 cd publisher

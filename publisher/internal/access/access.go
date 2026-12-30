@@ -1,5 +1,6 @@
 // Package access asks OpenFGA who may do what, and keeps people's roles there.
-// The model is model.json: docs/01-roles.md has it in OpenFGA's own language.
+// The model is model.json: docs/01-roles.md and docs/02-app-access.md have it in
+// OpenFGA's own language.
 package access
 
 import (
@@ -24,7 +25,8 @@ import (
 //go:embed model.json
 var model []byte
 
-// Question is what one can ask about a person: never what their role is.
+// Question is what one can ask about a person: never what their role is. For
+// whether they can open one app, see MayOpen.
 type Question string
 
 const (
@@ -138,6 +140,10 @@ func (c *Client) may(ctx context.Context, user string, q Question) (bool, error)
 }
 
 func (c *Client) ask(ctx context.Context, user string, q Question) (bool, error) {
+	return c.askAbout(ctx, user, string(q), platform)
+}
+
+func (c *Client) askAbout(ctx context.Context, user, relation, object string) (bool, error) {
 	at, err := c.find(ctx)
 	if err != nil {
 		return false, err
@@ -147,7 +153,7 @@ func (c *Client) ask(ctx context.Context, user string, q Question) (bool, error)
 	}
 	if err := c.call(ctx, http.MethodPost, "/stores/"+at.store+"/check", map[string]any{
 		"authorization_model_id": at.model,
-		"tuple_key":              tuple{"user:" + user, string(q), platform},
+		"tuple_key":              tuple{"user:" + user, relation, object},
 		"consistency":            "HIGHER_CONSISTENCY", // whatever caches it may be given
 	}, &answer); err != nil {
 		return false, err
@@ -217,31 +223,17 @@ func (c *Client) SetRole(ctx context.Context, user string, r Role) error {
 // Roles returns everyone who has a role. It is for showing to the operator:
 // what someone may do is for May to say.
 func (c *Client) Roles(ctx context.Context) (map[string]Role, error) {
-	at, err := c.find(ctx)
-	if err != nil {
+	all := map[string]Role{}
+	if err := c.read(ctx, map[string]string{"object": platform}, func(t tuple) { addRole(all, t) }); err != nil {
 		return nil, err
 	}
-	all := map[string]Role{}
-	for token := ""; ; {
-		var page struct {
-			Tuples []struct {
-				Key tuple `json:"key"`
-			} `json:"tuples"`
-			Next string `json:"continuation_token"`
-		}
-		if err := c.call(ctx, http.MethodPost, "/stores/"+at.store+"/read", map[string]any{
-			"tuple_key": map[string]string{"object": platform}, "page_size": 100, "continuation_token": token}, &page); err != nil {
-			return nil, err
-		}
-		for _, t := range page.Tuples {
-			user := strings.TrimPrefix(t.Key.User, "user:")
-			if all[user] != Creator {
-				all[user] = Role(t.Key.Relation)
-			}
-		}
-		if token = page.Next; token == "" {
-			return all, nil
-		}
+	return all, nil
+}
+
+func addRole(all map[string]Role, t tuple) {
+	user := strings.TrimPrefix(t.User, "user:")
+	if all[user] != Creator {
+		all[user] = Role(t.Relation)
 	}
 }
 

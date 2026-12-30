@@ -27,12 +27,13 @@ func Import(ctx context.Context, databaseURL, dataDir, old string, log *slog.Log
 	if _, err := os.Stat(file); err != nil {
 		return err // or it would make an empty one
 	}
-	db, locks, err := openDB(databaseURL)
+	db, locks, inner, err := openDB(databaseURL)
 	if err != nil {
 		return err
 	}
 	defer db.Close()
 	defer locks.Close()
+	defer inner.Close()
 	from, err := sql.Open("sqlite", "file:"+file+"?mode=rw&_pragma=busy_timeout(5000)")
 	if err != nil {
 		return err

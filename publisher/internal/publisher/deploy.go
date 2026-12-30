@@ -39,6 +39,9 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		return 0, told(err)
 	}
 	ahead := there[app].Last
+	if err := p.inForce(ctx, app); err != nil { // or it would run under older access
+		return 0, err
+	}
 	unlock, err := p.lock(ctx, app)
 	if err != nil {
 		return 0, err
