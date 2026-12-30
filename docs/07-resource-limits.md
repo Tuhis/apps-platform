@@ -65,6 +65,7 @@ the loud app.
 | One app's disk use never makes another app's deploy fail | `RL4` test |
 | One person's five apps at full speed leave the first goal standing for another person's one app | `RL3` test for memory and CPU |
 | A creator's agent can say, without the operator, which limit an app hit and when | `RL2` test through the MCP tools |
+| A creator sees in the console how close each app is to its limits, how that changed, and when it hit one | `RL8` tests |
 | The operator can change one app's limits without a deploy, and it lasts through deploys, rollbacks and `rebuild-all` | `RL6` test |
 
 ## Questions for the owner
@@ -104,6 +105,8 @@ put to them as what happens unless they object, and they didn't.
 | D16 | **A person's apps share a group: 2 GB of memory, an equal part of the CPU when it is short, and 30 GB of disk.** The group is a slice between the apps' and each app's. The publisher gives every person a number and tells the worker the number of each app's owner, never a name. An app whose owner the worker wasn't told is in a group of its own. The limits for each app stay. | OD7. What is shared fairly is shared between people, not apps. A person's apps can get in each other's way, which their owner can do something about. The VM needs to know which apps belong together, not to whom. |
 | D17 | **A person's disk space is what D7 counts, for all their apps, and deleted ones until their data is gone from the trash.** *(Revised 2026-12-30: a deleted app counts with its data only, and with a copy that an unfinished undo still needs. The worker now removes the other copies soon after the deletion.)* It is checked before a deploy. If the new version doesn't fit, the deploy is refused, and the message lists the largest apps. A running app isn't stopped by it: its own quota holds. | Deleting and starting again must not get around the limit. With the defaults, five apps can't use more than 30 GB in all, so what it stops is exceptions and the trash. |
 | D18 | **Creators get a `start_app` tool** for an app that was stopped after ten deaths (OD4). It starts the same version and begins a new count. It refuses an app that the operator stopped: the two are told apart in the record and in every message. | A deploy or a rollback also brings the app back, but neither fits when the cause was outside the app, such as a service it calls. |
+| D19 | **The console shows an app's creator its use beside its limits, now and over time** (added 2026-12-30, at the owner's request). The publisher keeps the history: for each app one point every 10 minutes, with the highest and the average, for 30 days. | A number says that an app is near its limit, a line says whether it is getting there or was there once. The VM keeps an hour only, and what it says is a claim that the publisher checks anyway. |
+| D20 | **The charts are SVG that the publisher draws in the page**, without scripts. | The console's content policy allows no scripts, and R4 can restyle the charts or replace them. The history and its limits stay. |
 
 ## Considered and rejected
 
@@ -134,6 +137,7 @@ outside the sandbox, so an app that takes over its own gVisor still has them.
 | To hide what it used, or blame another app | Counters come from the VM's kernel, one set for each app's slice, and not from the app or its output | `RL2` test: an app that prints a false message about a limit |
 | To mislead an agent through the report | Numbers and the worker's own fixed sentences only. What the app printed stays marked as untrusted text | `RL2` publisher test |
 | To fill the operator's metrics | A fixed number of series for each app, whatever it does | `RL2` test |
+| To put something into its creator's page, or the page of another | Charts are drawn from checked numbers, and messages are the worker's fixed sentences, escaped like all else. The page asks the record who owns the app | `RL8` test: a worker that answers with markup, absurd numbers and another person's app |
 
 A VM that someone has taken over can lie about all of this, as it can about logs.
 The publisher cuts and cleans the report like every other answer.
@@ -219,11 +223,34 @@ deploys nothing new, but starts what it has.
 - `instructions.md` gets a short part: what the limits are, what each message
   means, that the person can ask the operator for more, and that an app must
   survive a restart at any time.
-- The console shows the same, in whatever shape R4 gives it.
+- The console shows the same to the app's creator, with charts: see below.
 - The operator gets metrics for each app: memory, CPU, held back, I/O, data,
   deaths by reason. At most ten series for each app. **On the private side**,
   the scrape must accept that many, and an alert is wanted when the apps' group
   is above 90 % of its ceiling for ten minutes.
+
+### The console
+
+For the creator of the apps only. Today's console is enough for it, so it doesn't
+wait for R4.
+
+- **The list of apps**: at the top, what all the person's apps use of the person's
+  memory and disk space, with each app's part. Beside each app, its memory and
+  data as a bar with the limit, and a mark if it hit a limit in the last day.
+- **An app's page**: a bar for each limit that has a use to show, with both numbers
+  in words ("310 of 512 MB"). Below, a chart each for memory, CPU and data, over a
+  day or 30 days, with the limit as a line and a mark where the app hit it. Then
+  the last events, in the words of the table above.
+- A bar changes its look from 80 %, and says so in words too, not by colour alone.
+- Only limits that are enforced are shown as limits. No data is a gap in the line,
+  never a zero, and the page says how old its newest number is.
+- Beside a limit that was hit stands what to do: what usually causes it, and that
+  the operator can allow more.
+
+The leading publisher asks the worker for the use of all apps once a minute, in one
+request, and writes the points. Numbers that can't be true are left out: below
+zero, not a number, from the future, or for an app that the record doesn't know.
+Deleting an app deletes its history.
 
 ### Changing one app's limits
 
@@ -273,7 +300,7 @@ not what is promised.
 | Disk and network speed | Firecracker has [rate limiters](https://github.com/firecracker-microvm/firecracker/blob/main/docs/design.md) for each disk and network interface. The numbers stay, the setting moves |
 | Data size | A disk image of that size instead of a quota. D7 stays |
 | Processes | Goes: they are the guest's own affair |
-| Requests, output, builds by turn, limits kept with the app, the report, the operator's command | Stays. Only the source of "ran out of memory" changes, since the guest's kernel does the killing |
+| Requests, output, builds by turn, limits kept with the app, the report, the operator's command, the console | Stays. Only the source of "ran out of memory" changes, since the guest's kernel does the killing |
 | `limits.nix` | Stays: it asks what the quiet app notices. The steps that take a limit away change |
 
 ## Chunks
@@ -281,8 +308,8 @@ not what is promised.
 `RL1` first, because its numbers go into the others: the owner chose that order on
 2026-12-30. `RL2` next, since what apps
 really use takes weeks to collect, and because it brings the slice for each app
-(D2) that `RL3` and `RL4` build on. After it, `RL3` to `RL7` don't need each
-other.
+(D2) that `RL3` and `RL4` build on. After it, `RL3` to `RL8` don't need each
+other. `RL8` is best early: its history starts on the day it is deployed.
 
 | Chunk | What | Accepted when |
 |---|---|---|
@@ -293,6 +320,7 @@ other.
 | `RL5` | **Network, requests and output** (D8 to D10) | The first goal beside an app that sends, connects, prints or answers slowly without end. The loud app is held at its number, measured from outside it. `isolation.nix` passes unchanged, and a firewall reload keeps both the limits and the connections |
 | `RL6` | **Limits for one app or person** (D12, D13, OD3) | Changed while the app runs: the same container, the new number in its cgroup and quota. It is still there after a deploy, a rollback, a reboot and `rebuild-all`. Above the maximum, or memory below the use, is refused. An app without an exception follows a new default |
 | `RL7` | **Builds take turns** (D11) | While a build runs, one author asks for two deployments and then another for one: the other's is built before the first author's second. Deployments under way when the publisher is updated finish. Agents see how many are ahead |
+| `RL8` | **Use and limits in the console** (D19, D20) | The creator sees, for an app driven into its memory limit, the bar, the line reaching the limit and the event at its time. Another person gets the same refusal as for an app that doesn't exist. A gap in the data is a gap in the line, also after the publisher changed its leader, and no point is there twice. Points older than 30 days are gone. A limit that isn't enforced yet isn't shown. The pages work without scripts, at the width of a phone, in light and dark, and with a screen reader, which gets the numbers as text. The owner has seen and accepted the look |
 
 Each chunk ends with its cases in `limits.nix` failing when their limit is broken.
 That is also when `README.md` gets the group or limit it added.
