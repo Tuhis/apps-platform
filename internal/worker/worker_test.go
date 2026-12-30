@@ -581,7 +581,8 @@ func TestOutputIsCollectedOnce(t *testing.T) {
 	// although each byte takes six in JSON.
 	fake.output = nil
 	for i := range 100 {
-		fake.output = append(fake.output, stamp(int64(i))+" "+strings.Repeat("\x01", maxLine)+"\n")
+		// Docker cuts a long line into pieces with the same time.
+		fake.output = append(fake.output, stamp(int64(i))+" "+strings.Repeat("\x01", maxLine), stamp(int64(i))+" the rest\n")
 	}
 	var after int64
 	seen := 0
@@ -634,7 +635,7 @@ echo '{"__CURSOR":"s=1;i=4","__REALTIME_TIMESTAMP":"1700000000000003","_SYSTEMD_
 	if !slices.Equal(a.Lines, want) || a.Cursor != "s=1;i=4" || a.More {
 		t.Errorf("%+v", a)
 	}
-	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--after-cursor=s=1;i=1") {
+	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--after-cursor=s=1;i=1") || !strings.Contains(string(args), "--all") {
 		t.Errorf("%s", args)
 	}
 	ask(t, w, "/v1/journal?after="+url.QueryEscape("x --file=/etc/shadow"), 400, nil)

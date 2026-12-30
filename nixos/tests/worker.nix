@@ -344,7 +344,14 @@ in
           # Docker finds the line by its time, and the next answer starts after it.
           assert api("GET", f"/apps/poll/output?after={lines[-1]['time'] - 1}")["lines"] == lines[-1:]
           assert api("GET", f"/apps/poll/output?after={lines[-1]['time']}")["lines"] == []
+          # A long line is cut, wherever an answer ends.
+          vm.succeed("docker exec app-poll sh -c '(echo $(printf %050000d 0); echo short) > /proc/1/fd/1'")
+          time.sleep(1)
+          long = [l["text"] for l in api("GET", f"/apps/poll/output?after={lines[-1]['time']}")["lines"]]
+          assert long == ["0" * 16384, "short"], [len(l) for l in long]
+          vm.succeed("systemd-run --wait --unit=sshd-long /bin/sh -c 'printf %09000d 0'")
           journal = api("GET", "/journal")
+          assert any(l["unit"] == "sshd-long" and l["text"] == "0" * 9000 for l in journal["lines"])
           assert any(l["unit"] == "apps-worker" for l in journal["lines"]), journal["lines"][:5]
           vm.succeed("systemctl restart apps-caddy")
           cursor = urllib.parse.quote(journal["cursor"])

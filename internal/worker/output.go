@@ -52,6 +52,7 @@ func (d *docker) output(ctx context.Context, name string, after int64, max int) 
 	defer res.Body.Close()
 	r := bufio.NewReader(res.Body)
 	space := room{max}
+	last := after
 	var header [8]byte // as in logs
 	for {
 		if _, err := io.ReadFull(r, header[:]); err == io.EOF {
@@ -72,7 +73,13 @@ func (d *docker) output(ctx context.Context, name string, after int64, max int) 
 		if err != nil {
 			return nil, false, fmt.Errorf("docker: a line without a time: %.40q", b)
 		}
-		l := Line{Time: at.UnixNano(), Text: line(text)}
+		// Docker cuts a long line into pieces of maxLine, all with the time of the
+		// first. Only that one is kept: a time couldn't say which come next.
+		if at.UnixNano() == last {
+			continue
+		}
+		last = at.UnixNano()
+		l := Line{Time: last, Text: line(text)}
 		if !space.take(l) {
 			return lines, true, nil
 		}
@@ -99,7 +106,7 @@ var cursorRE = regexp.MustCompile(`^[a-z0-9=;]{1,300}$`)
 func journal(ctx context.Context, after string, max int) (lines []Line, cursor string, more bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	args := []string{"-o", "json", "--no-pager", "-q"}
+	args := []string{"-o", "json", "--all", "--no-pager", "-q"} // without --all, fields over 4 KiB are null
 	for _, u := range journalUnits {
 		args = append(args, "-u", u)
 	}
