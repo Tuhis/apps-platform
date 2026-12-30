@@ -256,7 +256,7 @@ in
           compare("CPU", lambda: [order(a, "/burn?n=4&s=13") for a in crew], unlimit, limit)
 
       with case("disk speed"):
-          deploy("disk", 1, "${app}", "?owner=70&memory_mb=128")
+          deploy("disk", 1, "${app}", "?owner=70")
           order("disk", "/fill?n=300")
           vm.succeed("sync")
           slice = vm.succeed("ls -d /sys/fs/cgroup/apps.slice/apps-u70.slice/apps-*").split("/")[-1].strip()
@@ -279,8 +279,15 @@ in
               return n, quiet
 
           alone = probe("quiet", "/sync")
-          for path, key, most in [("/write", "wbytes", 10 * 2**20), ("/read", "rbytes", 20 * 2**20), ("/syncs", "wios", 200)]:
+          for path, key, most in [("/write", "wbytes", 10 * 2**20), ("/syncs", "wios", 200), ("/read", "rbytes", 20 * 2**20)]:
+              if path == "/read":
+                  # What waits for the disk must slow an app down, not end it.
+                  assert kinds("disk") == [], of(usage(), "disk")
+                  # Less memory than the file has, so that it is read from the disk.
+                  limits("disk", owner=70, limits={"memory_mb": 128})
               held, quiet = rate(path, key)
+              if path == "/write":  # before the worker restarts and forgets the hour
+                  assert of(usage(), "disk")["io_wait"] > 0, of(usage(), "disk")
               vm.succeed(*[f"systemctl set-property --runtime {slice} 'IO{w}=/appdata infinity'" for w in ["ReadBandwidthMax", "WriteBandwidthMax", "ReadIOPSMax", "WriteIOPSMax"]])
               free, control = rate(path, key)
               vm.succeed("systemctl restart apps-worker")
@@ -289,7 +296,6 @@ in
               print(f"RESULT disk {path}: held to {held:.0f} of {most}, {free:.0f} without; quiet alone {alone}, beside it {quiet}, without the limit {control}")
               assert most / 4 < held < most * 1.2 and free > held * 1.5, (path, held, free)
               assert quiet["failed"] == 0 and quiet["p95"] <= 3 * alone["p95"], (path, alone, quiet)
-          assert of(usage(), "disk")["io_wait"] > 0
 
       with case("one person's disk space is theirs alone"):
           deploy("hoard", 1, "${app}", "?owner=80&owner_disk_mb=100")
@@ -321,9 +327,11 @@ in
           vm.succeed("sync")
           vm.shutdown()
           vm.start()
-          back("loud")
+          back("quiet")
           client.wait_until_succeeds("nc -z ${nodes.vm.networking.primaryIPAddress} 8444", timeout=120)
-          vm.wait_until_succeeds(f"grep -x {128 * 2**20} /sys/fs/cgroup/apps.slice/apps-u8.slice/apps-u8-a1002.slice/memory.max", timeout=60)
+          vm.wait_until_succeeds("grep -x '400000 100000' /sys/fs/cgroup/apps.slice/apps-u20.slice/apps-u20-a*.slice/cpu.max", timeout=60)
+          vm.wait_until_succeeds(f"grep -x {512 * 2**20} /sys/fs/cgroup/apps.slice/apps-u40.slice/memory.high", timeout=60)
+          assert vm.succeed("cat /sys/fs/cgroup/apps.slice/memory.max").strip() != "max"
           assert "precious" in get("quiet", "/note")
           assert "kept crashing" in get("mistake")
           vm.succeed("rm /appdata/apps/mistake/data/die")
