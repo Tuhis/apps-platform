@@ -51,6 +51,7 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 	if err != nil {
 		return "", err
 	}
+	w.buildEnded(true)
 	if err := cmd.Start(); err != nil {
 		return "", err
 	}
@@ -75,6 +76,9 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 	// Docker gets the end of the archive only after a build that succeeded.
 	if exit := cmd.Wait(); exit != nil && (err == nil || errors.Is(err, errNoImage) || errors.Is(err, io.ErrUnexpectedEOF)) {
 		err = errors.New("the build failed")
+	}
+	if err != nil && w.buildEnded(false) {
+		err = fmt.Errorf("the build ran out of memory (%d MB)", w.cfg.BuildMemory>>20)
 	}
 	if timeout || errors.Is(ctx.Err(), context.DeadlineExceeded) {
 		err = fmt.Errorf("the build took longer than %s", w.cfg.BuildTimeout)
@@ -104,13 +108,25 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 	return filter.id, nil
 }
 
+// buildEnded says whether the build that runs was ended for memory, by Guard or
+// by the kernel. A new build begins afresh.
+func (w *Worker) buildEnded(begin bool) bool {
+	kills := field(filepath.Join(w.cfg.Cgroups, buildsSlice, "memory.events"), "oom_kill")
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if begin {
+		w.buildFull, w.buildKills = false, kills
+	}
+	return w.buildFull || kills > w.buildKills
+}
+
 func (w *Worker) buildArgs(work string) []string {
 	args := []string{
 		"run", "--rm", "--interactive", "--pull=never",
 		"--name", buildContainer, "--network", buildContainer,
 		"--runtime", w.cfg.Runtime,
 		"--read-only", "--tmpfs", "/tmp:size=64m", "--tmpfs", "/run:size=64m",
-		"--memory", fmt.Sprint(w.cfg.BuildMemory), "--memory-swap", fmt.Sprint(w.cfg.BuildMemory),
+		"--cgroup-parent", buildsSlice, "--memory", fmt.Sprint(w.cfg.BuildMemory), "--memory-swap", fmt.Sprint(w.cfg.BuildMemory),
 		"--cpus", fmt.Sprint(w.cfg.BuildCPUs), "--pids-limit", "4096",
 		"--log-driver", "none",
 		"--volume", w.cfg.ResolvConf + ":/etc/resolv.conf:ro",

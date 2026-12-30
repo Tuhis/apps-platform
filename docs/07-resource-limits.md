@@ -50,6 +50,24 @@ How much one app slows another was **not** measured. The machine was busy, and
 its delays changed more by themselves than a limit would change them. `RL1` does
 that, and each number marked "`RL1`" below waits for it.
 
+On GitHub's runners, by `nixos/tests/limits.nix` (4 CPUs, 4 GB). The numbers are
+the quiet app's 95th percentile in ms:
+
+| Beside it | Alone | With the limit | Without it |
+|---|---|---|---|
+| Five apps of one person, 4 busy threads each | 28 | 58 | 1846 |
+| Writing large files, held to 10 MB/s | 17 | 17 | 139 |
+| 8 at a time writing and syncing small files, held to 200 a second | 17 | 19 | 30 |
+| Reading more than fits in memory, held to 20 MB/s | 17 | 17 | 27 |
+
+- D3 works: an app that went from below its promise to its limit as fast as it could,
+  beside others that kept to theirs, was the one ended, each time. The system's
+  services and a running build went on.
+- With a disk speed that low, the shared journal costs the quiet app little, so D6
+  stays as it is. The real disks are faster than these caps, which `RL2`'s metrics
+  correct.
+- An idle app takes 18 MB, so D4's promise of 128 MB leaves room to work.
+
 ## What "done" means
 
 "Quiet" is an app that answers a small request, does a little work for another
@@ -78,7 +96,7 @@ put to them as what happens unless they object, and they didn't.
 | OD1 | May the limits of all apps together exceed what the VM has? | **Yes, but not what is promised.** Each app is promised a small share, and the promises must fit. The rest is first come, first served, under a ceiling that protects the system (D1, D4). If all limits had to fit, a handful of idle apps would fill the VM. The price: when many apps are busy at once, one that uses more than its promise can be restarted although it is under its own limit. | Yes |
 | OD2 | Do the defaults change now: 512 MB of memory, one core, 1 GB of data? | **No.** Nothing measured speaks against them. `RL1` and a month of `RL2`'s numbers decide. | As recommended |
 | OD3 | Who changes one app's limits? | **Only the operator**, with a command, up to the worker's maximum. The creator and their agent see the limits and the use, and ask. If creators could raise them, the promise in OD1 would be theirs to spend. | As recommended |
-| OD4 | Is an app stopped if it keeps running into a limit? | **Yes: after ten deaths within an hour it stays down** until its creator deploys, rolls back or starts it. Starting is the most expensive thing an app does, and an app that dies every few minutes helps nobody. Visitors get a page that says so. | Yes, stop it |
+| OD4 | Is an app stopped if it keeps running into a limit? | **Yes: after ten deaths within an hour it stays down** until its creator deploys, rolls back or starts it. Starting is the most expensive thing an app does, and an app that dies every few minutes helps nobody. Visitors get a page that says so. *(Added 2026-12-30: deaths because the whole server ran out of memory aren't counted, since they aren't the app's mistake.)* | Yes, stop it |
 | OD5 | May `RL1` use a throwaway VM as large as the real one, on the same kind of disk, for an afternoon? | **Yes.** GitHub's runners can show that a limit works, but not how fast our disk is, and the disk limits need that number. It takes a change on the private side, which is undone afterwards. | **No.** Only the tests in CI |
 | OD6 | Does this wait for R8's answer? | **No.** [What carries over](#if-r8-moves-apps-into-vms-of-their-own) is most of it, and the rest is small. | As recommended |
 | OD7 | Do a person's apps also share limits? | **Yes, for memory, CPU and disk space.** With limits for each app only, whoever has five apps gets five times what someone with one gets. Suggested: 1.5 GB of memory and 15 GB of disk. | **Yes, with 2 GB of memory and 30 GB of disk.** If the disks get tight, they are made larger |
@@ -89,10 +107,10 @@ put to them as what happens unless they object, and they didn't.
 |---|---|---|
 | D1 | **Three groups share the VM: the system, the builds and the apps.** Each is a systemd slice. Builds and apps have a hard memory ceiling. What is left when both are full is the system's: Docker, the worker, Caddy, SSH and the exporters. | A limit on each app adds up to more than there is (OD1), so something must hold for all of them together. With a ceiling on the group, the kernel looks for something to end inside the group, never outside it. |
 | D2 | **Each app has a slice of its own inside the apps' group, and its limits are set there before its container starts.** Docker puts the container in it (`CgroupParent`). Its name is made of the person's number (D16) and the app's (its quota project), because systemd reads each `-` in a name as a level. Docker still gets the same memory, CPU and process limits, as the inner of two walls. | The slice outlives the container, so its counters survive a restart, and a limit can change without one. All of them are set in one way. |
-| D3 | **When the apps' group is nearly full, the worker ends the app furthest above its promise.** The group gets a `memory.high` somewhat below its ceiling. From there on the kernel slows down whatever allocates more and wakes the worker, which reads each app's use at that moment and chooses: of the person whose apps are furthest above their promises together, the app furthest above its own. A person's group works the same way, and there only their own apps are candidates. The ceiling stays behind it: if an app still gets there first, the kernel chooses, by the `oom_score_adj` that the worker keeps in step with each app's use. | gVisor keeps an app's memory in a memory file, which isn't counted as its process's own, so the kernel can't see by itself which sandbox is the largest. A score that is set every few seconds is too old for an app that fills its limit between two rounds, so the choice is made when it is needed. None of this was tried: `RL3` must show it, and sets the distance between the two marks. |
+| D3 | **When the apps' group is nearly full, the worker ends the app furthest above its promise.** The group gets a `memory.high` somewhat below its ceiling. From there on the kernel slows down whatever allocates more and wakes the worker, which reads each app's use at that moment and chooses: of the person whose apps are furthest above their promises together, the app furthest above its own. A person's group works the same way, and there only their own apps are candidates. *(Revised 2026-12-30: the worker isn't woken but looks ten times a second, which costs next to nothing and has no event to miss. The kernel's slowing down still gives it the time. The mark is an eighth below the ceiling, at most 512 MB. For a person it is their limit, with the ceiling an eighth above it, at most 256 MB. Memory that only caches files doesn't count: the kernel takes it back by itself.)* The ceiling stays behind it: if an app still gets there first, the kernel chooses, by the `oom_score_adj` that the worker keeps in step with each app's use. | gVisor keeps an app's memory in a memory file, which isn't counted as its process's own, so the kernel can't see by itself which sandbox is the largest. A score that is set every few seconds is too old for an app that fills its limit between two rounds, so the choice is made when it is needed. None of this was tried: `RL3` must show it, and sets the distance between the two marks. |
 | D4 | **An app is promised 128 MB of memory, and a new app is refused when the promises no longer fit under the apps' `memory.high` (D3).** The promise is also the app's `memory.low`: when memory is short, the kernel takes it from others first. A person's group has the sum of its apps' promises, or theirs wouldn't count. The refusal says that the server is full, and the operator is told. | It says how many apps fit, before they are deployed and not when they are busy. |
 | D5 | **CPU is shared by weight and capped by quota.** The system's weight is the highest, then the apps', then the builds'. All persons have the same, and so do all apps of one person. | The weight decides when the CPU is short, and costs nothing when it isn't. The quota stays as well, so that an app feels the same on a quiet day as on a busy one, and its author isn't surprised later. |
-| D6 | **Disk speed is capped per app, in bytes and in operations per second, on each of the two disks**: the one with apps' data and the one with their images. Both are `io.max` on its slice, with a number for each disk. Builds get their own caps on theirs. | The kernel counts delayed writes against the group that made them, on both XFS and ext4. A weight would be fairer, but works only with a certain I/O scheduler or cost model set up for the disk, and nothing would tell us that it had stopped working. |
+| D6 | **Disk speed is capped per app, in bytes and in operations per second, on each of the two disks**: the one with apps' data and the one with their images. Both are `io.max` on its slice, with a number for each disk. Builds get their own caps on theirs. | The kernel counts delayed writes against the group that made them, on both XFS and ext4. *(Added 2026-12-30: to begin with, an app may write 40 MB and read 100 MB a second, with 300 and 1,000 operations.)* A weight would be fairer, but works only with a certain I/O scheduler or cost model set up for the disk, and nothing would tell us that it had stopped working. |
 | D7 | **Disk space is counted with everything an app causes**: its data, the copies made before deploys, and its images. Copies: three, but together at most twice the app's data limit. Images: three versions, but together at most 3 GB. The oldest go first, and never the newest copy or the running version. The check for room asks for this app's share, not only how full the disk is. | What an app costs is all of that, and its creator should see one number for it. |
 | D8 | **The network is limited where the firewall already stands, by the app's own bridge**: bytes per second each way, and open connections to the outside. | One place knows which app a packet belongs to, and an app can't change it. Dropping what is over the rate is enough: TCP slows down. |
 | D9 | **Caddy allows each app a number of requests at a time** (`max_requests` of the upstream), and answers 503 above it. | Caddy is shared, so what waits for a slow app must not add up there. |
@@ -118,7 +136,7 @@ put to them as what happens unless they object, and they didn't.
 | Choosing whom to end by a regular look only, as `systemd-oomd` does | An app can fill the rest between two looks. D3 has the kernel slow it down and call. |
 | A core of its own for each app (`cpuset`) | As many apps as cores. |
 | Limits inside the app, with `ulimit` or gVisor's own settings | They are part of what we don't trust. They can come on top, never instead. |
-| `memory.high` for each app, as its limit | An app held back by the kernel looks hung, and its author has nothing to go by. A restart with a reason is easier to understand. |
+| `memory.high` for each app, as its limit | An app held back by the kernel looks hung, and its author has nothing to go by. A restart with a reason is easier to understand. *(Revised 2026-12-30: each app has it after all, but isn't left there. At its limit the worker ends it, as in D3, and the kernel's own ceiling is an eighth higher, at least 32 MB. A test showed why: with a disk speed (D6), what an app has written and the disk hasn't taken yet stays in its memory, and the kernel ended an app that only wrote a large file. Now it waits.)* |
 | Taking limits from the Dockerfile, a file in the source or a tool's argument | The code would choose its own limits. |
 | Disk speed, network, connections and requests for each person as well | The limits for each app are simpler and may well be enough. Reopen this if `RL2`'s numbers say that one person's apps together slow others down. |
 | Stopping apps nobody uses, and starting them on a visit | Saves memory, but it is another project, and belongs to R8's comparison: start time is one of its questions. |
@@ -156,7 +174,7 @@ source of the release that `flake.lock` pins, and in a VM.
 | Resource | Limit for each app | For all | Set by | In gVisor |
 |---|---|---|---|---|
 | Memory | 512 MB, no swap. `/tmp` (64 MB) counts | 2 GB for each person, D16. Ceilings, D1 | `memory.max` | Holds. App memory counts as `shmem`, so read the total, not `anon` |
-| CPU | 1 core | Weights, D5 | `cpu.max`, `cpu.weight` | Holds. The app sees two CPUs at least, whatever the quota |
+| CPU | 1 core | Weights, D5 | `cpu.max`, `cpu.weight` | Holds. The app sees two CPUs at least, whatever the quota, and as many as it had when it started: more than two are of use only after a restart |
 | Processes and threads | 256 in the VM's kernel | The kernel's own maximum is far above the sum | `pids.max` | Holds, but counts gVisor's threads, not the app's processes one to one |
 | Disk speed | Bytes and operations per second, for each of the two disks: a cautious number first, then from `RL2`'s metrics | The sum may exceed the disk | `io.max` | Holds for data, which gVisor writes from inside the cgroup. The journal of the file system is shared: `RL1` measures what is left |
 | Files on disk | 1 GB and 10,000 files plus 100 per MB | D7, and 10 % of the disk kept free | XFS project quota | Holds: the VM's file system refuses the write |
@@ -265,7 +283,7 @@ The record gets a column for each limit, empty for the default, so a new default
 reaches every app that has no exception. The worker gets one new request, which
 checks the maximum, saves the limits with the app and updates its slice and
 container without a restart. The publisher sends the limits with each deploy as
-well. Those stored with versions are read until each app has its own. A person's
+well. Those stored with versions are read until each app has its own. Limits that come with a deploy become the app's when the new version has answered, so a deploy that fails changes nothing. A person's
 limits are kept and sent in the same way.
 
 ### The test

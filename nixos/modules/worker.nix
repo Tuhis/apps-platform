@@ -32,6 +32,7 @@ let
     CaddyConfig = "/var/lib/apps-caddy/config.json";
     ResolvConf = "/etc/apps/resolv.conf";
     Runtime = "runsc";
+    Cgroups = "/sys/fs/cgroup";
     RuntimeVersion = toString ([ runsc.path ] ++ runsc.runtimeArgs);
     BuilderImage = "apps-builder:${builderImage.imageTag}";
 
@@ -39,6 +40,7 @@ let
     LastPort = 20200;
 
     StartTimeout = "30s";
+    LookEvery = "15s";
     BuildTimeout = "10m";
     TrashFor = "336h"; # 14 days
     KeepVersions = 3;
@@ -47,6 +49,9 @@ let
     BuildDisk = 8192 * mib;
     BuildMemory = 4096 * mib;
     BuildCPUs = 4;
+    # The VM's memory less this and BuildMemory is for apps.
+    SystemMemory = 2048 * mib;
+    Promise = 128 * mib;
     MaxLog = 64 * 1024;
     MaxSecret = 32 * 1024;
     DefaultLimits = {
@@ -58,6 +63,30 @@ let
       memory_mb = 2048;
       milli_cpu = 4000;
       data_mb = 10240;
+    };
+    # For all apps of one person together.
+    DefaultOwner = {
+      memory_mb = 2048;
+      disk_mb = 30720;
+    };
+    MaxOwner = {
+      memory_mb = 8192;
+      disk_mb = 61440;
+    };
+    AppImages = 3072 * mib;
+    # In a second, on each of the two disks. Cautious, until the metrics say what
+    # apps need and the disks can do.
+    AppSpeed = {
+      ReadBytes = 100 * mib;
+      WriteBytes = 40 * mib;
+      ReadOps = 1000;
+      WriteOps = 300;
+    };
+    BuildSpeed = {
+      ReadBytes = 200 * mib;
+      WriteBytes = 100 * mib;
+      ReadOps = 2000;
+      WriteOps = 1000;
     };
   }
   // cfg.settings;
@@ -97,6 +126,7 @@ in
         config.virtualisation.docker.package
         pkgs.coreutils
         pkgs.xfsprogs
+        config.systemd.package # systemctl, for the slices
       ];
       preStart = ''
         install -d -m 0700 /data/worker

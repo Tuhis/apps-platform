@@ -2,32 +2,12 @@
 # mTLS from another machine. The apps are good, broken and hostile ones.
 { pkgs, lib, ... }:
 let
-  # Throwaway certificates, made when the test is built.
-  certs =
-    pkgs.runCommand "test-certs"
-      {
-        nativeBuildInputs = [ pkgs.openssl ];
-      }
-      ''
-        mkdir $out && cd $out
-        ca() {
-          openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 \
-            -subj "/CN=$1" -keyout $1.key -out $1.crt
-        }
-        cert() { # name, CA, usage
-          openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=$1" -keyout $1.key -out $1.csr
-          printf "subjectAltName=DNS:$1\nextendedKeyUsage=$3" > ext
-          openssl x509 -req -in $1.csr -CA $2.crt -CAkey $2.key -CAcreateserial -days 3650 -extfile ext -out $1.crt
-        }
-        ca ca
-        cert apps-worker ca serverAuth
-        cert apps-publisher ca clientAuth
-        cert someone-else ca clientAuth
-      '';
-
-  # The client's other address, outside every range that the firewall treats as
-  # private.
-  internet = "203.0.113.10";
+  inherit (import ./common.nix { inherit pkgs lib; })
+    internet
+    prelude
+    vm
+    client
+    ;
 
   # An app needs no registry: FROM scratch, with a static busybox in the upload.
   busybox = pkgs.pkgsStatic.busybox;
@@ -90,78 +70,21 @@ in
 {
   name = "worker";
 
-  nodes.vm = {
-    imports = [
-      ../modules/base.nix
-      ../modules/disks.nix
-      ../modules/firewall.nix
-      ../modules/containers.nix
-      ../modules/metrics.nix
-      ../modules/worker.nix
-    ];
-    apps.worker.settings = {
-      CertFile = "${certs}/apps-worker.crt";
-      KeyFile = "${certs}/apps-worker.key";
-      CAFile = "${certs}/ca.crt";
-      StartTimeout = "20s";
-      BuildTimeout = "60s";
-      BuildDisk = 512 * 1024 * 1024;
-      BuildMemory = 1024 * 1024 * 1024;
+  nodes = {
+    vm = {
+      imports = [ vm ];
+      # A gVisor of another build, for the test to switch to like comin does.
+      system.switch.enable = lib.mkForce true;
+      specialisation.other.configuration.virtualisation.docker.daemon.settings.runtimes.runsc.path =
+        lib.mkForce "${
+          pkgs.runCommand "other-gvisor" { } ''
+            cp -r --no-preserve=mode ${pkgs.gvisor} $out
+            chmod -R +x $out/bin
+            sed -i "s|${pkgs.gvisor}|$out|g" $out/bin/runsc
+          ''
+        }/bin/runsc";
     };
-    networking.interfaces.eth1.ipv4.addresses = [
-      {
-        address = "203.0.113.1";
-        prefixLength = 24;
-      }
-    ];
-    # A gVisor of another build, for the test to switch to like comin does.
-    system.switch.enable = lib.mkForce true;
-    specialisation.other.configuration.virtualisation.docker.daemon.settings.runtimes.runsc.path =
-      lib.mkForce "${
-        pkgs.runCommand "other-gvisor" { } ''
-          cp -r --no-preserve=mode ${pkgs.gvisor} $out
-          chmod -R +x $out/bin
-          sed -i "s|${pkgs.gvisor}|$out|g" $out/bin/runsc
-        ''
-      }/bin/runsc";
-    # See isolation.nix for these three.
-    boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
-    systemd.services."serial-getty@ttyS0".enable = lib.mkForce false;
-    virtualisation = {
-      memorySize = 4096;
-      cores = 4;
-      emptyDiskImages = [
-        {
-          size = 16384;
-          driveConfig.deviceExtraOpts.serial = "data";
-        }
-        {
-          size = 4096;
-          driveConfig.deviceExtraOpts.serial = "appdata";
-        }
-      ];
-      fileSystems = {
-        inherit ((import ../modules/disks.nix { inherit pkgs; }).fileSystems) "/data" "/appdata";
-      };
-    };
-  };
-
-  # Stands for the publisher, for the edge, for a private host and, on another
-  # address, for the internet.
-  nodes.client = {
-    networking.firewall.enable = false;
-    networking.interfaces.eth1.ipv4.addresses = [
-      {
-        address = internet;
-        prefixLength = 24;
-      }
-    ];
-    services.nginx = {
-      enable = true;
-      # Without a virtual host, nginx listens on nothing.
-      virtualHosts.default.default = true;
-    };
-    environment.systemPackages = [ pkgs.curl ];
+    inherit client;
   };
 
   testScript =
@@ -177,49 +100,9 @@ in
       '';
     in
     ''
-      import json, re, shlex, time
+      import re
 
-      start_all()
-      client.wait_for_open_port(80, timeout=120)
-      vm.wait_for_unit("apps-worker.service", timeout=180)
-      vm.wait_for_unit("apps-caddy.service", timeout=180)
-      client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
-
-      def curl(cert="apps-publisher"):
-          identity = f"--cert ${certs}/{cert}.crt --key ${certs}/{cert}.key" if cert else ""
-          return f"curl -sS -m 90 --cacert ${certs}/ca.crt {identity} --connect-to apps-worker:8444:${vm}:8444 https://apps-worker:8444/v1"
-
-      def api(method, path, body="", expect=200):
-          data = f"--data-binary {body}" if body else ""
-          out = client.succeed(f"{curl()}{shlex.quote(path)} -X {method} {data} -w '\n%{{http_code}}'")
-          text, status = out.rsplit("\n", 1)
-          assert int(status) == expect, f"{method} {path}: {status} {text}"
-          return json.loads(text)
-
-      def wait(app, version, timeout=120):
-          for _ in range(timeout):
-              d = api("GET", f"/apps/{app}/deployments/{version}")
-              if d["state"] in ("live", "failed"):
-                  print(json.dumps(d, indent=1))
-                  return d
-              time.sleep(1)
-          raise Exception(f"{app} {version} is still {d['state']}")
-
-      def deploy(app, version, source, query="", state="live"):
-          api("PUT", f"/apps/{app}/deployments/{version}{query}", f"@{source}", expect=202)
-          d = wait(app, version)
-          assert d["state"] == state, d
-          return d
-
-      def get(app, path="/", extra=""):
-          return client.succeed(f"curl -sS -m 10 {extra} -H 'Host: {app}.apps.tuhis.fi' http://${vm}:8080{path}")
-
-      def inside(app, script):
-          return get(app, "/cgi-bin/run", f"--data-binary {shlex.quote(script)}")
-
-      def serves(app, text):
-          assert text in get(app), f"{app} doesn't serve {text}"
-
+      ${prelude nodes}
       with subtest("only the publisher's certificate gets in"):
           assert api("GET", "/apps") == {"apps": []}
           client.fail(f"{curl(None)}/apps")
@@ -236,7 +119,9 @@ in
           h = c["HostConfig"]
           print(json.dumps(h))
           assert h["Runtime"] == "runsc" and h["ReadonlyRootfs"] and h["CapDrop"] == ["ALL"] and not h["CapAdd"]
-          assert h["Memory"] == h["MemorySwap"] == 512 * 2**20 and h["PidsLimit"] == 256 and h["NanoCpus"] == 10**9
+          assert h["Memory"] == h["MemorySwap"] == 576 * 2**20 and h["PidsLimit"] == 256 and h["NanoCpus"] == 10**9
+          # The limit itself is on its slice. The kernel's is an eighth above it.
+          assert vm.succeed("cat /sys/fs/cgroup/apps.slice/*.slice/*-a1001.slice/memory.high").strip() == str(512 * 2**20)
           assert not h["Privileged"] and "no-new-privileges" in h["SecurityOpt"]
           assert h["PortBindings"] == {"8080/tcp": [{"HostIp": "127.0.0.1", "HostPort": "20001"}]}
           assert {(m["Destination"], m["Source"]) for m in c["Mounts"]} == {("/data", "/appdata/apps/poll/data"), ("/etc/resolv.conf", "/etc/apps/resolv.conf")}
@@ -342,7 +227,7 @@ in
           vm.succeed("dmesg | grep 'fork rejected by pids controller in .*/docker-'")
           client.wait_until_succeeds("curl -sf -H 'Host: evil.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=60)
           client.execute("curl -s -m 20 -H 'Host: evil.apps.tuhis.fi' --data-binary 'x=a; while :; do x=$x$x; done' http://${vm}:8080/cgi-bin/run")
-          vm.succeed("dmesg | grep 'Memory cgroup out of memory'")
+          vm.wait_until_succeeds("grep '\"kind\":\"memory\"' /appdata/apps/evil/events.json", timeout=60)
           serves("poll", "v2")
           vm.succeed("systemctl is-active apps-worker apps-caddy docker")
 

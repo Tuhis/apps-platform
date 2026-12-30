@@ -12,6 +12,7 @@ import (
 	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -41,8 +42,12 @@ func (w *Worker) Handler() http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		var limits Limits
-		for key, to := range map[string]*int64{"memory_mb": &limits.MemoryMB, "milli_cpu": &limits.MilliCPU, "data_mb": &limits.DataMB} {
+		var asked Asked
+		var owner int64
+		for key, to := range map[string]*int64{
+			"memory_mb": &asked.Limits.MemoryMB, "milli_cpu": &asked.Limits.MilliCPU, "data_mb": &asked.Limits.DataMB,
+			"owner": &owner, "owner_memory_mb": &asked.OwnerLimits.MemoryMB, "owner_disk_mb": &asked.OwnerLimits.DiskMB,
+		} {
 			if s := r.URL.Query().Get(key); s != "" {
 				n, err := number(s)
 				if err != nil {
@@ -51,7 +56,8 @@ func (w *Worker) Handler() http.Handler {
 				*to = int64(n)
 			}
 		}
-		if err := w.Deploy(r.Context(), r.PathValue("app"), version, limits, r.Body); err != nil {
+		asked.Owner = int(owner)
+		if err := w.Deploy(r.Context(), r.PathValue("app"), version, asked, r.Body); err != nil {
 			return nil, err
 		}
 		reply(rw, http.StatusAccepted, ok)
@@ -82,6 +88,16 @@ func (w *Worker) Handler() http.Handler {
 	handle("POST /v1/apps/{app}/start", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return ok, w.Start(detached(r), r.PathValue("app"))
 	})
+	handle("PUT /v1/apps/{app}/limits", func(_ http.ResponseWriter, r *http.Request) (any, error) {
+		var asked Asked
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&asked); err != nil {
+			return nil, refuse(http.StatusBadRequest, "bad limits")
+		}
+		return ok, w.SetLimits(detached(r), r.PathValue("app"), asked)
+	})
+	handle("GET /v1/usage", func(http.ResponseWriter, *http.Request) (any, error) {
+		return w.report()
+	})
 	handle("DELETE /v1/apps/{app}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return ok, w.Delete(detached(r), r.PathValue("app"))
 	})
@@ -106,10 +122,16 @@ func (w *Worker) Handler() http.Handler {
 			}
 			lines = n
 		}
-		if _, err := w.entry(r.PathValue("app")); err != nil {
+		e, err := w.entry(r.PathValue("app"))
+		if err != nil {
 			return nil, err
 		}
 		out, err := w.docker.logs(r.Context(), containerName(r.PathValue("app")), lines, w.cfg.MaxLog)
+		if isStatus(err, http.StatusNotFound) && w.get(e).Crashed {
+			b, err := os.ReadFile(w.lastLog(r.PathValue("app")))
+			all := strings.SplitAfter(strings.TrimSuffix(string(b), "\n"), "\n")
+			return m{"log": strings.Join(all[max(0, len(all)-lines):], "")}, err
+		}
 		if isStatus(err, http.StatusNotFound) {
 			return nil, refuse(http.StatusConflict, "the app is not running")
 		}
@@ -278,6 +300,7 @@ func (w *Worker) MetricsHandler() http.Handler {
 		for _, r := range []string{"live", "failed"} {
 			fmt.Fprintf(rw, "apps_worker_deployments_total{result=%q} %d\n", r, w.counters[r])
 		}
+		w.useMetrics(rw)
 	})
 	return mux
 }
