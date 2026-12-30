@@ -53,7 +53,7 @@ Most of these take one look or one tap, and many happen on a phone.
 | OD2 | Which agents does the page about connecting one explain? | – | Claude Code, and Claude Desktop together with claude.ai, 2026-12-30 |
 | OD3 | What is it built with? See [the comparison](#what-to-build-it-with) | **Server-rendered Go templates, as today, with one small script of our own.** No framework, and no build step | Open |
 | OD4 | Does it replace today's console at once, or page by page? | **The new look comes to all pages at once, and then the pages get their new layout one by one.** Nobody sees two looks side by side, and each step is small enough to review and to undo | Open |
-| OD5 | Can people do more in it than today: start a stopped app, go back to an older version, delete an app? | **Not in R4.** Agents do all three, and each one here is one more thing that a hostile page could try to set off. Starting and going back would be handy on a phone, so the app's page has room for them later | Open |
+| OD5 | Can people do more in it than today: start a stopped app, go back to an older version, delete an app? | **Not in R4.** Agents already go back and delete, and will start one with R7's `start_app` (`RL3`). Each of the three here is one more thing that a hostile page could try to set off. Starting and going back would be handy on a phone, so the app's page has room for them later | Open |
 | OD6 | Does the operator get pages in it: people, roles, limits, agents' notes? | **No.** The operator's commands can't be reached from outside. As web pages, a mistake in the console could give someone a role or stop everyone's apps | Open |
 
 ## Decisions
