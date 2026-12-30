@@ -294,6 +294,18 @@ func TestACallerThatLeftIsNoFailure(t *testing.T) {
 	}
 }
 
+func TestABadIDSaysNothingAboutOpenFGA(t *testing.T) {
+	t.Parallel()
+	c := accesstest.New(t).Client(t)
+	c.May(t.Context(), "anna", access.OpenApps)
+	c.May(t.Context(), "", access.OpenApps)
+	var m strings.Builder
+	c.WriteMetrics(&m, "x")
+	if !strings.Contains(m.String(), "x_openfga_up 1") || !strings.Contains(m.String(), `{answer="failed"} 1`) {
+		t.Fatal(m.String())
+	}
+}
+
 // fake answers May's question with one text after another.
 func fake(t *testing.T, store string, answers ...string) string {
 	model, _ := os.ReadFile("model.json")
