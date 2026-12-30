@@ -21,7 +21,6 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -555,9 +554,8 @@ func ask(t *testing.T, w *Worker, path string, status int, answer any) {
 }
 
 type outputAnswer struct {
-	Lines  []Line
-	Cursor string
-	More   bool
+	Lines []Line
+	More  bool
 }
 
 func TestOutputIsCollectedOnce(t *testing.T) {
@@ -638,28 +636,37 @@ func TestJournal(t *testing.T) {
 	bin := os.Getenv("PATH")
 	script := `#!/bin/sh
 echo "$@" >> ` + bin + `/args
-echo '{"__CURSOR":"s=1;i=2","__REALTIME_TIMESTAMP":"1700000000000001","_SYSTEMD_UNIT":"sshd.service","MESSAGE":"Accepted publickey"}'
-echo '{"__CURSOR":"s=1;i=3","__REALTIME_TIMESTAMP":"1700000000000002","_SYSTEMD_UNIT":"init.scope","UNIT":"comin.service","MESSAGE":[104,105,255]}'
-echo '{"__CURSOR":"s=1;i=4","__REALTIME_TIMESTAMP":"1700000000000003","_SYSTEMD_UNIT":"docker.service","MESSAGE":null}'
+echo '{"__REALTIME_TIMESTAMP":"1700000000000001","_SYSTEMD_UNIT":"sshd.service","MESSAGE":"Accepted publickey"}'
+echo '{"__REALTIME_TIMESTAMP":"1700000000000002","_SYSTEMD_UNIT":"init.scope","UNIT":"comin.service","MESSAGE":[104,105,255]}'
+echo '{"__REALTIME_TIMESTAMP":"1700000000000003","_SYSTEMD_UNIT":"docker.service","MESSAGE":null}'
 `
 	os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script), 0o755)
 	var a outputAnswer
-	ask(t, w, "/v1/journal?after="+url.QueryEscape("s=1;i=1"), 200, &a)
+	ask(t, w, "/v1/journal?after=1700000000000000000", 200, &a)
 	want := []Line{{1700000000000001000, "sshd", "Accepted publickey"}, {1700000000000002000, "comin", "hi\uFFFD"}, {1700000000000003000, "docker", ""}}
-	if !slices.Equal(a.Lines, want) || a.Cursor != "s=1;i=4" || a.More {
+	if !slices.Equal(a.Lines, want) || a.More {
 		t.Errorf("%+v", a)
 	}
-	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--after-cursor=s=1;i=1") || !strings.Contains(string(args), "--all") {
+	if args, _ := os.ReadFile(bin + "/args"); !strings.Contains(string(args), "--since=@1700000000.000000 ") || !strings.Contains(string(args), "--all") {
 		t.Errorf("%s", args)
 	}
-	ask(t, w, "/v1/journal?after="+url.QueryEscape("x --file=/etc/shadow"), 400, nil)
+	ask(t, w, "/v1/journal?after=--file=/etc/shadow", 400, nil)
+	// All entries with one time are kept, but not the newest: more may come.
+	now := time.Now().UnixMicro()
+	entry := func(at int64) string { return fmt.Sprintf("echo '{\"__REALTIME_TIMESTAMP\":\"%d\"}'\n", at) }
+	os.WriteFile(filepath.Join(bin, "journalctl"), []byte("#!/bin/sh\n"+strings.Repeat(entry(now-5e6), 3)+entry(now+1e6)+entry(now-4e6)), 0o755)
+	ask(t, w, "/v1/journal", 200, &a)
+	if len(a.Lines) != 4 || a.Lines[3].Time != (now-4e6)*1000 {
+		t.Errorf("%+v", a.Lines)
+	}
 	os.WriteFile(filepath.Join(bin, "journalctl"), []byte("#!/bin/sh\nexit 1\n"), 0o755)
 	ask(t, w, "/v1/journal", 500, nil)
 	// What doesn't fit comes later, and journalctl isn't waited for.
-	os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script+"while :; do echo '{}'; done\n"), 0o755)
-	lines, cursor, more, err := journal(t.Context(), "", 150)
-	if len(lines) != 2 || cursor != "s=1;i=3" || !more || err != nil {
-		t.Errorf("%v %q %v %v", lines, cursor, more, err)
+	os.WriteFile(filepath.Join(bin, "journalctl"), []byte(script+"while :; do echo '{\"__REALTIME_TIMESTAMP\":\"1700000000000003\"}'; done\n"), 0o755)
+	// What has the same time as that comes with it, not half now.
+	lines, more, err := journal(t.Context(), 1700000000000001000, 200)
+	if len(lines) != 1 || lines[0].Unit != "comin" || !more || err != nil {
+		t.Errorf("%v %v %v", lines, more, err)
 	}
 }
 

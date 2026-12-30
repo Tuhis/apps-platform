@@ -7,9 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"os/exec"
-	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -101,38 +101,33 @@ func line(s string) string {
 // the services around the apps.
 var journalUnits = []string{"apps-worker", "apps-caddy", "apps-tls", "comin", "docker", "sshd*"}
 
-var cursorRE = regexp.MustCompile(`^[a-z0-9=;]{1,300}$`)
-
-// journal is output for the VM's own services. The first time it goes back an
-// hour. The cursor it returns is for the next call.
-func journal(ctx context.Context, after string, max int) (lines []Line, cursor string, more bool, err error) {
+// journal is output for the VM's own services. It takes a time too, and not the
+// journal's cursor: the caller can tell a time that makes no sense. Entries often
+// share a time, a crash's trace for example. So those stay in one answer, and
+// the newest wait for the next, in case more of them come.
+func journal(ctx context.Context, after int64, max int) (lines []Line, more bool, err error) {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	args := []string{"-o", "json", "--all", "--no-pager", "-q"} // without --all, fields over 4 KiB are null
+	from := after / 1000 // it counts in microseconds, and isn't exact
+	settled := time.Now().Add(-time.Second).UnixNano()
+	args := []string{fmt.Sprintf("--since=@%d.%06d", from/1e6, from%1e6), "-o", "json", "--all", "--no-pager", "-q"} // without --all, fields over 4 KiB are null
 	for _, u := range journalUnits {
 		args = append(args, "-u", u)
-	}
-	if after == "" {
-		args = append(args, "--since=-1h")
-	} else {
-		args = append(args, "--after-cursor="+after)
 	}
 	cmd := exec.CommandContext(ctx, "journalctl", args...)
 	out, err := cmd.StdoutPipe()
 	if err != nil {
-		return nil, "", false, err
+		return nil, false, err
 	}
 	if err := cmd.Start(); err != nil {
-		return nil, "", false, err
+		return nil, false, err
 	}
 	defer cmd.Wait()
 	defer cancel() // first, so that Wait doesn't wait for the rest
 	dec := json.NewDecoder(out)
 	space := room{max}
-	cursor = after
 	for {
 		var e struct {
-			Cursor  string          `json:"__CURSOR"`
 			Time    string          `json:"__REALTIME_TIMESTAMP"`
 			Unit    string          `json:"_SYSTEMD_UNIT"`
 			About   string          `json:"UNIT"` // if systemd itself wrote it
@@ -140,24 +135,35 @@ func journal(ctx context.Context, after string, max int) (lines []Line, cursor s
 		}
 		if err := dec.Decode(&e); err == io.EOF {
 			if err := cmd.Wait(); err != nil {
-				return nil, "", false, fmt.Errorf("journalctl: %w", err)
+				return nil, false, fmt.Errorf("journalctl: %w", err)
 			}
-			return lines, cursor, false, nil
+			return lines, false, nil
 		} else if err != nil {
-			return nil, "", false, err
+			return nil, false, err
 		}
 		micros, err := strconv.ParseInt(e.Time, 10, 64)
 		if err != nil {
-			return nil, "", false, err
+			return nil, false, err
+		}
+		at := micros * 1000
+		if at <= after || at > settled {
+			continue
 		}
 		if e.About != "" {
 			e.Unit = e.About
 		}
-		l := Line{Time: micros * 1000, Unit: strings.TrimSuffix(e.Unit, ".service"), Text: line(message(e.Message))}
+		l := Line{Time: at, Unit: strings.TrimSuffix(e.Unit, ".service"), Text: line(message(e.Message))}
 		if !space.take(l) {
-			return lines, cursor, true, nil
+			n := len(lines)
+			for n > 0 && lines[n-1].Time == at {
+				n--
+			}
+			if n == 0 { // too many to stay together
+				n = len(lines)
+			}
+			return lines[:n], true, nil
 		}
-		lines, cursor = append(lines, l), e.Cursor
+		lines = append(lines, l)
 	}
 }
 
@@ -179,18 +185,26 @@ func message(raw json.RawMessage) string {
 	return string(numbers)
 }
 
+func afterTime(r *http.Request) (int64, error) {
+	s := r.URL.Query().Get("after")
+	if s == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(s, 10, 64)
+	if err != nil || n < 0 || n == math.MaxInt64 {
+		return 0, refuse(http.StatusBadRequest, "bad time")
+	}
+	return n, nil
+}
+
 func (w *Worker) output(_ http.ResponseWriter, r *http.Request) (any, error) {
 	name := r.PathValue("app")
 	if _, err := w.entry(name); err != nil {
 		return nil, err
 	}
-	var after int64
-	if s := r.URL.Query().Get("after"); s != "" {
-		n, err := strconv.ParseInt(s, 10, 64)
-		if err != nil || n < 0 {
-			return nil, refuse(http.StatusBadRequest, "bad time")
-		}
-		after = n
+	after, err := afterTime(r)
+	if err != nil {
+		return nil, err
 	}
 	lines, more, err := w.docker.output(r.Context(), containerName(name), after, maxOutput)
 	if err != nil && !isStatus(err, http.StatusNotFound) { // stopped, or between two versions
@@ -200,13 +214,13 @@ func (w *Worker) output(_ http.ResponseWriter, r *http.Request) (any, error) {
 }
 
 func (w *Worker) journal(_ http.ResponseWriter, r *http.Request) (any, error) {
-	after := r.URL.Query().Get("after")
-	if after != "" && !cursorRE.MatchString(after) {
-		return nil, refuse(http.StatusBadRequest, "bad cursor")
-	}
-	lines, cursor, more, err := journal(r.Context(), after, maxOutput)
+	after, err := afterTime(r)
 	if err != nil {
 		return nil, err
 	}
-	return m{"lines": append([]Line{}, lines...), "cursor": cursor, "more": more}, nil
+	lines, more, err := journal(r.Context(), after, maxOutput)
+	if err != nil {
+		return nil, err
+	}
+	return m{"lines": append([]Line{}, lines...), "more": more}, nil
 }

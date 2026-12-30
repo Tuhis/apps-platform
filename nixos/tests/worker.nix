@@ -166,7 +166,7 @@ in
       '';
     in
     ''
-      import json, re, shlex, time, urllib.parse
+      import json, re, shlex, time
 
       start_all()
       client.wait_for_open_port(80, timeout=120)
@@ -350,13 +350,16 @@ in
           long = [l["text"] for l in api("GET", f"/apps/poll/output?after={lines[-1]['time']}")["lines"]]
           assert long == ["0" * 16384, "short"], [len(l) for l in long]
           vm.succeed("systemd-run --wait --unit=sshd-long /bin/sh -c 'printf %09000d 0'")
+          time.sleep(2)  # the newest entries wait for the next answer
           journal = api("GET", "/journal")
           assert any(l["unit"] == "sshd-long" and l["text"] == "0" * 9000 for l in journal["lines"])
           assert any(l["unit"] == "apps-worker" for l in journal["lines"]), journal["lines"][:5]
           vm.succeed("systemctl restart apps-caddy")
-          cursor = urllib.parse.quote(journal["cursor"])
+          last = journal["lines"][-1]["time"]
           vm.wait_until_succeeds("systemctl is-active apps-caddy")
-          assert any(l["unit"] == "apps-caddy" for l in api("GET", f"/journal?after={cursor}")["lines"])
+          time.sleep(2)
+          newer = api("GET", f"/journal?after={last}")["lines"]
+          assert any(l["unit"] == "apps-caddy" for l in newer) and newer[0]["time"] > last, newer[:5]
 
       with subtest("downloaded data is the app's own, links and all"):
           vm.wait_until_succeeds("docker start app-evil; docker exec app-evil ls /data", timeout=60)
