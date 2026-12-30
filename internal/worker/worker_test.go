@@ -432,6 +432,7 @@ type fakeDocker struct {
 	running string // the image
 	calls   []string
 	output  []string // with times
+	state   string   // what inspect answers, if not an app that exited with code 7
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -469,6 +470,10 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(call, "GET /containers/"):
 		if d.running == "" {
 			http.Error(rw, `{"message":"none"}`, 404)
+			return
+		}
+		if d.state != "" {
+			io.WriteString(rw, d.state)
 			return
 		}
 		// An app that exits at once.
@@ -748,6 +753,22 @@ func TestAppThatShouldRunIsStartedAgain(t *testing.T) {
 	w.settleAll(t.Context())
 	if fake.running != "one" {
 		t.Errorf("%q runs", fake.running)
+	}
+}
+
+// Docker starts a crashed app again, and from then on says its code is 0.
+func TestExitCodeIsNotMadeUp(t *testing.T) {
+	const exited = "the app exited while starting"
+	for state, want := range map[string]string{
+		`{"State":{"Running":false,"ExitCode":7}}`:                                   exited + ", with code 7",
+		`{"RestartCount":1,"State":{"Running":true,"Restarting":true,"ExitCode":7}}`: exited + ", with code 7",
+		`{"RestartCount":1,"State":{"Running":true,"ExitCode":0}}`:                   exited,
+	} {
+		w, fake, _ := testWorker(t, nil)
+		fake.running, fake.state = "one", state
+		if err := w.waitReady(t.Context(), App{Name: "poll", Port: 1}); err == nil || err.Error() != want {
+			t.Errorf("%s: %v, want %s", state, err, want)
+		}
 	}
 }
 

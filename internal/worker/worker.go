@@ -561,6 +561,10 @@ func (w *Worker) waitReady(ctx context.Context, a App) error {
 			return fmt.Errorf("the app ran out of memory while starting")
 		}
 		if c.RestartCount > 0 || !c.State.Running {
+			if c.State.Running && !c.State.Restarting {
+				// Docker has started it again, and forgot the code.
+				return fmt.Errorf("the app exited while starting")
+			}
 			return fmt.Errorf("the app exited while starting, with code %d", c.State.ExitCode)
 		}
 		if time.Now().After(deadline) {

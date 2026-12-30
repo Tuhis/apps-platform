@@ -98,8 +98,8 @@ type containerInfo struct {
 	Image        string
 	RestartCount int
 	State        struct {
-		Running, Paused, OOMKilled bool
-		ExitCode                   int
+		Running, Paused, Restarting, OOMKilled bool
+		ExitCode                               int
 	}
 	Config struct{ Labels map[string]string }
 }
