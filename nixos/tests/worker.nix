@@ -286,11 +286,11 @@ in
       # From here on, everything that isn't an attack must pass without an alarm.
       client.succeed("systemd-run --unit=listen ${listen} --cacert ${certs}/ca.crt --cert ${certs}/apps-publisher.crt --key ${certs}/apps-publisher.key --connect-to apps-worker:8444:${vm}:8444 https://apps-worker:8444/v1/alarms")
 
-      def lines():
+      def heard():
           return [json.loads(l) for l in client.succeed("cat /tmp/alarms").splitlines() if l.endswith("}")]
 
       def alarms():
-          return [l for l in lines() if "kind" in l]
+          return [l for l in heard() if "kind" in l]
 
       def alarm(kind, program, count=1):
           """Waits for the alarms, and forgets them."""
@@ -522,7 +522,7 @@ in
       with subtest("nothing until here looked like a breakout"):
           vm.succeed("auditctl -s | grep -E '^(enabled 1|lost 0|backlog_wait_time 0)$' | wc -l | grep 3")
           vm.succeed("systemctl is-active auditd")
-          assert lines()[-1].get("cursor") and not alarms(), alarms()
+          assert heard()[-1].get("cursor") and not alarms(), alarms()
 
       with subtest("a breakout raises an alarm"):
           sandbox = vm.succeed("pgrep -f ^runsc-sandbox").split()[0]
