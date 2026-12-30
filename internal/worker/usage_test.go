@@ -139,9 +139,8 @@ func TestUsage(t *testing.T) {
 	if err := w.look(t.Context()); err != nil {
 		t.Fatal(err)
 	}
-	e := w.apps["poll"]
-	e.use.at = e.use.at.Add(-10 * time.Second)
 	kernel(t, w, map[string]string{"memory.current": "3000\n", "cpu.stat": "usage_usec 6000000\n", "cpu.pressure": "full avg10=0.00 total=5600000\n"})
+	w.apps["poll"].use.at = time.Now().Add(-10 * time.Second)
 	if err := w.look(t.Context()); err != nil {
 		t.Fatal(err)
 	}
