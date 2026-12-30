@@ -20,7 +20,8 @@ type Phrase struct {
 	Text string
 }
 
-// Also is a single line below the sentence, about an app.
+// Also is a single line below the sentence, about an app, or without one about
+// what the apps use together.
 type Also struct {
 	App  string
 	Text string // follows the name
