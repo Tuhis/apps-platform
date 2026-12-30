@@ -53,6 +53,20 @@ const (
 	maxFiles    = 500_000 // in all layers, directories included: they take inodes
 )
 
+// The device files that base images of some distributions have, by major and
+// minor number. gVisor has its own of these.
+var plainDevices = map[[2]int64]bool{
+	{1, 3}: true, // null
+	{1, 5}: true, // zero
+	{1, 7}: true, // full
+	{1, 8}: true, // random
+	{1, 9}: true, // urandom
+	{4, 0}: true, // tty0
+	{5, 0}: true, // tty
+	{5, 1}: true, // console
+	{5, 2}: true, // ptmx
+}
+
 // copy leaves out the end of the archive, so that Docker doesn't take the image
 // yet. finish adds it.
 func (f *imageFilter) copy(dst io.Writer, src io.Reader) error {
@@ -217,6 +231,9 @@ func (f *imageFilter) layer(start []byte, r io.Reader) (size int64, files int, e
 		// Linux takes no longer names, and going through them takes time.
 		if len(h.Name) > 4096 || strings.Count(h.Name, "/") > 100 {
 			return 0, 0, fmt.Errorf("the image has a file whose path is too long: %.80q", h.Name)
+		}
+		if h.Typeflag == tar.TypeBlock || h.Typeflag == tar.TypeChar && !plainDevices[[2]int64{h.Devmajor, h.Devminor}] {
+			return 0, 0, fmt.Errorf("the image has a device file, which an app can't use: %.80q", h.Name)
 		}
 		files++
 		for dir := path.Dir(path.Clean(h.Name)); dir != "." && dir != "/"; dir = path.Dir(dir) {
