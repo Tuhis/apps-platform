@@ -115,11 +115,13 @@ func (p *Publisher) Follow(ctx context.Context) {
 	var running sync.WaitGroup
 	defer running.Wait()
 	for {
+		// The list is made under the lock. A deployment that ended after an
+		// older list would be followed again, and sent again if it was refused.
+		mu.Lock()
 		all, err := p.allUnfinished(ctx)
 		if err != nil && ctx.Err() == nil {
 			p.log.Error("looking for deployments", "err", err)
 		}
-		mu.Lock()
 		for app, version := range all {
 			d := id{app, version}
 			if following[d] {
