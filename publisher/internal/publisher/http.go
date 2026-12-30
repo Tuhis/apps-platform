@@ -28,6 +28,8 @@ func (p *Publisher) Handler() http.Handler {
 		h := rw.Header()
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("Cache-Control", "no-store")
+		// A page of another site that opens this one gets no hold of its window.
+		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		mux.ServeHTTP(rw, r)
 	})
 }
