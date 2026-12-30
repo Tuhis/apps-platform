@@ -192,7 +192,8 @@ func TestCountFile(t *testing.T) {
 }
 
 func TestKeep(t *testing.T) {
-	bundle, roots := t.TempDir(), t.TempDir()
+	// Nix makes the directory only when it first needs it.
+	bundle, roots := t.TempDir(), filepath.Join(t.TempDir(), "auto")
 	for _, self := range []string{"/nix/store/old/bin/runsc-output", "/nix/store/new/bin/runsc-output"} {
 		keep(self, bundle, roots)
 		link, err := os.Readlink(filepath.Join(roots, "container-"+filepath.Base(bundle)))

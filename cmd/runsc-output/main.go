@@ -154,6 +154,7 @@ func interpose(bundle string) error {
 func keep(self, bundle, roots string) {
 	link := filepath.Join(bundle, "runtime-in-store")
 	root := filepath.Join(roots, "container-"+filepath.Base(bundle))
+	os.MkdirAll(roots, 0o755)
 	for path, target := range map[string]string{link: self, root: link} {
 		os.Remove(path)
 		os.Symlink(target, path)

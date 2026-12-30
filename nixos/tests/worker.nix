@@ -54,6 +54,8 @@ let
     broken = source { dockerfile = steps "echo this step fails; exit 3"; };
     nodockerfile = pkgs.runCommand "source.tar.gz" { } "mkdir a; touch a/README; tar czf $out -C a .";
     volume = source { dockerfile = "FROM scratch\nCOPY bin /bin\nVOLUME /cache\nCMD [\"/bin/httpd\", \"-f\", \"-p\", \"8080\"]\n"; };
+    # The device file comes first in the image, with much left to read after it.
+    device = source { dockerfile = steps "busybox mknod /a c 10 229 && dd if=/dev/zero of=/b bs=1M count=100"; };
     crash = source {
       dockerfile = runs "";
       start = "echo wrecked > /data/note; echo cannot find my config; exit 7";
@@ -183,6 +185,9 @@ in
           assert "no Dockerfile" in d["log"]
           d = deploy("poll", 5, "${sources.volume}", state="failed")
           assert "VOLUME" in d["error"]
+          d = deploy("odd", 1, "${sources.device}", state="failed")
+          assert "device file" in d["error"], d
+          api("DELETE", "/apps/odd")
           assert vm.succeed("docker images -q --filter dangling=true").strip() == ""
           assert before == vm.succeed("docker inspect -f '{{.Id}}' app-poll")
           serves("poll", "v2")

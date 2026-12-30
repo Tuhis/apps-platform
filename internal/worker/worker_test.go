@@ -453,6 +453,7 @@ type fakeDocker struct {
 	state    string // what inspect answers, if not an app that exited with code 7
 	labels   map[string]string
 	networks string
+	before   func(call string)
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
@@ -460,6 +461,9 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	defer d.mu.Unlock()
 	call := r.Method + " " + strings.TrimPrefix(r.URL.Path, "/v1.51")
 	d.calls = append(d.calls, call)
+	if d.before != nil {
+		d.before(call)
+	}
 	switch {
 	case d.refuse != "" && strings.Contains(call, d.refuse):
 		http.Error(rw, `{"message":"no"}`, 500)
@@ -880,6 +884,39 @@ func TestAppMovesToANewRuntime(t *testing.T) {
 				t.Errorf("the data is %q", got)
 			}
 		})
+	}
+}
+
+// Docker removes a container only once all of its output has been read.
+func TestRefusedImageEndsTheBuild(t *testing.T) {
+	cat, err := exec.LookPath("cat")
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, fake, _ := testWorker(t, nil)
+	w.cfg.MaxImage, w.cfg.BuildTimeout.Duration = 1<<30, 10*time.Second
+	dir := t.TempDir()
+	image, started, ended := filepath.Join(dir, "image"), filepath.Join(dir, "started"), filepath.Join(dir, "ended")
+	files := append(node(tar.TypeChar, 10, 229), file{name: "rest", body: strings.Repeat("x", 10<<20)})
+	os.WriteFile(image, archive(files...), 0o600)
+	os.WriteFile(filepath.Join(os.Getenv("PATH"), "docker"),
+		[]byte("#!/bin/sh\n: > "+started+"\n"+cat+" "+image+" 2>/dev/null\n: > "+ended+"\n"), 0o755)
+	exists := func(name string) bool { _, err := os.Stat(name); return err == nil }
+	hung := false
+	fake.before = func(call string) {
+		if hung || call != "DELETE /containers/"+buildContainer || !exists(started) {
+			return
+		}
+		for deadline := time.Now().Add(5 * time.Second); !exists(ended) && !hung; time.Sleep(10 * time.Millisecond) {
+			hung = time.Now().After(deadline)
+		}
+	}
+	_, err = w.build(t.Context(), image, io.Discard)
+	if hung {
+		t.Error("nobody read the rest of the build's output")
+	}
+	if err == nil || !strings.Contains(err.Error(), "device file") {
+		t.Errorf("the build ended with: %v", err)
 	}
 }
 
