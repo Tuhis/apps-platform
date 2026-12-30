@@ -176,6 +176,8 @@ func (w *Worker) Handler() http.Handler {
 	})
 	handle("GET /v1/apps/{app}/output", w.output)
 	handle("GET /v1/journal", w.journal)
+	mux.HandleFunc("GET /v1/alarms", w.alarms)
+	handle("POST /v1/drill/{id}", w.drill)
 	mux.HandleFunc("GET /v1/apps/{app}/data", func(rw http.ResponseWriter, r *http.Request) {
 		begun := false
 		err := w.Export(r.Context(), r.PathValue("app"), func() io.Writer {

@@ -30,7 +30,7 @@ let
   internet = "203.0.113.10";
 in
 {
-  inherit internet;
+  inherit internet certs;
 
   vm = {
     imports = [
@@ -41,6 +41,7 @@ in
       ../modules/containers.nix
       ../modules/metrics.nix
       ../modules/worker.nix
+      ../modules/audit.nix
     ];
     apps.worker.settings = {
       CertFile = "${certs}/apps-worker.crt";

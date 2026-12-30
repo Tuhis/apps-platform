@@ -4,6 +4,7 @@
 let
   inherit (import ./common.nix { inherit pkgs lib; })
     internet
+    certs
     prelude
     vm
     client
@@ -76,9 +77,13 @@ let
     v2 = source { index = "v2"; };
     broken = source { dockerfile = steps "echo this step fails; exit 3"; };
     nodockerfile = pkgs.runCommand "source.tar.gz" { } "mkdir a; touch a/README; tar czf $out -C a .";
-    volume = source { dockerfile = "FROM scratch\nCOPY bin /bin\nVOLUME /cache\nCMD [\"/bin/httpd\", \"-f\", \"-p\", \"8080\"]\n"; };
+    volume = source {
+      dockerfile = "FROM scratch\nCOPY bin /bin\nVOLUME /cache\nCMD [\"/bin/httpd\", \"-f\", \"-p\", \"8080\"]\n";
+    };
     # The device file comes first in the image, with much left to read after it.
-    device = source { dockerfile = steps "busybox mknod /a c 10 229 && dd if=/dev/zero of=/b bs=1M count=100"; };
+    device = source {
+      dockerfile = steps "busybox mknod /a c 10 229 && dd if=/dev/zero of=/b bs=1M count=100";
+    };
     crash = source {
       dockerfile = runs "";
       start = "echo wrecked > /data/note; echo cannot find my config; exit 7";
@@ -87,10 +92,75 @@ let
       dockerfile = runs "";
       start = "echo wrecked > /data/note; echo listening on the wrong port; exec httpd -f -p 9999";
     };
-    reach = source { dockerfile = steps "nc -z -w 3 ${internet} 80 && echo WEB; nc -z -w 3 CLIENT 80 && echo REACHED; echo tried; exit 1"; };
-    fill = source { dockerfile = steps "dd if=/dev/zero of=/big bs=1M count=600 && echo FILLED; exit 1"; };
+    reach = source {
+      dockerfile = steps "nc -z -w 3 ${internet} 80 && echo WEB; nc -z -w 3 CLIENT 80 && echo REACHED; echo tried; exit 1";
+    };
+    fill = source {
+      dockerfile = steps "dd if=/dev/zero of=/big bs=1M count=600 && echo FILLED; exit 1";
+    };
     slow = source { dockerfile = steps "sleep 600"; };
   };
+
+  # Makes a running process make a system call that gVisor's filter forbids, as
+  # an exploit in it might.
+  forbidden = pkgs.runCommandCC "forbidden" { } ''
+    mkdir -p $out/bin
+    cat > forbidden.c <<'C'
+    #include <errno.h>
+    #include <stdio.h>
+    #include <stdlib.h>
+    #include <sys/ptrace.h>
+    #include <sys/syscall.h>
+    #include <sys/user.h>
+    #include <sys/wait.h>
+    int main(int argc, char **argv) {
+      pid_t p = atoi(argv[1]);
+      struct user_regs_struct r;
+      if (ptrace(PTRACE_ATTACH, p, 0, 0) || waitpid(p, 0, __WALL) < 0 || ptrace(PTRACE_GETREGS, p, 0, &r)) return perror("attach"), 1;
+      /* It waits in a system call, so the instruction for one is right behind it. */
+      errno = 0;
+      if ((ptrace(PTRACE_PEEKTEXT, p, r.rip - 2, 0) & 0xffff) != 0x050f || errno) return fprintf(stderr, "not in a system call\n"), 1;
+      r.rip -= 2; r.rax = SYS_acct; r.orig_rax = -1;
+      if (ptrace(PTRACE_SETREGS, p, 0, &r) || ptrace(PTRACE_DETACH, p, 0, 0)) return perror("change"), 1;
+      return 0;
+    }
+    C
+    $CC -Wall forbidden.c -o $out/bin/forbidden
+  '';
+  # Stands for a gVisor that somebody has taken over: a program of that name that
+  # starts another.
+  hijacked = pkgs.runCommandCC "hijacked" { } ''
+    mkdir -p $out/bin
+    cat > hijacked.c <<'C'
+    #define _GNU_SOURCE
+    #include <fcntl.h>
+    #include <stdlib.h>
+    #include <sys/wait.h>
+    #include <unistd.h>
+    int main(int argc, char **argv) {
+      int p[2]; char c;
+      if (pipe2(p, O_CLOEXEC)) return 1;
+      if (!fork()) { sleep(1); execv(argv[1], argv + 1); _exit(1); }
+      close(p[1]);
+      read(p[0], &c, 1); /* until the other program has started */
+      return getenv("WAIT") && wait(0) < 0;
+    }
+    C
+    $CC -Wall hijacked.c -o $out/bin/runsc
+  '';
+
+  # Listens for alarms like the publisher: it comes back after a break, and asks
+  # for what came after the last line.
+  listen = pkgs.writeShellScript "listen" ''
+    PATH=${pkgs.coreutils}/bin
+    touch /tmp/alarms
+    while :; do
+      after=$(tail -n 1 /tmp/alarms | ${lib.getExe pkgs.jq} -r '.cursor // ""')
+      ${lib.getExe pkgs.curl} -sN -G ''${after:+--data-urlencode "after=$after"} "$@" >> /tmp/alarms
+      sleep 1
+    done
+  '';
+
   # A gVisor of another build, behind the same runsc-output.
   gvisor = pkgs.runCommand "other-gvisor" { } ''
     cp -r --no-preserve=mode ${pkgs.gvisor} $out
@@ -152,6 +222,37 @@ in
           assert api("GET", "/apps")["apps"] == []
           client.fail(f"{curl(None)}/apps")
           client.fail(f"{curl('someone-else')}/apps")
+
+      # From here on, everything that isn't an attack must pass without an alarm.
+      client.succeed("systemd-run --unit=listen ${listen} --cacert ${certs}/ca.crt --cert ${certs}/apps-publisher.crt --key ${certs}/apps-publisher.key --connect-to apps-worker:8444:${vm}:8444 https://apps-worker:8444/v1/alarms")
+
+      def heard():
+          return [json.loads(l) for l in client.succeed("cat /tmp/alarms").splitlines() if l.endswith("}")]
+
+      expected = 0
+
+      def alarms():
+          return [l for l in heard() if "kind" in l][expected:]
+
+      def alarm(kind, program, count=1):
+          """Waits for the alarms, which alarms() then leaves out."""
+          global expected
+          for _ in range(30):
+              if len(alarms()) >= count:
+                  break
+              time.sleep(1)
+          time.sleep(2)  # for one too many
+          all = alarms()
+          print(json.dumps(all, indent=1))
+          assert len(all) == count and all[0]["kind"] == kind and re.search(program, all[0]["program"]), all
+          expected += count
+
+      with subtest("a drill raises an alarm, so the silence later on means something"):
+          client.wait_until_succeeds("grep -q cursor /tmp/alarms", timeout=30)
+          api("POST", "/drill/0123456789abcdef")
+          alarm("program", "/drill-0123456789abcdef$")
+          api("POST", "/drill/Bad_Name", expect=400)
+          api("GET", "/alarms?after=--file", expect=400)
 
       with subtest("an app is built, started and served"):
           deploy("poll", 1, "${sources.v1}")
@@ -468,5 +569,39 @@ in
           vm.fail("find /appdata/trash -name '*secrets.json' -o -name 'sealed.json' -o -name '.tmp-*' | grep .")
           assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["poll"]
           assert 'apps_worker_apps{state="running"} 1' in client.succeed("curl -s http://${vm}:9101/metrics")
+
+      with subtest("the journal has every program of a flood"):
+          before = int(vm.succeed("journalctl _AUDIT_TYPE=1300 -o cat --no-pager | grep -c 'comm=\"true\"' || true"))
+          vm.succeed("seq 5000 | xargs -P 16 -n 1 $(command -v true)")
+          vm.wait_until_succeeds(f"test $(journalctl _AUDIT_TYPE=1300 -o cat --no-pager | grep -c 'comm=\"true\"') = {before + 5000}", timeout=60)
+
+      with subtest("nothing until here looked like a breakout"):
+          vm.succeed("auditctl -s | grep -E '^(enabled 1|lost 0|backlog_wait_time 0)$' | wc -l | grep 3")
+          vm.succeed("systemctl is-active auditd")
+          assert heard()[-1].get("cursor") and not alarms(), alarms()
+
+      with subtest("a breakout raises an alarm"):
+          sandbox = vm.succeed("pgrep -f ^runsc-sandbox").split()[0]
+          cgroup = "/sys/fs/cgroup" + vm.succeed(f"cut -d: -f3 /proc/{sandbox}/cgroup").strip()
+          # A program from outside the store, where the app is.
+          # The shell waits, so that it was looked at itself before it goes there.
+          vm.succeed(f"cp $(readlink -f $(command -v bash)) /run/evil; sh -c 'sleep 2; echo $$ > {cgroup}/cgroup.procs; exec /run/evil -c :'")
+          alarm("program", "^/run/evil$")
+          # One from the store, but started by gVisor.
+          vm.succeed("WAIT=1 ${hijacked}/bin/runsc $(command -v id)")
+          alarm("program", "^/nix/store/.*/coreutils$")
+          # And one whose parent ends as soon as it has started.
+          vm.succeed("${hijacked}/bin/runsc $(command -v id) >/dev/null 2>&1")
+          alarm("program", "^/nix/store/.*/coreutils$")
+          # One from the store too, among an app's processes, with an innocent parent.
+          vm.succeed(f"sh -c 'sleep 2; echo $$ > {cgroup}/cgroup.procs; exec sleep 5'")
+          alarm("program", "^/nix/store/.*/coreutils$")
+          # The worker dies right after an alarm.
+          vm.succeed("/run/evil -c :; sleep 1; systemctl kill -s KILL apps-worker")
+          alarm("program", "^/run/evil$")
+          # gVisor's own filter ends it, and Docker starts the app again.
+          vm.succeed(f"${forbidden}/bin/forbidden {sandbox}")
+          alarm("killed", "gvisor")
+          client.wait_until_succeeds("curl -sf -H 'Host: poll.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=60)
     '';
 }
