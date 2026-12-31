@@ -417,7 +417,11 @@ func (a *App) disk(used map[int]int64) int64 {
 // field is a number from a file of "name number" lines, or 0.
 func field(file, name string) int64 {
 	b, _ := os.ReadFile(file)
-	for line := range strings.Lines(string(b)) {
+	return fieldIn(string(b), name)
+}
+
+func fieldIn(text, name string) int64 {
+	for line := range strings.Lines(text) {
 		if k, v, ok := strings.Cut(strings.TrimSpace(line), " "); ok && k == name {
 			n, _ := strconv.ParseInt(v, 10, 64)
 			return n
@@ -429,8 +433,19 @@ func field(file, name string) int64 {
 // memoryOf is what a group uses, without the files that the kernel keeps in
 // memory only for as long as there is room.
 func memoryOf(dir string) int64 {
-	stat := filepath.Join(dir, "memory.stat")
-	return max(0, number64(filepath.Join(dir, "memory.current"))-field(stat, "active_file")-field(stat, "inactive_file")-field(stat, "slab_reclaimable"))
+	_, used, _ := memoryIn(dir)
+	return used
+}
+
+// memoryIn also tells all that a group has, and how much of it the kernel can't
+// say yet what it is. All of it is from one reading.
+func memoryIn(dir string) (total, used, uncounted int64) {
+	total = number64(filepath.Join(dir, "memory.current"))
+	b, _ := os.ReadFile(filepath.Join(dir, "memory.stat"))
+	stat := string(b)
+	used = max(0, total-fieldIn(stat, "active_file")-fieldIn(stat, "inactive_file")-fieldIn(stat, "slab_reclaimable"))
+	uncounted = max(0, total-fieldIn(stat, "anon")-fieldIn(stat, "file")-fieldIn(stat, "kernel")-fieldIn(stat, "sock"))
+	return total, used, uncounted
 }
 
 // number64 is 0 for "max" and for a file that isn't there.
