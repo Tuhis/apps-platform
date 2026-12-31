@@ -191,6 +191,18 @@ The prepared image was used in all six. The other 4 to 7 s go into what is aroun
 as starting the sandbox, loading the image and starting the app. The logs don't say how much
 each takes.
 
+`FA2`, measured 2026-12-31 by the worker's own metrics, one deployment each. The first ones ran
+before the images were prepared, and Docker didn't have all their layers yet:
+
+| Build | `node` | `python` |
+|---|---|---|
+| Without the prepared images, first deployment | 45.1 s | 26.0 s |
+| With them, a line of code changed | 20.7 s | 14.6 s |
+| With them, a package added | 20.2 s | 15.4 s |
+
+The start took another 2 to 4 s. Of the 20 s for Node, `npm install` took 7 and writing the image out
+9. Preparing all three images took 7 min 54 s.
+
 ### What is measured
 
 At `:9101/metrics` of the VM, for each app:
