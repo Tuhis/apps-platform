@@ -133,7 +133,12 @@ let
           raise Exception(f"{app} still has connections: {last}")
 
       def leave():
+          """Ends the visits. Caddy forgets each one a little later."""
           quieten()
+          vm.wait_until_succeeds(
+              "curl -sf -m 20 --unix-socket /run/apps-caddy/admin.sock http://127.0.0.1/reverse_proxy/upstreams | jq -e 'length > 0 and all(.num_requests == 0)'",
+              timeout=60,
+          )
           back("loud")
 
       def stay(n, kind="plain", app="loud"):
@@ -328,7 +333,6 @@ in
               assert "ok" in ask("quiet", "/")
               print(f"RESULT five apps' headers held: Caddy has {caddy('MemoryCurrent') >> 20} MB, its peak is {caddy('MemoryPeak') >> 20} of {caddy('MemoryMax') >> 20} MB")
               leave()
-              time.sleep(2)  # the other four have no request left either
           assert caddy("MainPID") == pid
           assert caddy("MemoryPeak") < caddy("MemoryMax")
           for app in five[1:]:

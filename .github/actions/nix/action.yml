@@ -1,0 +1,41 @@
+# Nix, for a job that runs one of the VM's tests.
+#
+# With the store that .github/workflows/store.yml keeps in GitHub's cache: one
+# file with all that the tests are made of, which is mounted and not unpacked. It
+# has no installation, 950 MB fewer downloads, and nothing to build that hasn't
+# changed. Without it, as after an update of flake.lock, Nix is installed and
+# gets everything itself.
+#
+# Only main writes that file: GitHub keeps what a pull request puts into the cache
+# apart from it. The VM's image isn't built with it all the same (vm.yml).
+name: nix
+description: Nix, with what the VM's tests need
+runs:
+  using: composite
+  steps:
+    - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      id: store
+      with:
+        path: /tmp/nix-store
+        key: nix-store-${{ hashFiles('nixos/flake.lock') }}-${{ hashFiles('.github/workflows/store.yml', 'nixos/packages.nix', 'nixos/tests/docker-disk.nix', 'nixos/modules/disks.nix', 'publisher/go.sum') }}
+        # What is missing in an older one is built or downloaded.
+        restore-keys: nix-store-${{ hashFiles('nixos/flake.lock') }}-
+    - if: steps.store.outputs.cache-matched-key != ''
+      shell: bash
+      run: |
+        sudo mkdir -p /nix/store /nix/var/nix /etc/nix /mnt/nix/store /mnt/nix/new /mnt/nix/work
+        sudo mount -t squashfs -o loop,ro /tmp/nix-store/store.squashfs /mnt/nix/store
+        sudo mount -t overlay overlay -o lowerdir=/mnt/nix/store,upperdir=/mnt/nix/new,workdir=/mnt/nix/work /nix/store
+        # No daemon and no users for it: root builds, in the sandbox.
+        printf '%s\n' 'experimental-features = nix-command flakes' 'build-users-group =' 'sandbox = true' \
+          'system-features = kvm nixos-test benchmark big-parallel' 'max-jobs = auto' | sudo tee /etc/nix/nix.conf >/dev/null
+        nix=$(cat /tmp/nix-store/nix)
+        sudo "${nix%/nix}/nix-store" --load-db < /tmp/nix-store/registration
+        sudo git config --system --add safe.directory "$GITHUB_WORKSPACE"
+        printf '#!/bin/sh\nexec sudo --preserve-env=GC_INITIAL_HEAP_SIZE %s "$@"\n' "$nix" | sudo tee /usr/local/bin/nix >/dev/null
+        sudo chmod 755 /usr/local/bin/nix
+        nix --version
+    - if: steps.store.outputs.cache-matched-key == ''
+      uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+      with:
+        enable_kvm: true
