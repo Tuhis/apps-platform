@@ -381,9 +381,9 @@ case has four steps:
 
 *(Added 2026-12-31.)* Two cases ask for less in step 3. For CPU, the quiet app must be
 1.5 times as slow as in step 2. For disk speed, the loud app must get 1.5 times the
-rate that it was held to, and the quiet app's times are only printed. For memory
-and CPU, step 3 raises the limit through the worker or is done within a minute, or
-the worker puts the limit back while the control runs.
+rate that it was held to, and the quiet app's times are only printed. The worker
+would put a memory or CPU limit back while the control runs. So for memory, step 3
+raises the limit through the worker, and for CPU it pauses the worker meanwhile.
 
 A comparison within one run, a minute apart, holds on a slow or busy runner where
 a fixed number of milliseconds doesn't. If a case still can't tell step 2 from
