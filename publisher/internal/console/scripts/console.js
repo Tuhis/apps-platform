@@ -209,7 +209,6 @@ if (forms.length) {
   const said = document.createElement('p');
   said.className = 'unseen';
   said.setAttribute('role', 'status');
-  document.querySelector('main').append(said);
 
   let button;
   let late;
@@ -227,6 +226,7 @@ if (forms.length) {
     // sent again: the browser doesn't say if one has stopped it.
     if (sending && performance.now() - since < 10_000) return event.preventDefault();
     settle();
+    document.body.append(said); // now, as it is read out only if it was there before its text
     sending = true;
     since = performance.now();
     button = event.submitter ?? event.target.querySelector('button');

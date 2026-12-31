@@ -157,7 +157,7 @@ test('a form that is answered quickly changes nothing on the page', async ({ pag
 const during = (page, name, then) => page.evaluate(async ([name, then]) => {
   const look = () => {
     const b = document.querySelector('button.sending');
-    return b && { name: b.textContent, animation: getComputedStyle(b, '::after').animationName, said: document.querySelector('main > [role=status]').textContent };
+    return b && { name: b.textContent, animation: getComputedStyle(b, '::after').animationName, said: document.querySelector('body > [role=status]').textContent };
   };
   const boxes = () => JSON.stringify([...document.querySelectorAll('main button, main .card')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
   const button = [...document.querySelectorAll('button')].find((b) => b.textContent === name);
@@ -198,7 +198,7 @@ test('a form that one has stopped can be sent again', async ({ page }, info) => 
   await page.goto('/gallery/script');
   await slow(page, mine(info), '4s');
   expect(await during(page, 'Save it', 'stop')).toMatchObject({ later: { name: 'Save it' }, stopped: null });
-  await expect(page.locator('main > [role=status]')).toHaveText('');
+  await expect(page.locator('body > [role=status]')).toHaveText('');
   await press(page, 'Save it');
   await expect(page.getByText('sent main, 2')).toBeVisible();
 });
