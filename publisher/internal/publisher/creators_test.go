@@ -224,6 +224,7 @@ func TestCreatorLinksThatDoNotWork(t *testing.T) {
 	broken("one character", link[:len(link)-1]+last)
 	broken("another ID", strings.Replace(link, "/"+id(link)+".", "/"+id(other)+".", 1))
 	broken("no such ID", strings.Replace(link, "/"+id(link)+".", "/999.", 1))
+	broken("a high ID", "/join/-/9999999999.x")
 	broken("no ID", "/join/-/x")
 	broken("as an app's", strings.Replace(link, "/-/", "/todo/", 1))
 	broken("an app's", strings.Replace(e.link("todo"), "/todo/", "/-/", 1))

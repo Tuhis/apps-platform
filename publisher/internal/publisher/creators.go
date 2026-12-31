@@ -55,7 +55,7 @@ func getCreatorLinks(ctx context.Context, q interface {
 	now := time.Now()
 	rows, err := q.QueryContext(ctx, `SELECT l.id, l.number, l.key, maker, users.name, places, made, until,
 			(SELECT count(*) FROM creator_joins WHERE link = l.id AND (state IN ('recorded', 'done', 'closed') OR state = 'ordered' AND taken > $3))
-		FROM creator_links l JOIN users ON users.id = maker WHERE ended IS NULL AND until > $1 AND ($2 = 0 OR l.id = $2) ORDER BY l.id`,
+		FROM creator_links l JOIN users ON users.id = maker WHERE ended IS NULL AND until > $1 AND $2::bigint IN (0, l.id) ORDER BY l.id`,
 		now.Unix(), id, now.Add(-holdPlace).Unix())
 	if err != nil {
 		return nil, err
