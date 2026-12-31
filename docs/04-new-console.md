@@ -358,6 +358,11 @@ which adds answers for a secret that isn't set, an app that isn't running and an
 that doesn't answer. "Running" is what the app server reports, so it isn't proof that the app
 got through its last start: only the redirect after saving is.
 
+*Added 2026-12-31, with R12's `SK3`.* A secret that is saved here can be ahead of the app, so
+the page says which of these is so: the app gets the change by itself, or only the operator can
+settle it, or the app server doesn't answer. The same goes for one that was removed. A change
+that was saved, and with which the app didn't start, isn't called one that didn't work.
+
 ### Starting, going back and deleting
 
 They need a creator who owns the app, as every change does. A former creator doesn't see

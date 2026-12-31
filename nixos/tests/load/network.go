@@ -91,15 +91,18 @@ func networkOrders() {
 		}
 		defer c.Close()
 		// Of this type, the proxy passes the headers on at once.
-		out := "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n"
+		var out strings.Builder // 100 at a time, with one core
+		out.WriteString("HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n")
+		n := number(r, "n")
 		for i := 0; ; i++ {
 			line := strconv.FormatInt(int64(i), 36) + ":\r\n"
-			if len(out)+len(line)+2 > number(r, "n") {
+			if out.Len()+len(line)+2 > n {
 				break
 			}
-			out += line
+			out.WriteString(line)
 		}
-		io.WriteString(c, out+"\r\n")
+		out.WriteString("\r\n")
+		io.WriteString(c, out.String())
 		io.Copy(io.Discard, c)
 	})
 	// A page with this many bytes of headers, in lines of 1 KB, or without a

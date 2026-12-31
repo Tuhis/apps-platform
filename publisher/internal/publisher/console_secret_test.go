@@ -188,3 +188,140 @@ func TestSecretsValueIsNowhere(t *testing.T) {
 		t.Errorf("the log: %s", text)
 	}
 }
+
+// With a public key, a value can be saved without the app having it. The pages
+// say which of the two is so.
+func TestPagesAboutASealedSecretSayWhatIsSo(t *testing.T) {
+	e, _ := setupSealed(t)
+	e.publish(anna, "todo")
+	const page, name, app = "/apps/todo/secrets/KEY", `<bdi class="name">KEY</bdi>`, `<bdi class="name">todo</bdi>`
+	says := func(path, want string, never ...string) {
+		t.Helper()
+		_, text := e.open(anna, "GET", path, nil)
+		if !strings.Contains(text, want) {
+			t.Errorf("%s: no %q in %s", path, want, text)
+		}
+		for _, n := range never {
+			if strings.Contains(text, n) {
+				t.Errorf("%s has %q", path, n)
+			}
+		}
+	}
+	done := func(form url.Values, after string) {
+		t.Helper()
+		if resp, text := e.post(anna, page, form); resp.StatusCode != 303 || resp.Header.Get("Location") != page+after {
+			t.Fatal(resp.StatusCode, text)
+		}
+	}
+	set, remove := url.Values{"value": {"1"}}, url.Values{"remove": {"1"}}
+	running := "Saved. <span>" + app + "</span> is running with it."
+
+	if resp, text := e.post(anna, "/apps/todo/secrets/OLDER", set); resp.StatusCode != 303 {
+		t.Fatal(resp.StatusCode, text)
+	}
+	done(set, "/saved")
+	says(page+"/saved", running)
+
+	// While the app server is away.
+	e.isDown(true)
+	done(set, "/saved")
+	says(page+"/saved", "gets it by itself", running, "isn’t known")
+	says("/apps/todo/secrets/OTHER/saved", "isn’t set", "Saved")
+	says("/apps/todo", "so the app may not have the newest of these yet", "What stands here is from before")
+	done(remove, "/removed")
+	says(page+"/removed", "loses it by itself", "isn’t known", "doesn’t have it any more", "is running without it")
+	says(page+"/saved", "loses it by itself", "has no value for it") // the back button
+	done(set, "/saved")
+	e.isDown(false)
+	// It answers, and has the older set.
+	says(page+"/saved", "Saved, but <span>"+app+"</span> doesn’t have it yet.", running)
+	says("/apps/todo/secrets/OTHER/removed", "is gone")
+	says("/apps/todo/secrets/OLDER/saved", running, "yet")
+	says("/apps/todo", "doesn’t have the newest secrets yet")
+	if err := e.p.sendSecrets(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	says(page+"/saved", running)
+	says("/apps/todo", "Secrets", "newest secrets")
+	e.isDown(true)
+	done(remove, "/removed")
+	e.isDown(false)
+	says(page+"/removed", "still has it", "is running without it", "doesn’t have it any more")
+	says(page+"/saved", "still has it", "has no value for it")
+	says(page, "Enter a value for "+name)
+	if err := e.p.sendSecrets(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	says(page+"/removed", "is running without it")
+
+	// It is saved, and the app doesn't start with it.
+	e.worker.logs = "needs another"
+	resp, text := e.post(anna, page, set)
+	if resp.StatusCode != 200 || !strings.Contains(text, "<h1>Saved, but…</h1>") || !strings.Contains(text, "KEY is saved, but todo didn&#39;t start with it") || !strings.Contains(text, "Enter another value") || strings.Contains(text, "That didn’t work") || strings.Contains(text, "Try again") {
+		t.Fatal(resp.StatusCode, text)
+	}
+	resp, text = e.post(anna, page, remove)
+	if resp.StatusCode != 200 || !strings.Contains(text, "<h1>Removed, but…</h1>") || !strings.Contains(text, "Set it again") || strings.Contains(text, "That didn’t work") {
+		t.Fatal(resp.StatusCode, text)
+	}
+	e.worker.logs = ""
+
+	// The worker has what isn't here: only the operator can settle that.
+	done(set, "/saved")
+	e.exec(`UPDATE apps SET secrets_revision = 1 WHERE name = 'todo'`)
+	says(page+"/saved", "Only the operator can settle that", running, "by itself")
+	says("/apps/todo", "Only the operator can settle that")
+	e.exec(`DELETE FROM secrets WHERE app = 'todo' AND name = 'KEY'`)
+	says(page+"/saved", "Only the operator can settle that", "has no value for it")
+	says(page+"/removed", name+" isn’t saved here", "is removed")
+	keys := e.worker.keys
+	e.worker.keys = nil
+	says("/apps/todo", "The app server can’t open them")
+	e.worker.keys = keys
+
+	// It comes back, and can't take the set.
+	e.publish(anna, "late")
+	e.isDown(true)
+	if resp, text := e.post(anna, "/apps/late/secrets/KEY", set); resp.StatusCode != 303 {
+		t.Fatal(resp.StatusCode, text)
+	}
+	e.isDown(false)
+	late := "/apps/late/secrets/KEY/saved"
+	says(late, "it gets <code>KEY</code> by itself")
+	e.worker.keys = nil
+	says(late, "it lacks the key for them. If it stays that way, tell the operator", "by itself", "is running with it")
+	e.worker.keys = keys
+	e.worker.apps["late"].unreadable = true
+	says(late, "Tell the operator", "by itself", "is running with it")
+	e.worker.apps["late"].unreadable = false
+
+	// Something was adopted, but not the worker's value of a name that was here
+	// already. Until it gets the set, it has its own.
+	e.publish(anna, "both")
+	if err := e.p.catchUp(t.Context(), "both", true); err != nil {
+		t.Fatal(err)
+	}
+	e.isDown(true)
+	e.post(anna, "/apps/both/secrets/KEY", set)
+	e.isDown(false)
+	e.plain("both", map[string]string{"KEY": "theirs", "B": "2"})
+	e.refusePuts(500)
+	e.admin("POST", "/secrets-adopt")
+	if e.plaintext("both") == "map[]" || e.count(`SELECT count(*) FROM apps WHERE name = 'both' AND secrets_unconfirmed`) != 1 {
+		t.Fatal(e.here("both"), e.there("both"))
+	}
+	says("/apps/both/secrets/KEY/saved", "may not have it yet", "is running with it")
+	e.refusePuts(0)
+	if err := e.p.sendSecrets(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	says("/apps/both/secrets/KEY/saved", "is running with it")
+
+	// What only the worker has isn't known while it is away.
+	e.publish(anna, "two")
+	e.plain("two", map[string]string{"OLD": "1"})
+	e.exec(`INSERT INTO audit (time, user_id, app, event, detail) VALUES (unixepoch(), 'x', 'two', 'secret.set', 'OLD')`)
+	e.exec(`UPDATE apps SET secrets_revision = 1 WHERE name = 'two'`)
+	e.isDown(true)
+	says("/apps/two/secrets/OLD/removed", "isn’t known right now", "is gone")
+}

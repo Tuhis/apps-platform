@@ -104,6 +104,8 @@ func command(args []string) (method, path string) {
 		method, path = http.MethodGet, "/list"
 	case len(args) == 2 && args[0] == "admin" && args[1] == "rebuild-all":
 		path = "/rebuild-all"
+	case len(args) == 2 && args[0] == "admin" && args[1] == "secrets-adopt":
+		path = "/secrets-adopt"
 	case len(args) == 3 && args[0] == "admin" && (args[1] == "stop" || args[1] == "release" || args[1] == "delete"):
 		path = "/" + args[1] + "/" + url.PathEscape(args[2])
 	case len(args) == 2 && args[0] == "admin" && args[1] == "users":
@@ -145,7 +147,7 @@ func command(args []string) (method, path string) {
 func admin(args []string) error {
 	method, path := command(args)
 	if path == "" {
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | users | role <username or ID> creator|viewer|none | operator <username or ID> on|off | access-init | feedback | feedback-delete <note> |\n" +
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | secrets-adopt | users | role <username or ID> creator|viewer|none | operator <username or ID> on|off | access-init | feedback | feedback-delete <note> |\n" +
 			"  access <app> [everyone | invited | add <who> | remove <who>] | access-compare [give <app> [<who>] | drop <app> [<who>]] | access-ask-all | access-close-all |\n" +
 			"  alarms | alarm-ack <alarm> | alarm-test |\n" +
 			"  limits <app> [default | memory=<MB> cpu=<thousandths of a core> data=<MB>] |\n" +
@@ -288,6 +290,7 @@ func run(log *slog.Logger) error {
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
 	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
+	cfg.SecretsPublicKey = os.Getenv("SECRETS_PUBLIC_KEY")       // optional
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
@@ -303,7 +306,7 @@ func run(log *slog.Logger) error {
 	led := make(chan struct{})
 	go func() {
 		defer close(led)
-		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill)
+		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill)
 	}()
 
 	s := publisher.Server(listen, p.Handler())

@@ -231,14 +231,18 @@ in
       with case("an app has 100 requests at a time, of any kind"):
           clean()
           events("loud")
+          threads = int(vm.succeed("nproc"))
           for kind, status in [("plain", "200"), ("websocket", "101")]:
               got = stay(160, kind)
-              assert got == {status: 100, "503": 60}, got
+              # Caddy looks for room first and counts then, so of those that arrive at
+              # the same moment, one for each of its threads may be too many.
+              assert set(got) == {status, "503"} and sum(got.values()) == 160, got
+              assert 100 <= got[status] <= 100 + threads, got
               assert "busy" in ask("loud", "/")
               assert "ok" in ask("quiet", "/")
               leave()
           turned = sum(e["value"] for e in events("loud") if e["kind"] == "requests")
-          assert turned >= 122, turned
+          assert turned >= 122 - 2 * threads, turned
           assert events("quiet") == []
 
       with case("an app's headers have a limit, and Caddy goes on"):

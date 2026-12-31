@@ -235,6 +235,34 @@ CREATE TABLE rebuilt (
 	lost    integer NOT NULL DEFAULT 0, -- how many secrets
 	PRIMARY KEY (run, app)
 );
+`, `
+-- Apps' secrets, sealed so that only the worker can open them. An app's set is
+-- the newest row of each name.
+CREATE TABLE secrets (
+	app      text COLLATE "C" NOT NULL REFERENCES apps(name),
+	name     text COLLATE "C" NOT NULL,
+	key      text   NOT NULL, -- the ID of the one it is sealed for
+	sealed   bytea  NOT NULL,
+	revision bigint NOT NULL, -- of the app, when this was written
+	sum      bytea  NOT NULL GENERATED ALWAYS AS (sha256(sealed)) STORED, -- spares reading them
+	PRIMARY KEY (app, name, key)
+);
+-- The keys that the worker held when the leader last saw it.
+CREATE TABLE secret_keys (id text PRIMARY KEY);
+-- Grows with each change of an app's secrets, also over a deletion.
+ALTER TABLE apps ADD COLUMN secrets_revision bigint NOT NULL DEFAULT 0;
+-- Secrets were adopted, and the worker hasn't confirmed yet that it got them
+-- back. Until then it refuses a set that lacks one of them.
+ALTER TABLE apps ADD COLUMN secrets_unconfirmed boolean NOT NULL DEFAULT false;
+-- A trigger, because the release before this one deletes apps too.
+CREATE FUNCTION forget_secrets() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+	DELETE FROM secrets WHERE app = NEW.name;
+	NEW.secrets_revision := NEW.secrets_revision + 1;
+	NEW.secrets_unconfirmed := false;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER forget_secrets BEFORE UPDATE OF deleted ON apps
+	FOR EACH ROW WHEN (OLD.deleted IS NULL AND NEW.deleted IS NOT NULL) EXECUTE FUNCTION forget_secrets();
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

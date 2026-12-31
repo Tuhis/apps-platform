@@ -24,7 +24,9 @@
 {{if .Secrets}}<ul class="rows">{{range .Secrets}}<li><span class="mono">{{.}}</span>{{if not $.Fixed}}<span class="links"><a class="link" href="/apps/{{$app}}/secrets/{{.}}" aria-label="Replace {{.}}">Replace</a><a class="link" href="/apps/{{$app}}/secrets/{{.}}/remove" aria-label="Remove {{.}}">Remove</a></span>{{end}}</li>
 {{end}}</ul>
 {{if not .Fixed}}<p class="help">Replacing or removing one restarts the app.</p>{{end}}
-{{else}}<p>{{.NoSecrets}}</p>{{end}}</section>{{end}}
+{{else}}<p>{{.NoSecrets}}</p>{{end}}
+{{with .NotThere}}<p>{{.}}</p>{{end}}
+{{if .NotOpened.Text}}<p>The app server can’t open them, so the app can’t start with them. Tell the operator.</p>{{template "words" .NotOpened}}{{end}}</section>{{end}}
 <section class="card four"><h2>Versions</h2>
 {{if .Versions}}<ul class="rows">{{range .Versions}}<li><span>Version {{.Number}}{{with .State}}, {{.}}{{end}}<small>{{template "time" .Time}}</small></span>
 <span class="links">{{if .Back}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/go-back" aria-label="Go back to version {{.Number}}">Go back</a>{{end}}{{if .Source}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/source" aria-label="Source of version {{.Number}}">Source</a>{{end}}</span>

@@ -1,0 +1,48 @@
+{
+  "comment": "Digests of sets, for secrets_digest. The values only look sealed.",
+  "sets": [
+    {
+      "set": {
+        "revision": 1,
+        "secrets": {}
+      },
+      "digest": "4dad4988bb3cab90bb449d65c6e008c7f6e2d0de7189dd05295f031caba77914"
+    },
+    {
+      "set": {
+        "revision": 7,
+        "secrets": {
+          "API_KEY": {
+            "key": "f898a760dfec02e1",
+            "sealed": "bm90IHJlYWxseSBzZWFsZWQ="
+          }
+        }
+      },
+      "digest": "9308b61678bfbf67b6180bb9f11c7aad8418ff0cdfd25b9fe2456bd3e3ecf249"
+    },
+    {
+      "set": {
+        "revision": 1234567890123,
+        "secrets": {
+          "B": {
+            "key": "f898a760dfec02e1",
+            "sealed": "AP8K"
+          },
+          "A_B": {
+            "key": "0123456789abcdef",
+            "sealed": ""
+          },
+          "AB": {
+            "key": "f898a760dfec02e1",
+            "sealed": "eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eHh4eA=="
+          },
+          "A": {
+            "key": "f898a760dfec02e1",
+            "sealed": "PCY+"
+          }
+        }
+      },
+      "digest": "5869196d23e83c4e90950b379fdc40cf7d10ab2949994b9ba07b31a2c56525dd"
+    }
+  ]
+}

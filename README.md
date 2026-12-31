@@ -99,8 +99,8 @@ first place to look.
 An app's secrets are sealed for a key that only the worker has
 ([`docs/12`](docs/12-durable-secrets.md)). The VM copies the private key from a share to
 memory, and the worker opens an app's secrets to start it or to check them. Without the key, what
-runs stays up, but an app that has sealed secrets can't be started. The publisher doesn't
-use this yet. For the operator:
+runs stays up, but an app that has sealed secrets can't be started. The publisher
+uses this once it has the public key: see `SECRETS_PUBLIC_KEY` below. For the operator:
 
 ```bash
 worker new-key | <what encrypts it>   # makes a pair. The private key goes to a pipe only: there is no other copy
@@ -186,6 +186,26 @@ the service. Each may write about 50 lines a second, and what is over that is
 left out and counted. The position is kept in the database, so an outage or a
 restart loses nothing that the VM still has.
 
+With `SECRETS_PUBLIC_KEY` set, the secrets that creators type are kept in the database,
+sealed so that only the worker can open them (`internal/publisher/secrets.go`, and
+[`docs/12-durable-secrets.md`](docs/12-durable-secrets.md) for why). The worker gets a
+copy of an app's whole set after each change and before a deployment, so a secret can
+be set before the first one. If the worker is away, the change is saved and sent again
+every half a minute. A set that is newer there than in the database, or has the same
+revision and other secrets, is never overwritten: the log says so, and the operator settles
+it with `secrets-adopt`. Without the setting, only the worker keeps secrets.
+
+Set it only when every copy of the publisher runs a release that knows it. An older one
+gives new secrets to the worker alone, in plaintext, and never sends what is sealed in
+the database. So if you have to go back to an older release, or take the setting away:
+
+- An app whose sealed set the worker has keeps running with it. An older release can't
+  change its secrets, as the worker refuses.
+- An app that got its secrets here before its first deployment doesn't get them. What is
+  then set by an older release is replaced once the setting is back, if the database has a
+  secret of the same name. The log names the app and its secrets: set those again.
+  Without the setting, this release refuses to change the secrets of an app that has some in the database.
+
 The operator's commands run in the publisher's container:
 
 ```bash
@@ -194,6 +214,7 @@ The operator's commands run in the publisher's container:
 /publisher admin release <app>
 /publisher admin delete <app>
 /publisher admin rebuild-all     # after losing the VM's disk
+/publisher admin secrets-adopt   # take over the secrets that only the worker has
 
 /publisher admin users           # name, ID, role, first visit, apps, whether an operator
 /publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
@@ -227,9 +248,21 @@ its maximum, and less memory than an app uses now; then nothing changes. During
 an update of the publisher, the leader may still be the release before, which can set
 them back: the new one corrects that within minutes.
 
-`rebuild-all` deploys the live version of every app that the worker no longer
-has, one after another, and can be repeated. The apps' data and secrets were
-only on that disk: apps start empty, and it lists the secrets to set again.
+`rebuild-all` deploys the live version of every app that the worker no longer has, one
+after another, and can be repeated. The apps' data was only on that disk: they start
+empty. An app is skipped if the VM doesn't have the key that its secrets are sealed for:
+run it again once it has. Secrets that aren't in the database are lost too, and it lists
+them to set again.
+
+`secrets-adopt` is needed once after `SECRETS_PUBLIC_KEY` is set, and after the database
+was restored from a backup: where the worker's secrets are newer or others, the worker's
+are taken, and it says which of the database's they replace. From plaintext it takes
+only what the database doesn't have. It then sends them back, and only when that has
+worked does the VM delete its plaintext. Until then the app's secrets can't be changed,
+and the publisher tries again every half a minute. An app is restarted only if the
+database had secrets, or newer values, that the VM lacked. It says for each app what it
+did, and can be repeated. No secret is ever shown. For what it can't settle, see
+[`docs/12`](docs/12-durable-secrets.md).
 
 People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, with
 the model in `internal/access/model.json`. Without its settings the

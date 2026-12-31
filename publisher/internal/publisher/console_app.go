@@ -50,6 +50,12 @@ func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, vie
 	default:
 		pg.NoSecrets = "None. When the app needs one, your agent gives you a link to enter it."
 	}
+	if pg.NotThere = curly(d.SecretsNote); d.sealed && d.Away {
+		pg.NotThere = "The app server doesn’t answer, so the app may not have the newest of these yet."
+	}
+	if d.SecretsError != "" {
+		pg.NotOpened = console.Words{From: "The app server says", Text: d.SecretsError}
+	}
 	for _, v := range d.Recent {
 		shown := console.Version{Number: v.Version.Version, State: d.stateOf(v.Version), Time: v.Created, Source: v.Source, Back: !viewer && d.canGoBackTo(v.Version)}
 		if v.State == "failed" {
@@ -78,8 +84,12 @@ func (s *Status) withVersion() console.State {
 func (s *Status) panel(lastDay []Event, viewer bool) *console.Say {
 	t := s.trouble(lastDay)
 	if t == nil && s.State == workerAway {
-		return &console.Say{Level: "warn", Text: []console.Phrase{{Text: "The app server doesn’t answer right now."}},
+		say := &console.Say{Level: "warn", Text: []console.Phrase{{Text: "The app server doesn’t answer right now."}},
 			Help: []string{"So nobody can say how this app is, and it can’t be changed. What stands here is from before. Try again in a few minutes."}}
+		if s.sealed {
+			say.Help = []string{"So nobody can say how this app is, and only its secrets can be changed. The rest of what stands here is from before. Try again in a few minutes."}
+		}
+		return say
 	}
 	if t == nil {
 		return nil
