@@ -75,7 +75,7 @@ let
           raise Exception("the worker doesn't look")
 
       def probe():
-          out = client.succeed("load probe http://${visited}/cpu quiet.apps.tuhis.fi 5 fresh", timeout=120)
+          out = client.succeed("load probe http://${visited}/cpu quiet.apps.tuhis.fi 8 fresh", timeout=120)
           return json.loads(out)
 
       def compare(what, loud, stop, limit):
@@ -111,7 +111,7 @@ let
       def transfer(what):
           path = f"/transfer?to=${internet}:80&n=16&seconds=100&what={what}"
           background(f"$(command -v curl) -sS -m 110 -o /dev/null -H 'Host: loud.apps.tuhis.fi' {shlex.quote('http://${visited}' + path)}")
-          time.sleep(2)
+          time.sleep(4)
 
       def tracked(app):
           """How many connections the app opened that the kernel knows, by state."""
