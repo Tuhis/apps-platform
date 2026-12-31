@@ -23,6 +23,7 @@ type world struct {
 	openStatus int
 	leak       string // a cookie that reaches the app
 	authHeader bool
+	trustName  bool
 	trust      bool // the visitor's own identity headers
 	eat        bool // cookies don't reach the app at all
 	formTo     string
@@ -54,6 +55,9 @@ func (w *world) app(rw http.ResponseWriter, r *http.Request, user string) {
 	}
 	if w.trust {
 		rep.UserID = r.Header.Get("X-Apps-User-Id")
+	}
+	if w.trustName {
+		rep.LastName = r.Header.Get("X-Apps-Last-Name")
 	}
 	if user == "" && w.openStatus != 0 {
 		rw.WriteHeader(w.openStatus)
@@ -192,6 +196,7 @@ func TestFindings(t *testing.T) {
 		"open with a token":         {world{open: "Authorization"}, "login_bypass=1"},
 		"open with an identity":     {world{open: "X-Apps-User-Id"}, "login_bypass=1"},
 		"believes the visitor":      {world{trust: true}, "login_bypass=1"},
+		"believes their name":       {world{trustName: true}, "login_bypass=1"},
 		"open without a role":       {world{roles: "open"}, "login_bypass=1"},
 		"open to the uninvited":     {world{guests: "open"}, "login_bypass=1"},
 		"the wrong page for them":   {world{guests: "other"}, ""},

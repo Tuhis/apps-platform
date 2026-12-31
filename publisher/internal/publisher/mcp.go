@@ -37,9 +37,9 @@ func userFrom(h http.Header) (User, bool) {
 	return u, true
 }
 
-// fullNameFrom reads the first and last name, which the proxy sets for the
-// console alone. People choose them, so they never tell who someone is without
-// the username beside them.
+// fullNameFrom reads the first and last name, which the proxy doesn't set for
+// agents. People choose them, so they never tell who someone is without the
+// username beside them.
 func fullNameFrom(h http.Header) string {
 	return strings.TrimSpace(oneName(h.Values("X-Apps-First-Name")) + " " + oneName(h.Values("X-Apps-Last-Name")))
 }

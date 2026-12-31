@@ -12,13 +12,21 @@ const app = express()
 app.use(express.json())
 app.use(express.static('public'))
 
+// Headers are UTF-8, and Node reads them as Latin-1.
+const header = (req, name) => Buffer.from(req.get(name) ?? '', 'latin1').toString()
+
+// First and last name, which people choose themselves and which can be missing.
+// Then it is the username.
+const nameOf = (req) =>
+  `${header(req, 'X-Apps-First-Name')} ${header(req, 'X-Apps-Last-Name')}`.trim() || header(req, 'X-Apps-User') || 'someone'
+
 // Everybody who gets here has logged in. X-Apps-User-Id never changes, so use it
-// as the key. X-Apps-User is for showing, and can change. A request has only the
-// caller's own name, so keep the latest one here to show it to others.
+// as the key. The names are for showing, and can change. A request has only the
+// caller's own, so keep the latest one here to show it to others.
 app.use('/api', (req, res, next) => {
   req.userId = req.get('X-Apps-User-Id') ?? ''
   db.prepare('INSERT INTO users (id, name) VALUES (?, ?) ON CONFLICT (id) DO UPDATE SET name = excluded.name WHERE name <> excluded.name')
-    .run(req.userId, req.get('X-Apps-User') ?? 'someone')
+    .run(req.userId, nameOf(req))
   next()
 })
 

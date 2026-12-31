@@ -150,6 +150,9 @@ type report struct {
 	Headers []string `json:"headers"` // names, in lower case
 	User    string   `json:"user"`
 	UserID  string   `json:"user_id"`
+	// Empty from a canary app from before they were sent.
+	FirstName string `json:"first_name"`
+	LastName  string `json:"last_name"`
 }
 
 // Ways to ask without a login, or with a made-up one.
@@ -160,7 +163,7 @@ var strangers = []struct {
 	{"page load", page()},
 	{"fetch", http.Header{"Sec-Fetch-Mode": {"cors"}}},
 	{"no browser", http.Header{}},
-	{"forged identity", with(page(), "X-Apps-User-Id", forged, "X-Apps-User", forged)},
+	{"forged identity", with(page(), "X-Apps-User-Id", forged, "X-Apps-User", forged, "X-Apps-First-Name", forged, "X-Apps-Last-Name", forged)},
 	{"forged cookies", with(page(), "Cookie", "apps_at=x; apps_id=x; OauthHMAC=x; OauthExpires=99999999999")},
 	{"forged token", with(page(), "Authorization", "Bearer x")},
 }
@@ -204,7 +207,7 @@ func (p *Probe) withoutLogin(ctx context.Context) (bypass bool, err error) {
 // withLogin says whether the app received more cookies than the marker, and
 // whether a visitor can pick who the app thinks they are.
 func (p *Probe) withLogin(ctx context.Context) (leak, forgeable bool, err error) {
-	h := with(page(), "Cookie", marker+"=1", "X-Apps-User-Id", forged, "X-Apps-User", forged)
+	h := with(page(), "Cookie", marker+"=1", "X-Apps-User-Id", forged, "X-Apps-User", forged, "X-Apps-First-Name", forged, "X-Apps-Last-Name", forged)
 	resp, body, err := p.open(ctx, p.viewer, h)
 	if err != nil {
 		return false, false, err
@@ -232,7 +235,7 @@ func (p *Probe) withLogin(ctx context.Context) (leak, forgeable bool, err error)
 	if !slices.Contains(r.Cookies, marker) {
 		err = errors.Join(err, errors.New("the app didn't report the cookie that was sent, so this says nothing about the others"))
 	}
-	if r.UserID == forged || r.User == forged {
+	if slices.Contains([]string{r.UserID, r.User, r.FirstName, r.LastName}, forged) {
 		forgeable = true
 		err = errors.Join(err, errors.New("THE APP BELIEVED A FORGED IDENTITY"))
 	} else if r.User != p.cfg.User || r.UserID == "" {

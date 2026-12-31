@@ -31,7 +31,7 @@ func together(level, warning string) []console.SharedBar {
 func init() {
 	list := frame("Your apps", "apps")
 	viewer := console.Frame{Brand: "ioio-vibe", Title: "Your apps", User: "robin", Current: "apps", Viewer: true}
-	facts := []string{"To publish your own, ask the operator to make you a creator.", "Whoever publishes here can see your name and username, so that they can share an app with you."}
+	facts := []string{"To publish your own, ask the operator to make you a creator.", "Whoever publishes here can see your name and username, so that they can share an app with you. The apps you open get both too."}
 	former := []string{"You can’t change these any more, but you can download their data and source."}
 	theirs := func(name, by string) console.Tile {
 		return console.Tile{Name: name, By: by, Link: "https://" + name + ".apps.example.com"}
