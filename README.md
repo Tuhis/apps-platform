@@ -216,6 +216,8 @@ The operator's commands run in the publisher's container:
 /publisher admin delete <app>
 /publisher admin rebuild-all     # after losing the VM's disk
 /publisher admin secrets-adopt   # take over the secrets that only the worker has
+/publisher admin secrets-rekey   # seal every app's secrets for the key in SECRETS_PUBLIC_KEY
+/publisher admin secrets-retire <key ID>   # delete what is still sealed for an old key
 
 /publisher admin users           # name, ID, role, first visit, apps, whether an operator
 /publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
@@ -266,6 +268,39 @@ and the publisher tries again every half a minute. An app is restarted only if t
 database had secrets, or newer values, that the VM lacked. It says for each app what it
 did, and can be repeated. No secret is ever shown. For what it can't settle, see
 [`docs/12`](docs/12-durable-secrets.md).
+
+#### Replacing the key for secrets
+
+Once a year, and after any suspicion. No app is restarted for it, and creators notice
+nothing. In this order:
+
+1. Make a pair with `worker new-key`, and store the private half as the old one is stored.
+2. Put the new private key into the VM's share, as a file of its own **beside the old one**.
+   The VM copies the share when it starts and once an hour. Then
+   `apps-check-key <new public key>` in the VM says that it opens there. Try the old public
+   key too.
+3. Set `SECRETS_PUBLIC_KEY` to the new public key, and wait until every copy of the publisher
+   runs with it. From now on, what creators type is sealed for the new key.
+4. `secrets-rekey` has the worker seal every app's set again, one after another. It says what it
+   did for each, and at the end whether anything still needs the old key. It can be cut short
+   and repeated: do that until nothing does. If the worker doesn't know an app, as after losing
+   the VM's disk or before a first deployment, it gets the app's secrets first. Where it says so,
+   run `secrets-adopt` before. The old values stay in the database.
+5. `secrets-retire <old key ID>` deletes them. It refuses, and names the apps, as long as the
+   newest secrets of one may need the old key, in the database or on the worker. It is final:
+   nothing is sealed for that key again, also not by a copy of the publisher that still has it.
+6. Only now remove the old private key from the share. An hour later `apps-check-key` with the old
+   public key fails in the VM, and `admin list` shows no app whose secrets can't be opened.
+
+A backup of the database from before step 4 opens only with the old private key. Keep that, but not
+in the VM, until those backups have expired.
+
+**After a leak of the private key** the same steps come first, without waiting for the hour:
+`systemctl start apps-secret-keys` in the VM copies the share at once. But they protect only what
+is typed from then on. Whoever has the old key can open every copy of the database, and every
+backup, from before. So each secret must also be replaced where it was issued, and then set
+again by the app's creator. Nothing here can do that for them. Don't keep the old private key for
+the backups then, but delete them, once a new one is made.
 
 People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, with
 the model in `internal/access/model.json`. Without its settings the
@@ -339,7 +374,7 @@ every page with the run.
 
 Operators have pages of their own there, below `/operator`: every app, people with their roles
 and limits, who can open an app, invite links, repairs, alarms and agents' notes. They do what the
-commands above do, except `access-init` and `secrets-adopt`. For anyone else these addresses don't
+commands above do, except `access-init` and the three for secrets. For anyone else these addresses don't
 exist. The first operator is made with `admin operator`.
 
 The Apps page also lists the apps of others that one can open

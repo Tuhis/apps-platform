@@ -54,7 +54,7 @@ All answered 2026-12-30.
 | D6 | **A change is saved in the database first.** If the worker can't be reached, the creator is told that the secret is saved and the app doesn't have it yet. | The database is the truth (OD1), and D5 brings it to the VM within a minute or so. |
 | D7 | **The set goes to the worker before a deploy.** So a secret can be set before the first deploy, and a rebuild has them from the start. | Today an app has to be deployed once, and possibly fail, before it can have a secret. |
 | D8 | **Today's secrets are adopted with a command**, `/publisher admin secrets-adopt`: the worker seals what it has, and the publisher stores it. The same command settles an app whose VM copy is newer than the database. | Nobody types anything again. The value never leaves the VM unsealed. |
-| D9 | **Each sealed value names its key, and the worker can hold two keys.** To replace a key, the worker opens with the old one and seals with the new one, on the publisher's order. | The publisher can't do it itself (D1). The old sealed values stay until the operator retires the old key, so a failed change loses nothing. |
+| D9 | **Each sealed value names its key, and the worker can hold two keys.** To replace a key, the worker opens with the old one and seals with the new one, on the publisher's order. | The publisher can't do it itself (D1). The old sealed values stay until the operator retires the old key, so a failed change loses nothing. *Added 2026-12-31: a retired key is never used again. The database keeps its ID, and no copy of the publisher saves anything that is sealed for it.* |
 | D10 | **Without the private key, an app that has secrets isn't started**, and the reason is reported. Containers that run stay up. | Starting it without them would look like a bug in the app, and might do worse. |
 | D11 | **The key pair is made with a command of ours, on a machine that the operator trusts**, and only the encrypted form is ever written to a disk. | It must exist before the VM does, and outlive it. There is no other copy (OD3). |
 
@@ -235,7 +235,28 @@ in the VM, and the publisher sends what it has. An app that is deleted loses its
   fault, it restarts a running app without them within about a minute. Otherwise the app
   keeps its old ones until it is started again.
 - The leader sends sets again only for apps that the worker knows. The others get theirs
-  with a deploy (D7) or `rebuild-all`.
+  with a deploy (D7) or `rebuild-all`. *Added 2026-12-31:* or with `secrets-rekey`.
+
+**Replacing the key** (D9), *added 2026-12-31*. The steps are in the
+[README](../README.md#replacing-the-key-for-secrets).
+
+- **The database takes the next revision before the worker is asked** to seal a set for the new
+  key, and notes that in `apps.secrets_resealing`. So if the answer is lost, the worker's set with
+  that revision and another digest is known to have the same values. It isn't taken for a newer one
+  as after a restored backup, `secrets-adopt` isn't needed, and a creator can go on changing
+  secrets: any change has a higher revision. Repeating the command takes what the worker sealed,
+  even if the old key is gone by then.
+- What the worker had already sealed for the new key must come back as it was. The database may have
+  no other copy of it.
+- An app that the worker doesn't know gets its set first, and is then an app without a version there.
+  The alternative was to wait for its first deployment, which may never come.
+- An app that only `secrets-adopt` can settle is left alone and named.
+- **Retiring takes the key's ID**, not "all but the current one". A copy of the publisher that still
+  has the old public key would otherwise take the new key for the one to retire.
+- The worker doesn't say which keys its sets need. But the digest covers them, so a set there with
+  the revision and the digest of the database's needs the same ones. Retiring asks for that from every app
+  that the worker knows, and that the worker can open its set. An app that only the worker knows,
+  and that has secrets, has to be deleted first.
 
 **The key** arrives in a share of its own, `apps-secret-keys`, with one file for each key,
 whatever its name. It is copied to memory like the certificates. It isn't in the certificates' share, because their issuer owns that.

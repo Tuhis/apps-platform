@@ -404,7 +404,8 @@ and `invite-end` of [R3](03-invite-links.md), and the alarms got theirs. What a
 restored backup has left out is settled one by one on **Repairs**; settling a whole app at once
 stays with the command. Without a page are
 `access-init` and making the first operator, as nobody can open these pages before both, and
-`secrets-adopt` until R12 brings it.
+`secrets-adopt` until R12 brings it. *Added 2026-12-31:* the same goes for R12's `secrets-rekey`
+and `secrets-retire`.
 
 ### The switch
 
