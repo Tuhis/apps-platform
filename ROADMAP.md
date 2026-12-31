@@ -21,7 +21,7 @@ change on the private side".
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | ✅ done 2026-12-31, from [`docs/02`](docs/02-app-access.md) |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | ✅ done 2026-12-31, from [`docs/03`](docs/03-invite-links.md) |
 | R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` and `NC8` are built, everyone has them, and the old pages are gone (`NC7`). Checks by hand are left |
-| R5 | [The console for viewers](#r5--the-console-for-viewers) | 🔧 designed 2026-12-31: [`docs/05-shared-with-you.md`](docs/05-shared-with-you.md). `SW1` is built. Left: the look in production |
+| R5 | [The console for viewers](#r5--the-console-for-viewers) | ✅ done 2026-12-31, from [`docs/05`](docs/05-shared-with-you.md) |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | ✅ done 2026-12-31: [`docs/07-resource-limits.md`](docs/07-resource-limits.md) |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | ✅ done 2026-12-30: keep what we have, gVisor in one VM. Compared on paper and in a first look, without the prototypes: [docs/08](docs/08-lightweight-vms.md) |
@@ -29,6 +29,9 @@ change on the private side".
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
 | R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 being built since 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). SK1, the worker, is done, and the code of SK3, the publisher, and of SK5, replacing the key. Today's secrets aren't adopted in production yet |
+| R13 | [Apps say what they are](#r13--apps-say-what-they-are) | 💡 proposed 2026-12-31 |
+| R14 | [Hear of shared apps, and leave them](#r14--hear-of-shared-apps-and-leave-them) | 💡 proposed 2026-12-31 |
+| R15 | [Ask for access](#r15--ask-for-access) | 💡 proposed 2026-12-31 |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -37,13 +40,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R13 — Title
+## R16 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/13-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/16-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -191,8 +194,8 @@ open isn't listed, nor is its name given away: OpenFGA is asked about each.
 
 **Acceptance**: [SW1](docs/05-shared-with-you.md#chunks).
 
-**Status**: 🔧 under way. `SW1` is built. Left: that the pages work in production for a viewer, and
-for a creator with and without apps.
+**Status**: ✅ done 2026-12-31. `SW1` is built, and the owner checked the pages in production.
+What it left out is in R13 to R15.
 
 ## R6 — Agents send feedback
 
@@ -351,3 +354,54 @@ order.
 SK5's code is done: `secrets-rekey` and `secrets-retire`, and the steps in the
 [README](README.md#replacing-the-key-for-secrets). The same test replaces the key while apps
 run. Left of SK5: replacing it once in production, after SK2 and the adoption.
+
+## R13 — Apps say what they are
+
+**Goal**: an app can have a short description and an icon of its own, and people see both
+where the app is listed.
+
+**Why**: R5 shows a name, an icon drawn from it and the author. That doesn't tell what an app
+is for.
+
+**Design**: not designed yet. Both are text and pictures from strangers on everyone's first
+page, and on the pages where secrets are typed. To settle: whether icons are worth that, or
+the description is enough, who writes them (the author in the console, or their agent), how
+a picture is made harmless, and how the operator takes one away.
+
+**Order**: Needs R4 and R5.
+
+**Status**: 💡 proposed 2026-12-31.
+
+## R14 — Hear of shared apps, and leave them
+
+**Goal**: a person notices that an app was shared with them, and can get rid of one that they
+don't want.
+
+**Why**: a shared app shows up in the list without a word, and only its author can take it
+away again.
+
+**Design**: not designed yet. To settle: whether a mark on new apps in the console is
+enough, since the platform sends no email. Whether leaving gives up the access or only hides
+the app: one that is open to everyone can only be hidden. Whether the author hears of it, and
+whether they can add someone again who left.
+
+**Order**: Needs R2 and R5.
+
+**Status**: 💡 proposed 2026-12-31.
+
+## R15 — Ask for access
+
+**Goal**: someone who is refused at an app can ask its author to let them in, and the author
+answers with a tap.
+
+**Why**: today they have to know who the author is and reach them some other way.
+
+**Design**: not designed yet. [docs/02](docs/02-app-access.md#considered-and-rejected)
+rejected it, because whoever asks would learn that the app exists. So first: can it work
+without telling that, or whose the app is? If not, drop this. Then: how an author hears of
+a question, how many one may ask, and how a "no" stays one. A list of apps that one can't
+open isn't part of this: R5 names none of them on purpose.
+
+**Order**: Needs R2 and R5. Shares with R14 the question of how people are told something.
+
+**Status**: 💡 proposed 2026-12-31.

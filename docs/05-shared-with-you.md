@@ -131,8 +131,8 @@ The worker is asked once for a page, for one's own and the shared apps together.
 
 ## Out of scope
 
-- **Descriptions, uploaded icons** (OD1), and categories.
-- **Telling someone that an app was shared with them.** The list has it the next time they look.
-- **Leaving an app** that one is a guest of, or hiding one.
-- **Asking for access**, or a list of apps that one can't open.
+- **Descriptions, uploaded icons** (OD1, now R13), and categories.
+- **Telling someone that an app was shared with them.** The list has it the next time they look. Now R14.
+- **Leaving an app** that one is a guest of, or hiding one. Now R14.
+- **Asking for access** (now R15), or a list of apps that one can't open.
 - **Collections and groups** (R9).
