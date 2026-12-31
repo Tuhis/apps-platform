@@ -1,0 +1,9 @@
+{
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test --test-concurrency=true" },
+  "devDependencies": {
+    "@anthropic-ai/claude-code-linux-x64": "2.1.358",
+    "@opencode/cli-linux-x64": "2.7.0"
+  }
+}

@@ -10,7 +10,8 @@ agents, each behind a shared login, without trusting the code they publish.
 | `cmd/runsc-output` | Starts gVisor for Docker, and limits what a container prints | In use |
 | `publisher/` | The part outside it that decides who may do what | In use |
 | `canary/` | An app that tells the publisher's `canary-probe` what reached it | In use |
-| `plugin/` | The Claude Code plugin: a skill, app templates and the MCP server's address | In use |
+| `plugin/` | The plugin for Claude Code and opencode: a skill, app templates and the MCP server's address | In use |
+| `plugin-test/` | Runs that plugin in a real opencode, against a server and a model that are fakes | In use |
 
 What is planned is in [`ROADMAP.md`](ROADMAP.md), and the design docs are in
 [`docs/`](docs/README.md). The Kubernetes manifests and the first version's design
@@ -513,7 +514,7 @@ from before it used Postgres, unless the database is in use already.
 Settings are environment variables: see `main.go`. The `publisher` workflow
 pushes `ghcr.io/tuhis/apps-publisher`.
 
-## The Claude Code plugin
+## The plugin for agents
 
 For people with an invitation. `.claude-plugin/marketplace.json` makes this repo
 a marketplace with one plugin, `plugin/`:
@@ -523,6 +524,22 @@ claude plugin marketplace add Tuhis/apps-platform
 claude plugin install ioio-vibe@ioio-vibe
 ```
 
+The same folder is a plugin for opencode 2, which doesn't read Claude Code's:
+
+```bash
+opencode plugin add 'github:Tuhis/apps-platform#main::path:plugin'
+opencode mcp auth ioio-vibe
+```
+
+`plugin/opencode.js` registers the server from `.mcp.json` and the same skill. It
+also makes opencode ask before `share_app`, `invite_link` and `delete_app`, every
+time: by itself, opencode runs all tools without asking. The `plugin` workflow
+tests this, and that the plugin is still valid for Claude Code.
+
+```bash
+cd plugin-test && npm ci --ignore-scripts && npm test     # on x86-64 Linux
+```
+
 What an app must do is not in the skill but in the server's instructions
-(`publisher/internal/publisher/instructions.md`), which every client gets. It has
-no version number, so every commit counts as a new version.
+(`publisher/internal/publisher/instructions.md`), which every client gets.
+Both clients take every commit on `main` as a new version of the plugin.

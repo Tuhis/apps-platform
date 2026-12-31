@@ -1,0 +1,39 @@
+# Tests the plugin (plugin/) in a real opencode, and that it is still valid for
+# Claude Code. Nothing here deploys it: both clients read it from main.
+#
+# GitHub's own runners, never self-hosted ones: this repo is public, so anyone
+# can open a pull request that changes what runs here. It has no secrets, since
+# both clients come from npm.
+name: plugin
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [plugin/**, plugin-test/**, .claude-plugin/**, publisher/internal/publisher/mcp.go, .github/workflows/plugin.yml]
+  pull_request:
+    paths: [plugin/**, plugin-test/**, .claude-plugin/**, publisher/internal/publisher/mcp.go, .github/workflows/plugin.yml]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: plugin-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plugin-test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: plugin-test
+      - run: npm test
+        working-directory: plugin-test
