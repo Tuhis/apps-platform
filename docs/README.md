@@ -17,6 +17,7 @@ not here. How things work today is in the main [`README.md`](../README.md).
 | [12-durable-secrets](12-durable-secrets.md) | R12: Secrets that survive the VM |
 | [16-creator-links](16-creator-links.md) | R16: Operators invite creators |
 | [17-faster-builds](17-faster-builds.md) | R17: Faster builds |
+| [18-your-account](18-your-account.md) | R18: Your account |
 
 The first version was designed in the private repo.
 

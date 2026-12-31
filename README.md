@@ -10,6 +10,7 @@ agents, each behind a shared login, without trusting the code they publish.
 | `cmd/runsc-output` | Starts gVisor for Docker, and limits what a container prints | In use |
 | `publisher/` | The part outside it that decides who may do what | In use |
 | `canary/` | An app that tells the publisher's `canary-probe` what reached it | In use |
+| `login-theme/` | The console's look for the login's pages. The private side has a copy, which is what people see | Built |
 | `plugin/` | The plugin for Claude Code and opencode: a skill, app templates and the MCP server's address | In use |
 | `plugin-test/` | Runs that plugin in a real opencode, against a server and a model that are fakes | In use |
 
@@ -408,6 +409,32 @@ and set `WEBKIT=ws://127.0.0.1:3111/`:
 docker run --rm --init --network host mcr.microsoft.com/playwright:v1.66.1-noble \
   npx -y playwright@1.66.1 run-server --port 3111 --host 127.0.0.1
 ```
+
+### Your account
+
+From `/account` people add a passkey or change their password
+([`docs/18`](docs/18-your-account.md)). The login does both on its own pages, and sends them back
+to `/account/done`. It needs a client in the login for that alone, named in `ACCOUNT_CLIENT_ID`:
+public, with PKCE (`S256`), no scopes, and `<PUBLIC_URL>/account/done` as its only address to return
+to. **Don't call it `account`**: Keycloak has one of that name. Without the setting there is no such
+page. Make the client before setting it.
+
+The login's pages have the console's look from `login-theme/ioio-vibe`, a theme for Keycloak: a
+stylesheet and texts, no templates. After a change there, count up the `v=` in its
+`theme.properties`, and copy it to the private side. `messages_en.properties` names the shortest
+password that the login takes, so it changes with that rule.
+
+One test goes the whole way in a browser, through the proxy to the real login and back. With the
+servers and variables [of the other tests](#the-publisher) and the browser tests' `npm ci`:
+
+```bash
+cd publisher
+docker compose -f compose.test.yaml --profile proxy up -d --wait
+TEST_LOGIN_BROWSER=1 go test -run TestTheLoginInABrowser -v ./internal/publisher
+```
+
+After Keycloak was started anew, restart `proxy` too: it keeps the keys. `E2E_PICTURES=<folder>`
+keeps a picture of each of the login's pages.
 
 ### Invite links
 

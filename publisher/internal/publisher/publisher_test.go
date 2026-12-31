@@ -659,7 +659,7 @@ func setupWith(t *testing.T, s *accesstest.Server) *env {
 	ws.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
 	ws.StartTLS()
 	t.Cleanup(ws.Close)
-	e := &env{t: t, logged: &logged{}, worker: f, cfg: Config{Name: "my-apps", PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", Scope: "publish",
+	e := &env{t: t, logged: &logged{}, worker: f, cfg: Config{Name: "my-apps", PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", AccountClient: "account-actions", Scope: "publish",
 		AppsDomain: "apps.example.com", DataDir: dir, WorkerURL: strings.Replace(ws.URL, "127.0.0.1", "localhost", 1),
 		DatabaseURL: testDB(t), NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
 		WorkerCert: dir + "/client.crt", WorkerKey: dir + "/client.key", WorkerCA: dir + "/ca.crt"}}
