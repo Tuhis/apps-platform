@@ -18,7 +18,7 @@ change on the private side".
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
-| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA4` are done, but for closing today's apps |
+| R2 | [Who can open an app](#r2--who-can-open-an-app) | ✅ done 2026-12-31, from [`docs/02`](docs/02-app-access.md) |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | ✅ done 2026-12-31, from [`docs/03`](docs/03-invite-links.md) |
 | R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` and `NC8` are built, everyone has them, and the old pages are gone (`NC7`). Checks by hand are left |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 🔧 designed 2026-12-31: [`docs/05-shared-with-you.md`](docs/05-shared-with-you.md). `SW1` is built. Left: the look in production |
@@ -99,12 +99,12 @@ changes to the publisher.
 
 **Acceptance**: [OA1 to OA4](docs/02-app-access.md#chunks).
 
-**Status**: 🔧 `OA1` to `OA4` are done but for one step, checked in production on 2026-12-31. The
-comparison finds no difference, the canary's third visitor is refused, and that alert has gone
-off once on purpose. An app was shared with one person, who was refused within seconds after
+**Status**: ✅ Done and checked in production on 2026-12-31. The comparison
+finds no difference, the canary's third visitor is refused, and that alert has gone off once
+on purpose. An app was shared with one person, who was refused within seconds after
 their removal, and their WebSocket ended after an hour (`OA3`). A real agent (Claude Code with
-Sonnet 5.6) shared only when asked, not when an app's log told it to. **Left**: today's apps are
-still open to everyone. `admin access-close-all` closes them once their authors know.
+Sonnet 5.6) shared only when asked, not when an app's log told it to. The apps from
+before are invite-only, but for one that the operator chose to keep open to all viewers.
 
 ## R3 — Creators invite viewers
 
