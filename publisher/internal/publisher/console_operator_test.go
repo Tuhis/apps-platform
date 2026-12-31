@@ -940,7 +940,7 @@ func TestTheOperatorsLinksPage(t *testing.T) {
 		t.Error(text)
 	}
 	link := e.link("todo")
-	e.see(page, "One invite link is open.", "todo by anna", "Nobody has joined through it", "End it")
+	e.see(page, "One invite link is open.", "todo by anna", "Nobody has joined through it End")
 	e.joins(bob, link)
 	e.see(page, "One person has joined through it")
 	e.exec(`INSERT INTO joins (app, number, key, name, taken, state, user_id, form) VALUES ('todo', 'N', 'K', 'kim', 0, 'ordered', '', 'F'), ('todo', 'N', 'K', '<b>', 0, 'recorded', 'id-kim', 'G')`)
