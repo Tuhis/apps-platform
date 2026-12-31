@@ -8,6 +8,7 @@ type Apps struct {
 	Tiles    []Tile
 	More     bool        // one may create another
 	Shared   *Shared     // or nothing
+	Invites  *InvitesRow // or nothing
 	Facts    []string    // at the end
 	Together []SharedBar // or
 	Unknown  Words       // why there is none, and
@@ -48,7 +49,8 @@ func (*Apps) template() string { return "apps" }
 // see instead of a list.
 type Connect struct {
 	Frame
-	Shared *Shared // or nothing
+	Shared  *Shared     // or nothing
+	Invites *InvitesRow // or nothing
 }
 
 func (*Connect) template() string { return "connect" }

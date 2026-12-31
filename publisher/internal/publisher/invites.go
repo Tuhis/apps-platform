@@ -306,6 +306,8 @@ func (p *Publisher) invitePages(handle func(pattern string, f func(rw http.Respo
 func (p *Publisher) inviteRoutes(handle func(pattern string, f func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error)) {
 	handle("GET /invites", p.adminInvites)
 	handle("GET /creator-links", p.adminCreatorLinks)
+	handle("GET /creator-invites", p.adminCreatorInvites)
+	handle("POST /creator-invites/{user}/{n}", p.adminSetInvites)
 	handle("POST /creator-link-end/{link}", func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
 		err := p.endCreatorLink(ctx, operator, r.PathValue("link"))
 		if err == nil {

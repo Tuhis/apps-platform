@@ -390,6 +390,25 @@ END $$;
 CREATE TRIGGER creator_links_end AFTER INSERT ON audit FOR EACH ROW
 	WHEN (NEW.event = 'operator.changed' AND split_part(NEW.detail, ' ', 2) = 'off'
 		OR NEW.event = 'role.changed' AND split_part(NEW.detail, ' ', 2) <> 'creator') EXECUTE FUNCTION creator_links_end();
+`, `
+-- Creators invite creators, see creator_invites.go: how many people someone may
+-- still invite, and whether a link is from such an invite.
+ALTER TABLE users ADD COLUMN invites integer NOT NULL DEFAULT 0 CHECK (invites >= 0);
+ALTER TABLE creator_links ADD COLUMN by_invite boolean NOT NULL DEFAULT false;
+
+-- An invite is a creator's, so it ends with that role and not with the operator's
+-- rights. And whoever used one takes nothing from the inviter.
+CREATE OR REPLACE FUNCTION creator_links_end() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	UPDATE creator_links SET ended = unixepoch() WHERE ended IS NULL AND (
+		NEW.event = 'operator.changed' AND NOT by_invite AND maker = split_part(NEW.detail, ' ', 1) OR
+		NEW.event = 'role.changed' AND by_invite AND maker = split_part(NEW.detail, ' ', 1) OR
+		NEW.event = 'role.changed' AND NOT by_invite AND id IN (SELECT link FROM creator_joins WHERE user_id = split_part(NEW.detail, ' ', 1)));
+	IF NEW.event = 'role.changed' THEN
+		UPDATE users SET invites = 0 WHERE id = split_part(NEW.detail, ' ', 1) AND invites > 0;
+	END IF;
+	RETURN NULL;
+END $$;
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

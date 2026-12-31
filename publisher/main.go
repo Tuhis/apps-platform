@@ -141,6 +141,10 @@ func command(args []string) (method, path string) {
 		method, path = http.MethodGet, "/creator-links"
 	case len(args) == 3 && args[0] == "admin" && args[1] == "creator-link-end":
 		path = "/creator-link-end/" + url.PathEscape(args[2])
+	case len(args) == 2 && args[0] == "admin" && args[1] == "creator-invites":
+		method, path = http.MethodGet, "/creator-invites"
+	case len(args) == 4 && args[0] == "admin" && args[1] == "creator-invites":
+		path = "/creator-invites/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
 	case len(args) == 3 && args[0] == "admin" && args[1] == "access":
 		method, path = http.MethodGet, "/access/"+url.PathEscape(args[2])
 	case (len(args) == 4 || len(args) == 5) && args[0] == "admin" && (args[1] == "access" || args[1] == "access-compare"):
@@ -163,6 +167,7 @@ func admin(args []string) error {
 		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | secrets-adopt | secrets-rekey | secrets-retire <key ID> | users | role <username or ID> creator|viewer|none | operator <username or ID> on|off | access-init | feedback | feedback-delete <note> |\n" +
 			"  access <app> [everyone | invited | add <who> | remove <who>] | access-compare [give <app> [<who>] | drop <app> [<who>]] | access-ask-all | access-close-all |\n" +
 			"  invites | invite-end <app> | creator-links | creator-link-end <link> |\n" +
+			"  creator-invites [<username or ID> <number>] |\n" +
 			"  alarms | alarm-ack <alarm> | alarm-test |\n" +
 			"  limits <app> [default | memory=<MB> cpu=<thousandths of a core> data=<MB>] |\n" +
 			"  limits --user <username or ID> [default | memory=<MB> disk=<MB>]")

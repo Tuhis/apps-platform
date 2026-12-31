@@ -91,6 +91,10 @@ func init() {
 
 	add("connect", &console.Connect{Frame: frame("Your agent", "agent")})
 	add("connect-first-visit", &console.Connect{Frame: list})
+	invite := &console.InvitesRow{Title: "Invite a friend", Text: "You can invite 2 more", Do: "Invite"}
+	add("apps-invites", &console.Apps{Frame: list, Say: say("All four apps are running."), Tiles: running, More: true, Shared: some, Invites: invite, Together: together("", "")})
+	add("apps-invites-used", &console.Apps{Frame: list, Say: say("Both apps are running."), Tiles: running[:2], More: true, Invites: &console.InvitesRow{Title: "Your invites", Text: "None left. 2 friends joined", Do: "See"}})
+	add("connect-invites", &console.Connect{Frame: list, Invites: invite})
 	add("connect-shared", &console.Connect{Frame: list, Shared: some})
 	add("connect-shared-many", &console.Connect{Frame: list, Shared: &console.Shared{Tiles: many, Note: "The app server doesn’t answer right now. The apps may be away too. Nothing is lost, and there is nothing you need to do."}})
 }

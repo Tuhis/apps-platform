@@ -68,12 +68,14 @@ func (*OperatorOne) template() string { return "operator-app" }
 
 // OperatorWho is a person. The ID tells people with the same name apart.
 type OperatorWho struct {
-	Name     string // empty for someone who never visited
-	ID       string
-	Role     string // "Creator", "Viewer" or "No role"
-	Operator bool
-	First    Time // zero for never
-	Apps     string
+	Name      string // empty for someone who never visited
+	ID        string
+	Role      string // "Creator", "Viewer" or "No role"
+	Operator  bool
+	First     Time // zero for never
+	Apps      string
+	Invites   int    // how many people they may still invite
+	InvitedBy string // the name of whose link made them a creator, or empty
 }
 
 // Initial is for the round picture.
@@ -112,10 +114,20 @@ func (*OperatorPeople) template() string { return "operator-people" }
 // OperatorPerson is one person.
 type OperatorPerson struct {
 	OperatorFrame
-	Who    OperatorWho
-	Limits []OperatorLimit // nil for someone who never visited
-	Why    Words
-	Apps   []OperatorApp
+	Who     OperatorWho
+	Limits  []OperatorLimit // nil for someone who never visited
+	Why     Words
+	Apps    []OperatorApp
+	Invites *OperatorInvites // or nothing
+	By      *OperatorWho     // whose link made them a creator, or nobody's
+}
+
+// OperatorInvites is whom someone may still invite, and whom they did.
+type OperatorInvites struct {
+	Left   int
+	Open   string // how many links are, in our words
+	Came   []Phrase
+	Change bool // they are a creator
 }
 
 func (*OperatorPerson) template() string { return "operator-person" }
