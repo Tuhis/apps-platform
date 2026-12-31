@@ -72,8 +72,10 @@ jobs:
           package-manager-cache: false
       - run: npm ci --ignore-scripts
         working-directory: publisher/browser
+      # It takes a minute. Once it hung, and held up a deployment for 20.
       - run: npx playwright install --with-deps chromium webkit
         working-directory: publisher/browser
+        timeout-minutes: 6
       - run: npx playwright test
         working-directory: publisher/browser
       # With a picture of every page, for whoever reviews a change.
