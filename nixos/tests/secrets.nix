@@ -188,11 +188,12 @@ in
           return inside(app, "echo \"<$API_KEY>\"").strip() == f"<{value}>"
 
       def patterns(value):
-          """For grep: a value as it is, in base64, and in hex, as a dump has bytes."""
+          """For grep: a value as it is, in base64, and in hex, as a dump or the audit log has bytes.
+          Backwards on the command line, as the VM's journal has the arguments of every program."""
           raw = value if isinstance(value, bytes) else value.encode()
           whole = raw[: len(raw) // 3 * 3]  # the rest depends on what follows
-          forms = [base64.b64encode(whole).decode(), raw.hex()] + ([value] if isinstance(value, str) else [])
-          return " ".join("-e " + shlex.quote(f) for f in forms)
+          forms = [base64.b64encode(whole).decode(), raw.hex(), raw.hex().upper()] + ([value] if isinstance(value, str) else [])
+          return "-f <(printf '%s\\n' " + " ".join(shlex.quote(f[::-1]) for f in forms) + " | rev)"
 
       DUMP = "runuser -u postgres -- pg_dump publisher"
 
@@ -215,7 +216,9 @@ in
       def files(value):
           """The VM's files that have a value. Docker keeps a container's environment (OD4), so its own count as one."""
           found = vm.succeed(f"grep -rlaF {patterns(value)} /appdata /data /etc /run /var 2>/dev/null || true").split()
-          return {"docker" if re.match("/(data|run|var/lib)/(docker|containerd)/", f) else f for f in found}
+          there = {"docker" if re.match("/(data|run|var/lib)/(docker|containerd)/", f) else f for f in found}
+          print(f"{there or 'no file'} has it")
+          return there
 
       def saved():
           """How many secrets the database has of each app."""
