@@ -3,6 +3,7 @@ package publisher
 import (
 	"crypto/rand"
 	"fmt"
+	"net/http/httptest"
 	"net/url"
 	"regexp"
 	"slices"
@@ -468,4 +469,41 @@ func TestTheSameCreatorFormAtOnce(t *testing.T) {
 	}
 	e.becomes(dave, link)
 	e.wantCreatorStates("zoe done", "dave done")
+}
+
+// What the command says about links is true, and a failure is one for a script.
+func TestAFailedRoleSaysWhatEnded(t *testing.T) {
+	e, s, _ := invitingCreators(t)
+	link := e.creatorLink(5)
+	e.becomes(dave, link)
+	e.joins(dave, e.link("todo"))
+	none := func() (int, string) {
+		rw := httptest.NewRecorder()
+		e.p.AdminHandler().ServeHTTP(rw, httptest.NewRequest("POST", "/role/dave/none", nil))
+		return rw.Code, rw.Body.String()
+	}
+	unlock, err := e.p.roleLock(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	status, text := none()
+	unlock()
+	if status != 400 || !strings.Contains(text, "under way") || strings.Contains(text, "ended") {
+		t.Fatal(status, text)
+	}
+	if status, text := e.browse(as{}, "GET", link, nil, nil); status != 200 {
+		t.Fatal(status, text)
+	}
+
+	// Recorded, but OpenFGA doesn't take it: the links have ended.
+	noWrites(s)
+	status, text = none()
+	writes(s)
+	if status != 400 || !strings.Contains(text, "may not have become none") || !strings.Contains(text, "became a creator has ended") || !strings.Contains(text, "links of these apps have ended") {
+		t.Fatal(status, text)
+	}
+	e.refuses(link, "zoe", errLink)
+	if status, text := none(); status != 200 || strings.Contains(text, "ended") {
+		t.Fatal(status, text)
+	}
 }
