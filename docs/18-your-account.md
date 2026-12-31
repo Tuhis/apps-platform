@@ -204,6 +204,10 @@ simulated authenticator. The account is deleted again.
 
 The owner then tried it too, and it works.
 
+`YA3` was checked the same day with release 1.3.0, in the same way: the list shows the new passkey with its
+name, also when loaded again. "Keep it" leaves it, "Remove it" removes it, and the login then refuses it.
+Neither the publisher's nor the registrar's log has a code or a token.
+
 ## Out of scope
 
 - **Renaming a passkey.** Remove it and add it again.
