@@ -112,6 +112,23 @@ machine, two runs each:
 
 The very first build after the image was loaded took 17 s.
 
+### In production
+
+Measured 2026-12-31, one deployment each, on a quiet platform. From the call of `deploy` until
+the app was live, with up to a second of overhead from measuring:
+
+| Deployment | Until live | The build's steps |
+|---|---|---|
+| `static`, as it is | 6.6 s | 2.1 s |
+| `static`, a page changed, twice | 7.6 and 8.6 s | 2.0 and 2.2 s |
+| `go`, as it is | 10.6 s | 3.2 s |
+| `go`, its code changed | 8.7 s | 3.4 s |
+| `go`, a package added that it didn't have | 9.7 s | 3.6 s |
+
+The prepared image was used in all six. The other 4 to 7 s go into what is around the steps, such
+as starting the sandbox, loading the image and starting the app. The logs don't say how much
+each takes.
+
 ## Chunks
 
 | Chunk | What | Accepted when |
