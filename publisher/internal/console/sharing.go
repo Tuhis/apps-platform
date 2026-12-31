@@ -20,6 +20,7 @@ type SharingForms struct {
 	Everyone bool   // can open it, and else its author and the guests
 	Guests   []Guest
 	CanAdd   []Guest
+	Find     string // what one looks for among them, if the script didn’t do it
 	Most     bool   // it has as many guests as it can
 	NotYet   string // whether that isn't in force, in our words
 }
@@ -27,7 +28,8 @@ type SharingForms struct {
 // Guest is someone whom the author let in, or could.
 type Guest struct {
 	ID    string
-	Name  string // tells them apart from others here
+	Full  string // first and last name, which they choose. Empty if we don’t know it
+	Name  string // the username. Tells them apart from others here
 	Shown string // the ID, for who needs it
 	Notes []string
 }

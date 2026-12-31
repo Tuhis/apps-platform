@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -338,7 +339,7 @@ func (p *Publisher) sharingForms(ctx context.Context, s *Shared, to string) (con
 		return f, err
 	}
 	for _, g := range s.Guests {
-		one := console.Guest{ID: g.ID, Name: apart(g.Called(), time.Unix(g.seen, 0))}
+		one := console.Guest{ID: g.ID, Full: g.full, Name: apart(g.Called(), time.Unix(g.seen, 0))}
 		if at, ok := joined[g.ID]; ok {
 			one.Notes = []string{console.JoinedAt(at)}
 		}
@@ -346,11 +347,28 @@ func (p *Publisher) sharingForms(ctx context.Context, s *Shared, to string) (con
 	}
 	for _, c := range can {
 		if c.id != s.Owner && !slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id }) {
-			f.CanAdd = append(f.CanAdd, console.Guest{ID: c.id, Name: apart(c.name, c.firstSeen)})
+			f.CanAdd = append(f.CanAdd, console.Guest{ID: c.id, Full: c.full, Name: apart(c.name, c.firstSeen)})
 		}
 	}
+	// As they are shown.
+	inOrder := func(a, b console.Guest) int {
+		return cmp.Or(cmp.Compare(strings.ToLower(cmp.Or(a.Full, a.Name)), strings.ToLower(cmp.Or(b.Full, b.Name))), cmp.Compare(a.Name, b.Name), cmp.Compare(a.ID, b.ID))
+	}
+	slices.SortFunc(f.Guests, inOrder)
+	slices.SortFunc(f.CanAdd, inOrder)
 	return f, nil
 }
+
+// lookedFor is what one typed to find someone, where no script does it.
+func lookedFor(r *http.Request) string {
+	find := clean(r.URL.Query().Get("find"))
+	if len(find) > maxLookedFor {
+		return ""
+	}
+	return find
+}
+
+const maxLookedFor = 400 // the field takes 100 letters
 
 func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error)) {
 	handle("GET /apps/{app}/sharing", func(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -370,6 +388,7 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 		if pg.SharingForms, err = p.sharingForms(r.Context(), s, sharingPath(app)); err != nil {
 			return err
 		}
+		pg.Find = lookedFor(r)
 		if pg.Frame, err = p.frame(r.Context(), u, "Who can open "+app, "apps"); err != nil {
 			return err
 		}

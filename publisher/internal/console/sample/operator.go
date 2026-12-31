@@ -127,8 +127,8 @@ func init() {
 	settle.Lines, settle.Facts = [][]console.Phrase{text("The record says that they can open it. Choose this if the record is right, and OpenFGA has lost it.")}, facts(notified)
 	add("operator-let-in", &settle)
 
-	guests := []console.Guest{{ID: robin.ID, Name: "robin", Shown: robin.ID}, {ID: never.ID, Name: never.ID, Notes: []string{"Never been here", "No role, so they can’t open it"}}}
-	share := console.SharingForms{App: "bird-count", To: "/operator/apps/bird-count/access", Author: "sam", Guests: guests, CanAdd: []console.Guest{{ID: toni.ID, Name: "toni", Shown: toni.ID}}}
+	guests := []console.Guest{{ID: robin.ID, Full: "Robin Aalto", Name: "robin", Shown: robin.ID}, {ID: never.ID, Name: never.ID, Notes: []string{"Never been here", "No role, so they can’t open it"}}}
+	share := console.SharingForms{App: "bird-count", To: "/operator/apps/bird-count/access", Author: "sam", Guests: guests, CanAdd: []console.Guest{{ID: sam.ID, Full: "Sam Mäkelä", Name: "smakela", Shown: sam.ID}, {ID: toni.ID, Full: "Toni Berg", Name: "toni", Shown: toni.ID}}}
 	add("operator-sharing", &console.OperatorSharing{Link: true, OperatorFrame: operates("who can open bird-count", "apps"), SharingForms: share})
 	everyone := share
 	everyone.Everyone, everyone.NotYet = true, "Not let in until you decide on Repairs who is right: robin."
@@ -174,7 +174,7 @@ func init() {
 	add("awful-operator-role", &awfulRole)
 	add("awful-operator-links", &console.OperatorLinks{OperatorFrame: operates("invite links", "apps"), Say: console.Say{Text: text("One invite link is open.")}, Links: []console.OperatorLink{{App: "a-name-that-is-as-long-as-one-can-be-1234", By: awful, Made: morning, Joined: "Nobody has joined through it"}},
 		Joins: []console.OperatorJoin{{App: "a-name-that-is-as-long-as-one-can-be-1234", Name: Awful, ID: awful.ID, Since: morning, Text: "Waits for the role"}}})
-	bad := []console.Guest{{ID: awful.ID, Name: Awful, Shown: awful.ID, Notes: []string{Awful}}}
+	bad := []console.Guest{{ID: awful.ID, Full: Awful, Name: Awful, Shown: awful.ID, Notes: []string{Awful}}}
 	add("awful-operator-sharing", &console.OperatorSharing{OperatorFrame: operates("app", "apps"), SharingForms: console.SharingForms{App: "a-name-that-is-as-long-as-one-can-be-1234", To: "/operator/apps/x/access", Author: Awful, Guests: bad, CanAdd: bad, NotYet: Awful}})
 	add("awful-operator-repairs", &console.OperatorRepairs{OperatorFrame: operates("repairs", "repairs"), Say: console.Say{Text: text("Who may do what differs from the record in two places.")},
 		Access: []console.OperatorAccess{{App: "a-name-that-is-as-long-as-one-can-be-1234", Whom: "Guest", Who: &awful, Give: "/x", Drop: "/y"}}, People: []console.OperatorPersonDiffers{{Who: awful, Text: "Role in OpenFGA: creator. Set last: viewer."}}})

@@ -269,7 +269,7 @@ func TestListWithoutTheAppServer(t *testing.T) {
 func TestListByRole(t *testing.T) {
 	e, _ := enforced(t)
 	e.publish(anna, "todo")
-	const none, may, seen = "Nothing is shared with you yet.", "ask the operator to make you a creator", "Whoever publishes here can see your username"
+	const none, may, seen = "Nothing is shared with you yet.", "ask the operator to make you a creator", "Whoever publishes here can see your name and username"
 	for _, path := range []string{"/", "/connect"} {
 		status, text := e.browse(bob, "GET", path, nil, nil)
 		if status != 200 {

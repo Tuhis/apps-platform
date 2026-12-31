@@ -63,6 +63,11 @@ func TestANewAppIsItsAuthorsOnly(t *testing.T) {
 	e.same()
 }
 
+// canAdd is how the page offers someone whose full name isn't known.
+func canAdd(id, name string) string {
+	return `<label><input type="radio" name="who" value="` + id + `" required><span><bdi class="name">` + name + `</bdi></span></label>`
+}
+
 func TestSharingInTheConsole(t *testing.T) {
 	e := sharers(t)
 	e.publish(anna, "todo")
@@ -71,7 +76,7 @@ func TestSharingInTheConsole(t *testing.T) {
 		return e.page("/apps/todo/sharing")
 	}
 	text := page()
-	wantText(t, text, "Only you</h2>", `<option value="id-bob">bob</option>`, `<option value="id-carl">carl</option>`, `<option value="id-erin">erin</option>`)
+	wantText(t, text, "Only you</h2>", canAdd("id-bob", "bob"), canAdd("id-carl", "carl"), canAdd("id-erin", "erin"))
 	for _, not := range []string{"dave", `value="id-anna"`, "not in force", "Make it invite-only"} {
 		if strings.Contains(text, not) {
 			t.Fatal(not, text)
@@ -79,7 +84,7 @@ func TestSharingInTheConsole(t *testing.T) {
 	}
 	e.posted(anna, "todo", "change", "add", "who", bob.id)
 	e.wantIn("todo", anna, bob)
-	if text = page(); strings.Contains(text, `<option value="id-bob">`) || !strings.Contains(text, `<bdi class="name">bob</bdi>`) || !strings.Contains(text, "You and the guests</h2>") {
+	if text = page(); strings.Contains(text, canAdd("id-bob", "bob")) || !strings.Contains(text, `<bdi class="name">bob</bdi>`) || !strings.Contains(text, "You and the guests</h2>") {
 		t.Fatal(text)
 	}
 	// Opening it to everyone takes a second page, which says what that means.
@@ -566,7 +571,7 @@ func TestGuestsWithOneNameInTheConsole(t *testing.T) {
 	e.posted(anna, "todo", "change", "add", "who", "id-twin2")
 	e.refused(anna, "restrict_app", args{"app": "todo", "person": "twin"}, "tell them apart in the console: https://console.example.com/apps/todo/sharing")
 	text := e.page("/apps/todo/sharing")
-	wantText(t, text, `<bdi class="name">bob</bdi>`, `<bdi class="name">twin, here since 1970-01-02 00:00 UTC</bdi>`, `<bdi class="name">twin, here since 1970-01-03 00:00 UTC</bdi>`, `<option value="id-twin3">twin, here since 1970-01-04 00:00 UTC</option>`)
+	wantText(t, text, `<bdi class="name">bob</bdi>`, `<bdi class="name">twin, here since 1970-01-02 00:00 UTC</bdi>`, `<bdi class="name">twin, here since 1970-01-03 00:00 UTC</bdi>`, canAdd("id-twin3", "twin, here since 1970-01-04 00:00 UTC"))
 	e.posted(anna, "todo", "change", "remove", "who", "id-twin2")
 	if s, err := e.p.Shared(t.Context(), User{ID: anna.id}, "todo"); err != nil || len(s.Guests) != 2 || s.Guests[1].ID != "id-twin1" {
 		t.Fatal(s, err)
@@ -671,4 +676,75 @@ func TestNotInForceHidesNobodyWhoIsLeftOut(t *testing.T) {
 		}
 		wantText(t, got, c.says...)
 	}
+}
+
+// visits is someone who opens the console, with what the proxy sets.
+func (e *env) visits(a as, path string, names ...string) string {
+	e.t.Helper()
+	r := httptest.NewRequest("GET", path, nil)
+	r.Header.Set("X-Apps-User-Id", a.id)
+	r.Header.Set("X-Apps-User", a.name)
+	for i, h := range []string{"X-Apps-First-Name", "X-Apps-Last-Name"} {
+		if i < len(names) && names[i] != "" {
+			r.Header.Set(h, names[i])
+		}
+	}
+	rw := httptest.NewRecorder()
+	e.p.console().ServeHTTP(rw, r)
+	if rw.Code != http.StatusOK {
+		e.t.Fatal(rw.Code, rw.Body)
+	}
+	return rw.Body.String()
+}
+
+func TestGuestsAreShownByTheirFullName(t *testing.T) {
+	e := sharers(t)
+	e.publish(anna, "todo")
+	const page = "/apps/todo/sharing"
+	full := func(id string) (name string) {
+		t.Helper()
+		if err := e.p.db.QueryRowContext(t.Context(), `SELECT full_name FROM users WHERE id = $1`, id).Scan(&name); err != nil {
+			t.Fatal(err)
+		}
+		return name
+	}
+	e.visits(bob, "/", "Päivi", "Mäkinen")
+	e.visits(carl, "/", "Carl")
+	text := e.page(page)
+	wantText(t, text, `<bdi class="name">Päivi Mäkinen</bdi> (<bdi class="name">bob</bdi>)</span>`, `<bdi class="name">Carl</bdi> (<bdi class="name">carl</bdi>)</span>`, canAdd("id-erin", "erin"))
+
+	// Without the script, the server searches.
+	found := func(find string) string { return e.page(page + "?find=" + url.QueryEscape(find)) }
+	text = found("mak bo")
+	wantText(t, text, `<bdi class="name">Päivi <mark>Mäk</mark>inen</bdi> (<bdi class="name"><mark>bo</mark>b</bdi>)`, `value="mak bo"`, "1 person matches.",
+		`<label hidden><input type="radio" name="who" value="id-carl"`, `<label hidden><input type="radio" name="who" value="id-erin"`)
+	wantText(t, found(`"><script>`), "Nobody matches.", "<fieldset hidden>", `value="&#34;&gt;&lt;script&gt;"`)
+	if text := found(strings.Repeat("x", 500)); strings.Contains(text, "xxx") || strings.Contains(text, "Nobody matches") {
+		t.Fatal(text)
+	}
+
+	// The guest has it too, but an agent only gets the username (docs/02, D14).
+	e.posted(anna, "todo", "change", "add", "who", bob.id, "find", "mak")
+	e.wantIn("todo", anna, bob)
+	wantText(t, e.page(page), `aria-label="Remove Päivi Mäkinen bob"`)
+	if text := e.must(anna, "list_apps", nil); strings.Contains(text, "kinen") || !strings.Contains(text, "bob") {
+		t.Fatal(text)
+	}
+	// An agent's login doesn't bring the names, and doesn't take them away.
+	e.visits(anna, "/", "Anna", "Virtanen")
+	e.must(anna, "list_apps", nil)
+	if got := full(anna.id); got != "Anna Virtanen" {
+		t.Fatal(got)
+	}
+
+	// It follows the login, and is only text.
+	for _, c := range []struct{ first, last, want string }{
+		{"Bob", "Berg", "Bob Berg"}, {" Bob \t", "\u202eBerg", "Bob Berg"}, {strings.Repeat("x", 101), "Berg", "Berg"}, {"<b>Bob", "", "<b>Bob"}, {"", "", ""},
+	} {
+		if e.visits(bob, "/", c.first, c.last); full(bob.id) != c.want {
+			t.Fatalf("%q, not %q", full(bob.id), c.want)
+		}
+	}
+	e.visits(bob, "/", "<b>Bob")
+	wantText(t, e.page(page), `<bdi class="name">&lt;b&gt;Bob</bdi> (<bdi class="name">bob</bdi>)`)
 }

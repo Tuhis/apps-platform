@@ -325,6 +325,10 @@ CREATE TRIGGER apps_invites AFTER UPDATE ON apps FOR EACH ROW
 ALTER TABLE apps ADD COLUMN secrets_resealing bigint NOT NULL DEFAULT 0;
 -- Nothing may be sealed for these any more.
 CREATE TABLE retired_keys (id text PRIMARY KEY, retired bigint NOT NULL);
+`, `
+-- First and last name as the login has them, for authors who add guests. ''
+-- until the person has opened the console with them.
+ALTER TABLE users ADD COLUMN full_name text NOT NULL DEFAULT '';
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

@@ -41,6 +41,7 @@ type sharing struct {
 
 type guest struct {
 	ID, Name string // no name if they never visited
+	full     string // first and last name, if we know it. Only for the console
 	since    int64
 	seen     int64 // when they first visited
 }
@@ -69,7 +70,7 @@ type rowsQuerier interface {
 // included. It is one query, so that what it returns was true at one time.
 func getSharing(ctx context.Context, q rowsQuerier, app string) (map[string]*sharing, error) {
 	rows, err := q.QueryContext(ctx, `SELECT apps.name, owner, everyone, deleted IS NOT NULL, access_rev, owner_rev, everyone_rev,
-			coalesce(user_id, ''), coalesce(users.name, ''), coalesce(rev, 0), coalesce(first_seen, 0)
+			coalesce(user_id, ''), coalesce(users.name, ''), coalesce(rev, 0), coalesce(first_seen, 0), coalesce(full_name, '')
 		FROM apps LEFT JOIN guests ON app = apps.name LEFT JOIN users ON users.id = user_id
 		WHERE $1 = '' OR apps.name = $1 ORDER BY apps.name, users.name, user_id`, app)
 	if err != nil {
@@ -80,7 +81,7 @@ func getSharing(ctx context.Context, q rowsQuerier, app string) (map[string]*sha
 	for rows.Next() {
 		var s sharing
 		var g guest
-		if err := rows.Scan(&s.App, &s.Owner, &s.Everyone, &s.Deleted, &s.revision, &s.ownerSince, &s.sharedSince, &g.ID, &g.Name, &g.since, &g.seen); err != nil {
+		if err := rows.Scan(&s.App, &s.Owner, &s.Everyone, &s.Deleted, &s.revision, &s.ownerSince, &s.sharedSince, &g.ID, &g.Name, &g.since, &g.seen, &g.full); err != nil {
 			return nil, err
 		}
 		if all[s.App] == nil {

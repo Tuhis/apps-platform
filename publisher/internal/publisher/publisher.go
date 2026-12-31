@@ -259,6 +259,13 @@ func (p *Publisher) Seen(ctx context.Context, u User) error {
 	})
 }
 
+// Called notes someone's first and last name, as the login gives them to the
+// console. Only the console says so: agents' logins don't bring them.
+func (p *Publisher) Called(ctx context.Context, u User, full string) error {
+	_, err := p.db.ExecContext(ctx, `UPDATE users SET full_name = $1 WHERE id = $2 AND full_name <> $1`, full, u.ID)
+	return err
+}
+
 func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 	if !appRE.MatchString(name) {
 		return refuse("bad app name: 3 to 40 of a-z, 0-9 and -, starting with a letter and not ending with -")

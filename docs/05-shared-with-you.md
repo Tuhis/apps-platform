@@ -104,7 +104,7 @@ The sentence of a viewer who has no apps from before, the first that applies:
 | The app server doesn't answer | Yellow: "The app server doesn't answer right now." The apps may be away too |
 | Else | "Three apps are shared with you." |
 
-Below the apps it says how to become a creator, and that creators can see one's username.
+Below the apps it says how to become a creator, and that creators can see one's name and username.
 That was above, where it would now push the apps off a phone's screen.
 
 For everyone else the sentence stays about their own apps. "Shared with you" is left out if

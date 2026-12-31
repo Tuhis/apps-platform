@@ -679,7 +679,7 @@ func TestAnOperatorChangesWhoCanOpenAnApp(t *testing.T) {
 	e.publish(anna, "todo")
 	const path = "/operator/apps/todo/access"
 	e.see("/operator/apps/todo", "Who can open it Only its author.")
-	if text := e.see(path, "anna made it and always gets in.", "None yet.", "carl (id-carl)"); strings.Contains(text, "dave") {
+	if text := e.see(path, "anna made it and always gets in.", "None yet.", "carl id-carl Add"); strings.Contains(text, "dave") {
 		t.Error("someone without a role can be added", text)
 	}
 	send := func(change string, who as) {

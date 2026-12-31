@@ -134,3 +134,67 @@ for (const chart of document.querySelectorAll('svg[data-chart]')) {
     read(to);
   });
 }
+
+// 5. Finding whom to add while one types. The server does the same after a tap
+// on Search (find.go), so that a change here needs one there.
+function folded(text) {
+  const letters = [], from = [];
+  [...text].forEach((c, at) => {
+    for (const f of c.toLowerCase().normalize('NFD').replace(/\p{M}/gu, '')) { letters.push(f); from.push(at); }
+  });
+  return { letters, from };
+}
+const has = ({ letters }, word, i) => word.every((c, j) => letters[i + j] === c);
+
+for (const picker of document.querySelectorAll('.picker')) {
+  const field = picker.querySelector('[type=search]');
+  const said = picker.querySelector('[role=status]');
+  const list = picker.querySelector('fieldset');
+  const people = [...list.querySelectorAll('label')].map((row) => ({
+    row, radio: row.querySelector('input'),
+    names: [...row.querySelectorAll('span > bdi')].map((e) => ({ e, text: e.textContent, ...folded(e.textContent) })),
+  }));
+  picker.querySelector('[formmethod]').remove();
+
+  const mark = (name, words) => {
+    const hit = new Set();
+    for (const w of words) {
+      for (let i = 0; i + w.length <= name.letters.length; i++) if (has(name, w, i)) w.forEach((_, j) => hit.add(name.from[i + j]));
+    }
+    const parts = [];
+    [...name.text].forEach((c, at) => {
+      const last = parts.at(-1);
+      const is = hit.has(at) || (/\p{M}/u.test(c) && !!last?.is);
+      if (last?.is === is) last.text += c; else parts.push({ is, text: c });
+    });
+    name.e.replaceChildren(...parts.map(({ is, text }) => {
+      if (!is) return text;
+      const m = document.createElement('mark');
+      m.textContent = text;
+      return m;
+    }));
+  };
+  const shown = () => people.filter((p) => !p.row.hidden);
+  const find = () => {
+    const words = field.value.replace(/[()]/g, ' ').split(/\s+/).map((w) => folded(w).letters).filter((w) => w.length);
+    for (const p of people) {
+      p.row.hidden = !words.every((w) => p.names.some((n) => n.letters.some((_, i) => has(n, w, i))));
+      if (p.row.hidden) p.radio.checked = false; // nobody is added unseen
+      for (const n of p.names) mark(n, words);
+    }
+    const n = shown().length;
+    list.hidden = n === 0;
+    list.scrollTop = 0;
+    said.textContent = !words.length ? '' : n === 0 ? 'Nobody matches.' : n === 1 ? '1 person matches.' : `${n} people match.`;
+  };
+  field.addEventListener('input', find);
+  field.addEventListener('keydown', (event) => {
+    if (event.key !== 'Enter' || event.isComposing) return;
+    event.preventDefault();
+    const [only, more] = shown();
+    if (!only || more) return;
+    only.radio.checked = true;
+    only.radio.focus(); // and Enter there adds
+  });
+  find();
+}
