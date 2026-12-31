@@ -768,10 +768,14 @@ func (p *Publisher) askUserLimits(ctx context.Context, r *http.Request) (*consol
 }
 
 func (p *Publisher) askRebuild(context.Context, *http.Request) (*console.OperatorChange, error) {
+	lost := "Data and secrets don’t come back with it."
+	if p.sealer != nil {
+		lost = "Data doesn’t come back with it, and neither do secrets that only the app server had."
+	}
 	return &console.OperatorChange{OperatorFrame: console.OperatorFrame{Tab: "repairs"}, Heading: []console.Phrase{phrase("Rebuild all apps?")},
 		Lines:  [][]console.Phrase{{phrase("Every app that is missing on the app server is deployed again from its kept source, one after another. One that is there is left alone.")}},
 		Button: []console.Phrase{phrase("Start the rebuild")}, Back: "/operator/repairs",
-		Facts: []console.OperatorFact{mind(phrase("Data and secrets don’t come back with it.")), fact(phrase("It goes on when you leave the page.")),
+		Facts: []console.OperatorFact{mind(phrase(lost)), fact(phrase("It goes on when you leave the page.")),
 			fact(phrase("If it is cut short, it can be started again.")), notified}}, nil
 }
 

@@ -41,7 +41,7 @@ type rebuild struct {
 	id    int64
 	by    User
 	lock  *sql.Conn // there is one at a time, whoever started it
-	there map[string]workerApp
+	there *workerState
 	apps  []App
 }
 
@@ -57,7 +57,7 @@ func (p *Publisher) startRebuild(ctx context.Context, by User) (_ *rebuild, err 
 			release(r.lock, rebuildLock)
 		}
 	}()
-	if r.there, err = p.worker.apps(ctx); err != nil {
+	if r.there, err = p.worker.state(ctx); err != nil {
 		return nil, fmt.Errorf("%w: %w", errWorkerAway, err)
 	}
 	if r.apps, err = p.published(ctx); err != nil {
@@ -124,7 +124,7 @@ func (r *rebuild) one(ctx context.Context, a App, say func(format string, args .
 		}
 		note("failed", why, lost)
 	}
-	there := r.there[a.Name]
+	there := r.there.apps[a.Name]
 	if a.Stopped && there.Current == 0 {
 		say("%s: skipped, as you stopped it. After a release, run this again", a.Name)
 		note("skipped", "", 0)
@@ -136,9 +136,19 @@ func (r *rebuild) one(ctx context.Context, a App, say func(format string, args .
 		failed(err, 0)
 		return
 	}
+	missing, err := r.p.missingKeys(ctx, a.Name, r.there)
+	if err != nil {
+		failed(err, len(lost))
+		return
+	}
 	if there.Current != 0 {
 		say("%s: still there", a.Name)
 		note("there", "", len(lost))
+	} else if len(missing) > 0 {
+		// It would fail, and need another version to try again.
+		keys := strings.Join(missing, ", ")
+		say("%s: skipped, as the worker doesn't hold the private key that its secrets are sealed for: %s. A new VM may get it a little later than the rest: run this again then", a.Name, keys)
+		note("failed", "The worker doesn't hold the private key that its secrets are sealed for: "+keys+". A new VM may get it a little later than the rest. Start a rebuild again then.", len(lost))
 	} else {
 		note("begun", "", len(lost))
 		if v, err := r.deploy(ctx, a.Name, there.Last); err != nil {
@@ -174,9 +184,34 @@ func (p *Publisher) published(ctx context.Context) ([]App, error) {
 	return all, rows.Err()
 }
 
-// lostSecrets names what was set and isn't there. Only the worker had the
-// values.
+// missingKeys is the keys that the worker needs for an app's secrets, and doesn't
+// hold. If it is ahead, it gets no secrets from here.
+func (p *Publisher) missingKeys(ctx context.Context, app string, w *workerState) (missing []string, err error) {
+	if p.sealer == nil {
+		return nil, nil
+	}
+	ours, err := p.savedOf(ctx, app)
+	if err != nil || w.apps[app].ahead(ours) {
+		return nil, err
+	}
+	for _, s := range ours.Secrets {
+		if !w.keys[s.Key] && !slices.Contains(missing, s.Key) {
+			missing = append(missing, s.Key)
+		}
+	}
+	slices.Sort(missing)
+	return missing, nil
+}
+
+// lostSecrets names what was set and is neither there nor in the database.
 func (p *Publisher) lostSecrets(ctx context.Context, app string, there []string) (lost []string, err error) {
+	if p.sealer != nil {
+		ours, err := p.savedOf(ctx, app)
+		if err != nil {
+			return nil, err
+		}
+		there = append(ours.names(), there...)
+	}
 	rows, err := p.db.QueryContext(ctx, `SELECT detail FROM audit AS a WHERE app = $1 AND event = 'secret.set'
 		AND id = (SELECT max(id) FROM audit WHERE app = a.app AND detail = a.detail AND event IN ('secret.set', 'secret.removed'))
 		AND id > (SELECT coalesce(max(id), 0) FROM audit WHERE app = a.app AND event = 'app.created') ORDER BY detail`, app)

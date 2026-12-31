@@ -89,8 +89,8 @@ func (p *Publisher) following(ctx context.Context, address string, apps []Status
 		if err != nil {
 			return f, err
 		}
-		fmt.Fprintf(h, "%q %q %t %t %d %d %d %q\n", s.Name, s.State, s.Stopped, s.Away, s.Live, s.Newest,
-			slices.Sorted(slices.Values(s.Versions)), slices.Sorted(slices.Values(s.Secrets)))
+		fmt.Fprintf(h, "%q %q %t %t %d %d %d %q %q %q\n", s.Name, s.State, s.Stopped, s.Away, s.Live, s.Newest,
+			slices.Sorted(slices.Values(s.Versions)), slices.Sorted(slices.Values(s.Secrets)), s.SecretsNote, s.SecretsError)
 		if v := s.Latest; v != nil {
 			fmt.Fprintf(h, "%d %q %q\n", v.Version, v.State, v.Error)
 		}

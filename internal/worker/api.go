@@ -232,6 +232,7 @@ type appStatus struct {
 	Secrets  []string `json:"secrets"` // their names
 	// Of the sealed set, 0 without one.
 	SecretsRevision int64  `json:"secrets_revision"`
+	SecretsDigest   string `json:"secrets_digest,omitempty"`
 	SecretsError    string `json:"secrets_error,omitempty"`
 	// There is a file from before secrets were sealed, which stays until the
 	// publisher has shown that it has what is in it.

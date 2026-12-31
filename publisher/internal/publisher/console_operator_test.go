@@ -495,7 +495,7 @@ func TestThePagesKeepOthersThings(t *testing.T) {
 	e.must(anna, "create_app", args{"name": "todo"})
 	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
 	value := "s3cret"
-	if err := e.p.SetSecret(t.Context(), anna.user(), "todo", "SPECIAL_KEY", &value); err != nil {
+	if _, err := e.p.SetSecret(t.Context(), anna.user(), "todo", "SPECIAL_KEY", &value); err != nil {
 		t.Fatal(err)
 	}
 	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "bad")}) // whose log says "no such file"

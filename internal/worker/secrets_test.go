@@ -154,6 +154,45 @@ func (s *secretsTest) exists(path string) bool {
 	return err == nil
 }
 
+// The publisher's tests read the same file.
+func TestDigestOfASet(t *testing.T) {
+	b, err := os.ReadFile("testdata/digest-v1.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var v struct {
+		Sets []struct {
+			Set    sealedSet
+			Digest string
+		}
+	}
+	if err := json.Unmarshal(b, &v); err != nil || len(v.Sets) == 0 {
+		t.Fatal(len(v.Sets), err)
+	}
+	for _, x := range v.Sets {
+		if got := x.Set.digest(); got != x.Digest {
+			t.Errorf("revision %d: %s", x.Set.Revision, got)
+		}
+	}
+
+	s := newSecretsTest(t)
+	if a := s.status("poll"); a.SecretsDigest != "" {
+		t.Error("a digest without a set")
+	}
+	set := s.set("poll", 3, "KEY", "v4lue")
+	s.call("PUT", "/poll/secrets", set, 200)
+	if a := s.status("poll"); a.SecretsDigest != set.digest() {
+		t.Errorf("%+v", a)
+	}
+	// Nobody can open it now, but it is still the same.
+	if err := os.RemoveAll(s.w.cfg.SecretKeys); err != nil {
+		t.Fatal(err)
+	}
+	if a := s.status("poll"); a.SecretsDigest != set.digest() || a.SecretsError == "" {
+		t.Errorf("%+v", a)
+	}
+}
+
 func TestSealedSecretsReachTheApp(t *testing.T) {
 	s := newSecretsTest(t)
 	first := s.set("poll", 3, "KEY", "v4lue", "OTHER", "v4lue=2\nä")

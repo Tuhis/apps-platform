@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -42,6 +43,8 @@ type Config struct {
 
 	Access access.Config // where people's roles are
 
+	SecretsPublicKey string // what apps' secrets are sealed for, or empty: then only the worker keeps them
+
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
 }
@@ -57,6 +60,7 @@ type Publisher struct {
 	inner  *sql.DB // the same, for locks that are taken under another
 	worker *workerClient
 	access *access.Client // or nil
+	sealer *sealer        // or nil: see secrets.go
 
 	mu        sync.Mutex
 	receiving map[string]int // uploads to this copy at the same time, by user
@@ -79,6 +83,9 @@ type Publisher struct {
 	alarmsAlive atomic.Int64 // when the worker's stream last gave a sign of life
 	alarmRetry  time.Duration
 
+	secretsDiffer atomic.Int64      // what SendSecrets last found, -1 for unknown
+	adoptSaid     map[string]string // by app, what SendSecrets has warned of
+
 	poll time.Duration
 	// How often to look for a notification to send. Failures slow it down.
 	notifyEvery time.Duration
@@ -96,6 +103,13 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	if cfg.Access.URL == "" || cfg.Access.KeyFile == "" { // nobody could do anything
 		return nil, errors.New("OpenFGA isn't configured")
 	}
+	var seals *sealer
+	if cfg.SecretsPublicKey != "" {
+		var err error
+		if seals, err = newSealer(cfg.SecretsPublicKey); err != nil {
+			return nil, err
+		}
+	}
 	for _, d := range []string{"uploads", "sources"} {
 		if err := os.MkdirAll(filepath.Join(cfg.DataDir, d), 0o700); err != nil {
 			return nil, err
@@ -105,12 +119,13 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, inner: inner, worker: newWorkerClient(&cfg),
+	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, inner: inner, worker: newWorkerClient(&cfg), sealer: seals, adoptSaid: map[string]string{},
 		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 3 * time.Second}
 	p.alarmRetry = 5 * time.Second
 	p.workerUp.Store(-1)
 	p.accessDiffers.Store(-1)
 	p.closing, p.close = context.WithCancel(context.Background())
+	p.secretsDiffer.Store(-1)
 	return p, nil
 }
 
@@ -128,6 +143,7 @@ type userError struct {
 	output string // from the worker: untrusted
 	limit  string // which limit it is, if it is one: see noted
 	status int    // of HTTP, 400 if 0
+	title  string // of the console's page, if it isn't about a failure
 	viewer bool   // refused for being a viewer
 }
 
@@ -351,6 +367,12 @@ type Status struct {
 	Secrets  []string // names
 	Use      *AppUse  // nil if the worker didn't say
 	Away     bool     // the worker didn't answer, so Versions and Secrets aren't known
+
+	SecretsNote  string // if the app server doesn't have the same
+	SecretsError string // why it can't open them: untrusted
+	sealed       bool   // the database has them, so Secrets is known also if Away
+	unconfirmed  bool   // something was adopted, and the worker may have other values yet
+	there        workerApp
 }
 
 // Apps also returns what they use together, or nil if the worker didn't say.
@@ -381,9 +403,21 @@ func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (al
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return nil, nil, nil, nil, err
 	}
-	there, workerErr = p.worker.apps(ctx)
+	state, workerErr := p.worker.state(ctx)
 	if workerErr != nil {
 		p.log.Warn("asking the worker for its apps", "err", workerErr)
+		state = &workerState{}
+	}
+	there = state.apps
+	var saved map[string]*savedSet
+	if p.sealer != nil && len(all) > 0 {
+		names := []string{}
+		for _, s := range all {
+			names = append(names, s.Name)
+		}
+		if saved, err = p.savedSecrets(ctx, names...); err != nil {
+			return nil, nil, nil, nil, err
+		}
 	}
 	use = &usage{}
 	if workerErr == nil && len(all) > 0 {
@@ -411,12 +445,27 @@ func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (al
 			s.State = notOnWorker
 		case s.Use != nil && s.Use.Crashed:
 			s.State = crashed
+		case w.State == "new" && s.Live != 0: // it may have been given secrets already
+			s.State = notOnWorker
 		case w.State == "new":
 			s.State = neverWorked
 		default:
 			s.State = w.State
 		}
-		s.Versions, s.Secrets = w.Versions, w.Secrets
+		s.there = w
+		s.Versions, s.Secrets, s.SecretsError = w.Versions, w.Secrets, w.SecretsError
+		if ours := saved[s.Name]; ours != nil {
+			if ok {
+				s.SecretsNote = state.secretsNote(s.Name, ours)
+			}
+			s.unconfirmed = ours.unconfirmed
+			if s.sealed = ours.Revision > 0; s.sealed {
+				s.Secrets = ours.names()
+				if state.mustAdopt(s.Name, ours) {
+					s.Secrets = slices.Compact(slices.Sorted(slices.Values(append(s.Secrets, w.Secrets...))))
+				}
+			}
+		}
 		// They differ only if an answer from the worker got lost.
 		if w.Current > 0 && w.Current <= s.Last {
 			s.Live = w.Current
@@ -593,10 +642,10 @@ func (p *Publisher) RequestSecret(ctx context.Context, u User, app, name string)
 	if err != nil {
 		return "", err
 	}
-	if !secretRE.MatchString(name) || name == "PORT" {
+	if !validSecretName(name) {
 		return "", refuse("bad secret name: capital letters, digits and _, starting with a letter, and not PORT")
 	}
-	if a.Newest == 0 {
+	if p.sealer == nil && a.Newest == 0 {
 		return "", refuse("deploy %s once first, even if it can't start without the secret. The app server has no place for it before that", app)
 	}
 	return p.cfg.PublicURL + "/apps/" + url.PathEscape(app) + "/secrets/" + url.PathEscape(name), nil

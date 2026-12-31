@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
 	"syscall"
 	"text/tabwriter"
 	"time"
@@ -52,6 +53,7 @@ func (p *Publisher) AdminHandler() http.Handler {
 	mux.HandleFunc("GET /list", p.adminList)
 	mux.HandleFunc("POST /rebuild-all", p.adminRebuildAll)
 	mux.HandleFunc("/limits", p.adminLimits)
+	mux.HandleFunc("POST /secrets-adopt", p.adminSecretsAdopt)
 	handle("POST /stop/{app}", p.AdminStop)
 	handle("POST /release/{app}", p.AdminRelease)
 	handle("POST /delete/{app}", p.AdminDelete)
@@ -80,8 +82,14 @@ func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 			return
 		}
 		state := there[app].State
+		if live != 0 && there[app].Current == 0 && workerErr == nil {
+			state = "not on the app server"
+		}
 		if stopped {
 			state += " (stopped by the operator)"
+		}
+		if why := there[app].SecretsError; why != "" {
+			state += ", secrets can't be opened: " + strings.Join(strings.Fields(why), " ")
 		}
 		open := "all viewers"
 		if !everyone {
@@ -248,6 +256,9 @@ func (p *Publisher) MetricsHandler() http.Handler {
 			all = append(all, metric{"access_copies_waiting", "gauge", "Apps for which a change of who can open them isn't in force yet.", p.accessWaiting.Load()})
 			if n := p.accessDiffers.Load(); n >= 0 {
 				all = append(all, metric{"access_differences", "gauge", "What the record and OpenFGA disagree on, and the operator has to decide: publisher admin access-compare.", n})
+			}
+			if n := p.secretsDiffer.Load(); n >= 0 {
+				all = append(all, metric{"secrets_differing", "gauge", "Apps whose secrets on the worker weren't the ones in the database, before the last try to send them.", n})
 			}
 			if p.cfg.LogsURL != "" {
 				all = append(all, metric{"logs_behind_seconds", "gauge", "Time since collecting logs last worked for every app, or since this copy leads. One that writes too much may still be behind.", time.Now().Unix() - p.logsAt.Load()})

@@ -60,6 +60,11 @@ func init() {
 	silent.Notice = "WEATHER_API_KEY is set."
 	add("app-without-numbers", silent)
 
+	unsent := hit(24)
+	unsent.NotThere = "The app server doesn’t have the newest secrets yet. They are sent again by themselves."
+	unsent.NotOpened = console.Words{From: "The app server says", Text: "the key 0123456789abcdef isn't here"}
+	add("app-with-unsent-secrets", unsent)
+
 	former := hit(24)
 	former.Versions[1].Back, former.Versions[3].Back = false, false
 	former.Former, former.Fixed, former.Help, former.MayAsk, former.Panel.Help = true, true, nil, false, nil

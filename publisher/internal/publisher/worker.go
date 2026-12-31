@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"crypto/x509"
@@ -29,6 +30,9 @@ type workerClient struct {
 
 // maxAnswer is well above what an honest worker sends: at most 1 MiB of logs.
 const maxAnswer = 2 << 20
+
+// maxSet is for a set of secrets, which can be larger: 50 of 32 KB, in base64.
+const maxSet = 4 << 20
 
 type workerError struct {
 	status int
@@ -74,6 +78,10 @@ func (c *workerClient) do(ctx context.Context, timeout time.Duration, method, pa
 }
 
 func (c *workerClient) call(ctx context.Context, timeout time.Duration, method, path string, body io.Reader, answer any) error {
+	return c.callFor(ctx, timeout, maxAnswer, method, path, body, answer)
+}
+
+func (c *workerClient) callFor(ctx context.Context, timeout time.Duration, most int64, method, path string, body io.Reader, answer any) error {
 	ctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, body)
@@ -89,11 +97,11 @@ func (c *workerClient) call(ctx context.Context, timeout time.Duration, method, 
 		return err
 	}
 	defer resp.Body.Close()
-	b, err := io.ReadAll(io.LimitReader(resp.Body, maxAnswer+1))
+	b, err := io.ReadAll(io.LimitReader(resp.Body, most+1))
 	if err != nil {
 		return err
 	}
-	if len(b) > maxAnswer {
+	if int64(len(b)) > most {
 		return errors.New("the worker's answer is too long")
 	}
 	if resp.StatusCode >= 300 {
@@ -188,14 +196,42 @@ type workerApp struct {
 	Last     int
 	Versions []int
 	Secrets  []string
+
+	SecretsRevision int64  `json:"secrets_revision"` // 0 without a sealed set
+	SecretsDigest   string `json:"secrets_digest"`   // of that set, "" from a worker that is too old
+	SecretsError    string `json:"secrets_error"`    // why they can't be opened: untrusted
+
+	SecretsPlaintext bool `json:"secrets_plaintext"` // it still has them in plaintext too
+}
+
+// workerState is what the worker has.
+type workerState struct {
+	apps map[string]workerApp
+	keys map[string]bool // the IDs of the private keys that it holds
 }
 
 func (c *workerClient) apps(ctx context.Context) (map[string]workerApp, error) {
-	var a struct{ Apps []workerApp }
+	s, err := c.state(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.apps, nil
+}
+
+func (c *workerClient) state(ctx context.Context) (*workerState, error) {
+	var a struct {
+		Apps []workerApp
+		Keys []string `json:"secret_keys"`
+	}
 	if err := c.do(ctx, 10*time.Second, http.MethodGet, "", nil, &a); err != nil {
 		return nil, err
 	}
-	all := map[string]workerApp{}
+	all, keys := map[string]workerApp{}, map[string]bool{}
+	for _, id := range a.Keys {
+		if keyIDRE.MatchString(id) && len(keys) < 10 {
+			keys[id] = true
+		}
+	}
 	for _, app := range a.Apps {
 		switch app.State {
 		case "new", "running", "stopped":
@@ -209,9 +245,11 @@ func (c *workerClient) apps(ctx context.Context) (map[string]workerApp, error) {
 			}
 		}
 		app.Secrets = names
+		app.SecretsRevision = max(app.SecretsRevision, 0)
+		app.SecretsError = tail(strings.TrimSpace(clean(app.SecretsError)), 1000)
 		all[app.Name] = app
 	}
-	return all, nil
+	return &workerState{all, keys}, nil
 }
 
 const maxKeptLog = 64 << 10
@@ -264,4 +302,41 @@ func (c *workerClient) setSecret(ctx context.Context, app, name string, value *s
 		return c.do(ctx, changeTimeout, http.MethodDelete, path, nil, nil)
 	}
 	return c.do(ctx, changeTimeout, http.MethodPut, path, strings.NewReader(*value), nil)
+}
+
+var keyIDRE = regexp.MustCompile(`^[0-9a-f]{16}$`)
+
+// putSecrets replaces an app's sealed set. The worker has it if err is nil. why
+// says then why the app didn't start with it: untrusted.
+func (c *workerClient) putSecrets(ctx context.Context, app string, set *secretSet) (why string, err error) {
+	b, err := json.Marshal(set)
+	if err != nil {
+		return "", err
+	}
+	var a struct {
+		Revision int64
+		Started  bool
+		Error    string
+	}
+	if err := c.do(ctx, changeTimeout, http.MethodPut, appPath(app)+"/secrets", bytes.NewReader(b), &a); err != nil {
+		return "", err
+	}
+	if a.Revision != set.Revision {
+		return "", errors.New("the worker answered with another revision than it was sent")
+	}
+	if a.Started {
+		return "", nil
+	}
+	return tail(strings.TrimSpace(clean(a.Error)), 1000), nil
+}
+
+// sealSecrets has the worker seal what an app has for a key. The answer needs
+// checking.
+func (c *workerClient) sealSecrets(ctx context.Context, app, key string, revision int64) (*secretSet, error) {
+	b, err := json.Marshal(map[string]any{"key": key, "revision": revision})
+	if err != nil {
+		return nil, err
+	}
+	set := &secretSet{}
+	return set, c.callFor(ctx, changeTimeout, maxSet, http.MethodPost, "/v1/apps"+appPath(app)+"/secrets/seal", bytes.NewReader(b), set)
 }

@@ -5,6 +5,8 @@ import (
 	"cmp"
 	"context"
 	"crypto/hpke"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -36,6 +38,19 @@ func (s *sealedSet) equal(o *sealedSet) bool {
 	return s.Revision == o.Revision && maps.EqualFunc(s.Secrets, o.Secrets, func(a, b sealedSecret) bool {
 		return a.Key == b.Key && bytes.Equal(a.Sealed, b.Sealed)
 	})
+}
+
+// digest tells the publisher whether two sets with the same revision are the
+// same. The publisher computes it too: it is part of the contract in
+// docs/12-durable-secrets.md, and testdata/digest-v1.json has examples.
+func (s *sealedSet) digest() string {
+	h := sha256.New()
+	fmt.Fprintf(h, "apps-platform secrets v1\x00%d\x00", s.Revision)
+	for _, name := range slices.Sorted(maps.Keys(s.Secrets)) {
+		sum := sha256.Sum256(s.Secrets[name].Sealed)
+		fmt.Fprintf(h, "%s\x00%s\x00%s", name, s.Secrets[name].Key, sum[:])
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // missing is the first key, by ID, that the set needs and keys doesn't have.
@@ -388,7 +403,7 @@ func (w *Worker) describeSecrets(s *appStatus, keys map[string]hpke.PrivateKey) 
 		s.Secrets = append(s.Secrets, slices.Sorted(maps.Keys(plain))...)
 		return
 	}
-	s.SecretsRevision = set.Revision
+	s.SecretsRevision, s.SecretsDigest = set.Revision, set.digest()
 	s.Secrets = append(s.Secrets, slices.Sorted(maps.Keys(set.Secrets))...)
 	if id := set.missing(keys); id != "" {
 		s.SecretsError = noKey(id, nil).Error()

@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
 )
@@ -147,7 +148,11 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		if _, err := p.RequestSecret(r.Context(), u, app, name); err != nil {
 			return err
 		}
-		p.render(rw, http.StatusOK, "secret", page{User: u, Title: name + " for " + app, Data: map[string]string{"App": app, "Name": name}})
+		a, err := ownApp(r.Context(), p.db, u, app)
+		if err != nil {
+			return err
+		}
+		p.render(rw, http.StatusOK, "secret", page{User: u, Title: name + " for " + app, Data: map[string]any{"App": app, "Name": name, "Deployed": a.Newest > 0}})
 		return nil
 	})
 	handle("POST /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -157,21 +162,23 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		}
 		app, name := r.PathValue("app"), r.PathValue("name")
 		if r.PostForm.Has("remove") {
-			if err := p.SetSecret(r.Context(), u, app, name, nil); p.hasNewConsole(u) {
+			notice, err := p.SetSecret(r.Context(), u, app, name, nil)
+			if p.hasNewConsole(u) {
 				return p.newSecretDone(rw, r, u, true, err)
 			} else if err != nil {
 				return err
 			}
-			return done(rw, r, app, "", name+" is removed.")
+			return done(rw, r, app, "", name+notice)
 		}
 		// Browsers send line breaks as CRLF, and a pasted key often ends in one.
 		value := strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get("value"), "\r\n", "\n"))
-		if err := p.SetSecret(r.Context(), u, app, name, &value); p.hasNewConsole(u) {
+		notice, err := p.SetSecret(r.Context(), u, app, name, &value)
+		if p.hasNewConsole(u) {
 			return p.newSecretDone(rw, r, u, false, err)
 		} else if err != nil {
 			return err
 		}
-		return done(rw, r, app, "", name+" is set.")
+		return done(rw, r, app, "", name+notice)
 	})
 	p.sharingPages(handle)
 	// The new console's own.
@@ -312,32 +319,49 @@ func (p *Publisher) recent(ctx context.Context, app string) ([]recentVersion, er
 	return all, rows.Err()
 }
 
-// SetSecret passes the value to the worker, which keeps it. Here it is neither
-// stored nor logged. A nil value removes the secret.
-func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, value *string) error {
+// SetSecret saves a value, or removes the secret if it is nil. The value itself is
+// neither stored nor logged here: with a public key, it is sealed first (see
+// saveSecret), and without one only the worker keeps it. The notice goes after
+// the secret's name.
+func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, value *string) (notice string, err error) {
 	if _, err := p.RequestSecret(ctx, u, app, name); err != nil {
-		return err
+		return "", err
 	}
-	if value != nil && (*value == "" || len(*value) > maxSecret || strings.ContainsRune(*value, 0)) {
-		return refuse("the value is empty, or longer than %d KB", maxSecret>>10)
+	if value != nil && (*value == "" || len(*value) > maxSecret) {
+		return "", refuse("the value is empty, or longer than %d KB", maxSecret>>10)
+	}
+	// The app gets it as an environment variable, by way of JSON.
+	if value != nil && (!utf8.ValidString(*value) || strings.ContainsRune(*value, 0)) {
+		return "", refuse("the value isn't text. Encode it, for example in base64, and have the app decode it")
 	}
 	unlock, err := p.lock(ctx, app)
 	if err != nil {
-		return err
+		return "", err
 	}
 	defer unlock()
-	if _, err := changeable(ctx, p.db, u, app); err != nil {
-		return err
+	a, err := changeable(ctx, p.db, u, app)
+	if err != nil {
+		return "", err
 	}
 	ctx = context.WithoutCancel(ctx)
-	event := "secret.set"
+	if p.sealer != nil {
+		return p.saveSecret(ctx, u, a, name, value)
+	}
+	// Only the worker would get the change, and what is sealed here would replace
+	// it once the public key is back.
+	if saved, err := p.savedOf(ctx, app); err != nil {
+		return "", err
+	} else if len(saved.Secrets) > 0 {
+		return "", refuse("nothing was changed: the secrets of %s are sealed here, and there is no key for that now. Tell the operator", app)
+	}
+	event, notice := "secret.set", isSet
 	if value == nil {
-		event = "secret.removed"
+		event, notice = "secret.removed", isRemoved
 	}
 	// Recorded first: the worker may keep the change even if it answers with an
 	// error, and an attempt too many in the audit log does no harm.
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.audit(ctx, tx, u, app, event, name, "") }); err != nil {
-		return err
+		return "", err
 	}
 	err = p.worker.setSecret(ctx, app, name, value)
 	var w *workerError
@@ -347,9 +371,9 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 		if value == nil {
 			text = fmt.Sprintf("%s may not have been removed, or %s didn't start without it. Look at the reason below. If the app's page still lists %s, remove it again", name, app, name)
 		}
-		return &userError{text: text, output: w.text}
+		return "", &userError{text: text, output: w.text}
 	}
-	return told(err)
+	return notice, told(err)
 }
 
 func (p *Publisher) failPage(rw http.ResponseWriter, r *http.Request, u User, err error) {
@@ -377,6 +401,7 @@ func (p *Publisher) failure(r *http.Request, u User, err error) (status int, pg 
 		case http.StatusNotFound:
 			pg.Title = "Not found"
 		}
+		pg.Title = cmp.Or(told.title, pg.Title)
 	}
 	if told == nil || err != error(told) {
 		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)

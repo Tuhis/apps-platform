@@ -72,12 +72,49 @@ func (p *Publisher) newSecretNow(removed bool) func(http.ResponseWriter, *http.R
 			return err
 		}
 		now := &console.SecretNow{Frame: f, App: app, Name: name, Removed: removed, Known: !s.Away, Set: s.hasSecret(name), State: s.shown()}
+		if s.sealed {
+			// What is saved is known here. But the app server can have one that was never
+			// saved here.
+			if s.Away && !now.Set {
+				lost, err := p.lostSecrets(r.Context(), app, nil)
+				if err != nil {
+					return err
+				}
+				now.Known = !slices.Contains(lost, name)
+			}
+			now.Known, now.Away = now.Known || now.Set, s.Away
+			// The note is about all of the app's secrets, and may be about another one.
+			has, err := p.appHas(r.Context(), &s, name, now.Set)
+			if err != nil {
+				return err
+			}
+			if !has {
+				if now.Waiting = s.SecretsNote == secretsBehind && !s.unconfirmed; !now.Waiting {
+					now.Note = curly(s.SecretsNote)
+				}
+			}
+		}
 		if s.runs() {
 			now.Open = p.appURL(app)
 		}
 		p.show(rw, http.StatusOK, now)
 		return nil
 	}
+}
+
+// appHas says whether the app server surely has a secret as it is saved here: set,
+// or not.
+func (p *Publisher) appHas(ctx context.Context, s *Status, name string, set bool) (has bool, err error) {
+	if there := slices.Contains(s.there.Secrets, name); !set || !there {
+		return set == there, nil
+	} else if s.SecretsNote != secretsBehind {
+		return s.SecretsNote == "", nil
+	} else if s.unconfirmed {
+		return false, nil
+	}
+	// It has an older set of ours. Was this one in it?
+	err = p.db.QueryRowContext(ctx, `SELECT coalesce(max(revision), 0) <= $3 FROM secrets WHERE app = $1 AND name = $2`, s.Name, name, s.there.SecretsRevision).Scan(&has)
+	return has, err
 }
 
 // newSecretDone answers a change that SetSecret made, or didn't. After one that
@@ -97,11 +134,12 @@ func (p *Publisher) newSecretDone(rw http.ResponseWriter, r *http.Request, u Use
 	if !errors.As(err, &told) || told.output == "" {
 		return err
 	}
-	f, ferr := p.frame(r.Context(), u, "That didn't work", "")
+	// It then has a title that says so.
+	f, ferr := p.frame(r.Context(), u, cmp.Or(told.title, "That didn't work"), "")
 	if ferr != nil {
 		return err
 	}
-	p.show(rw, cmp.Or(told.status, http.StatusBadRequest), &console.SecretFailed{Frame: f, App: app, Name: name, Removing: removing,
+	p.show(rw, cmp.Or(told.status, http.StatusBadRequest), &console.SecretFailed{Frame: f, App: app, Name: name, Removing: removing, Saved: told.title != "",
 		Reason: capital(told.text) + ".", Output: console.Words{From: "The app server says", Text: told.output}})
 	return nil
 }
