@@ -1,0 +1,747 @@
+package publisher
+
+import (
+	"cmp"
+	"context"
+	"crypto/rand"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
+	"errors"
+	"fmt"
+	"net/http"
+	"regexp"
+	"strings"
+	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/registrar"
+)
+
+// How people join through a link: docs/03-invite-links.md, "Joining". Someone
+// new takes a place first, as making the account takes a while. For someone who
+// has an account it is one transaction. Then they get the viewer role, if they
+// had none, which the leader does if it fails here.
+//
+// The pages under joinPath work without a login, so they never look at who the
+// headers say it is. The link is in their address and must get into no log.
+
+const (
+	joinPath    = "/join/"
+	joiningPath = "/joining"    // for people who have an account: needs the login
+	joinCookie  = "__Host-join" // a page of another host in the same domain can't set it
+
+	joinOrdered  = "ordered"  // has a place, while the account is made
+	joinRecorded = "recorded" // is a guest, and waits for the role
+	joinDone     = "done"
+	joinClosed   = "closed" // the operator changed the role first
+	joinLost     = "lost"   // came to nothing, perhaps after the account was made
+
+	inviteTried  = "invite.tried" // by someone new, under the author's ID
+	inviteJoined = "invite.joined"
+	inviteLost   = "invite.lost"
+
+	holdPlace    = 10 * time.Minute
+	showPassword = 10 * time.Minute
+)
+
+var maxJoined = atMost{40, 24 * time.Hour, inviteTried, "new accounts through invite links"}
+
+// What someone is told who can't join.
+var (
+	errLink    = &userError{status: http.StatusNotFound, text: "this link doesn't work any more. Ask the person who sent it for a new one"}
+	errAccount = &userError{status: http.StatusForbidden, text: "this account can't join. Ask the operator"}
+	errAlmost  = &userError{status: http.StatusServiceUnavailable, text: "almost there. Try again in a moment"}
+	errNoJoins = &userError{status: http.StatusServiceUnavailable, text: "joining isn't possible right now. Try again later"}
+	errNewOnly = &userError{status: http.StatusServiceUnavailable, text: "no new accounts can be made right now. Try again later. If you have an account, you can still join with it"}
+	errOver    = &userError{status: http.StatusGone, text: "this account is made, but its one-time password is shown for ten minutes only. If you have it, just open the app. If not, ask the operator for a new one"}
+)
+
+// cantNow says to try later, and keeps the reason for the log.
+func cantNow(err error) error { return errors.Join(errNoJoins, err) }
+
+// link is one that works.
+type link struct {
+	*invite
+	From     string // its author's name
+	lastRole int64  // the author's, when they were found to be a creator
+}
+
+// findLink returns errLink unless the link is open and its author may publish.
+// Whether there is room is another question: a guest needs none.
+func (p *Publisher) findLink(ctx context.Context, app, secret string) (inviteKey, *link, error) {
+	key, err := p.inviteKey()
+	if err != nil {
+		p.logKey(err)
+		return nil, nil, errNoJoins
+	}
+	if !appRE.MatchString(app) {
+		return nil, nil, errLink
+	}
+	i, err := getInvite(ctx, p.db, app)
+	if err != nil {
+		return nil, nil, cantNow(err)
+	}
+	if i == nil || i.key != key.id() || !sameSecret(secret, key.secret(app, i.number)) {
+		return nil, nil, errLink
+	}
+	l := &link{invite: i}
+	if l.lastRole, _, err = lastRole(ctx, p.db, i.Owner); err != nil {
+		return nil, nil, cantNow(err)
+	}
+	if ok, err := p.access.May(ctx, i.Owner, access.Publish); err != nil {
+		return nil, nil, errNoJoins // the access package logs why
+	} else if !ok {
+		return nil, nil, errLink
+	}
+	if err := p.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, i.Owner).Scan(&l.From); err != nil {
+		return nil, nil, cantNow(err)
+	}
+	return key, l, nil
+}
+
+// still returns errLink if the link has ended since it was found, or its author
+// has lost their role.
+func (l *link) still(ctx context.Context, tx *sql.Tx) error {
+	i, err := getInvite(ctx, tx, l.App)
+	if err != nil {
+		return err
+	}
+	if i == nil || i.number != l.number || i.Owner != l.Owner {
+		return errLink
+	}
+	if id, role, err := lastRole(ctx, tx, l.Owner); err != nil {
+		return err
+	} else if id != l.lastRole && role != access.Creator {
+		return errLink
+	}
+	return nil
+}
+
+func (p *Publisher) hasRoom(ctx context.Context, q querier, app string) error {
+	if n, err := room(ctx, q, app); err != nil {
+		return err
+	} else if n == 0 {
+		return errLink
+	}
+	return nil
+}
+
+// lastRole is someone's newest change of role in the audit log, 0 for none.
+func lastRole(ctx context.Context, q querier, user string) (id int64, role access.Role, err error) {
+	err = q.QueryRowContext(ctx, `SELECT id, split_part(detail, ' ', 2) FROM audit
+		WHERE event = $1 AND split_part(detail, ' ', 1) = $2 ORDER BY id DESC LIMIT 1`, roleChanged, user).Scan(&id, &role)
+	if errors.Is(err, sql.ErrNoRows) {
+		err = nil
+	}
+	return id, role, err
+}
+
+// standing is what someone's role is before they join.
+type standing struct {
+	lastRole int64
+	needs    bool // the viewer role
+}
+
+// mayJoin returns errAccount for someone whom the operator set to none, and also
+// if the audit log and OpenFGA disagree: then only the operator knows (D6).
+func (p *Publisher) mayJoin(ctx context.Context, user string) (*standing, error) {
+	var waits bool
+	if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM joins WHERE user_id = $1 AND state = 'recorded')`, user).Scan(&waits); err != nil {
+		return nil, cantNow(err)
+	} else if waits {
+		return nil, errAlmost
+	}
+	id, last, err := lastRole(ctx, p.db, user)
+	if err != nil {
+		return nil, cantNow(err)
+	}
+	roles, err := p.access.Roles(ctx)
+	if err != nil {
+		return nil, cantNow(err)
+	}
+	if roles[user] != last || last == access.None {
+		return nil, errAccount
+	}
+	return &standing{lastRole: id, needs: last == ""}, nil
+}
+
+var errIsIn = errors.New("they are a guest already")
+
+// join makes someone a guest, and a viewer if they need it. place is what they
+// hold already, 0 for none.
+func (p *Publisher) join(ctx context.Context, l *link, u User, s *standing, place int64) error {
+	var id int64
+	err := p.changeSharing(ctx, u, l.App, func(tx *sql.Tx, now *sharing, rev int64) (string, error) {
+		if err := l.still(ctx, tx); err != nil {
+			return "", err
+		}
+		if last, _, err := lastRole(ctx, tx, u.ID); err != nil {
+			return "", err
+		} else if last != s.lastRole {
+			return "", errNoJoins
+		}
+		if place == 0 {
+			var there bool
+			for _, g := range now.Guests {
+				there = there || g.ID == u.ID
+			}
+			if there && !s.needs {
+				return "", errIsIn // twice at once
+			}
+			if !there {
+				if err := p.hasRoom(ctx, tx, l.App); err != nil {
+					return "", err
+				}
+			}
+			if err := tx.QueryRowContext(ctx, `INSERT INTO joins (app, number, key, name, taken, state) VALUES ($1, $2, $3, $4, $5, 'ordered') RETURNING id`,
+				l.App, l.number, l.key, u.Name, time.Now().Unix()).Scan(&id); err != nil {
+				return "", err
+			}
+		} else if err := tx.QueryRowContext(ctx, `SELECT id FROM joins WHERE id = $1 AND state = 'ordered' AND taken > $2`,
+			place, time.Now().Add(-holdPlace).Unix()).Scan(&id); errors.Is(err, sql.ErrNoRows) {
+			return "", errNoJoins // it took too long
+		} else if err != nil {
+			return "", err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO users (id, name, first_seen) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET name = excluded.name`,
+			u.ID, u.Name, time.Now().Unix()); err != nil {
+			return "", err
+		}
+		detail, err := addGuest(ctx, tx, now, u.ID, rev, true)
+		if err != nil {
+			return "", err
+		}
+		state, role := joinDone, int64(0)
+		if s.needs {
+			if err := p.audit(ctx, tx, u, "", roleChanged, u.ID+" "+string(access.Viewer)+" by the link of "+l.App, ""); err != nil {
+				return "", err
+			}
+			state = joinRecorded
+			if role, _, err = lastRole(ctx, tx, u.ID); err != nil {
+				return "", err
+			}
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE joins SET user_id = $1, at = $2, state = $3, role_set = $4 WHERE id = $5`,
+			u.ID, time.Now().Unix(), state, role, id); err != nil {
+			return "", err
+		}
+		how := "with the account they had"
+		if place != 0 {
+			how = "with a new account"
+		}
+		return detail + " by the link", p.audit(ctx, tx, u, l.App, inviteJoined, how,
+			fmt.Sprintf("%s joined %s through %s's link, %s. ID %s", u.Name, l.App, l.From, how, u.ID))
+	})
+	if err == errIsIn {
+		if err := p.inForce(ctx, l.App); err != nil {
+			return errors.Join(errAlmost, err)
+		}
+		return nil
+	}
+	if err != nil && !errors.Is(err, errNotCopied) {
+		if i, e := getInvite(ctx, p.db, l.App); e == nil && i == nil { // the app is gone
+			return errLink
+		}
+		return joinError(err)
+	}
+	notCopied := err != nil
+	if s.needs {
+		if err := p.finish(ctx, id); err != nil {
+			p.log.Warn("someone who joined waits for the role", "user", u.ID, "app", l.App, "err", err)
+			return errAlmost
+		}
+		// The operator may have been faster.
+		if ok, err := p.access.May(ctx, u.ID, access.OpenApps); err != nil {
+			return errAlmost
+		} else if !ok {
+			return errAccount
+		}
+	}
+	if notCopied {
+		return errAlmost
+	}
+	return nil
+}
+
+// joinError leaves only what people who join may be told.
+func joinError(err error) error {
+	for _, e := range []*userError{errLink, errAccount, errAlmost, errNoJoins, errNewOnly} {
+		if err == error(e) {
+			return err
+		}
+	}
+	return cantNow(err)
+}
+
+// finish gives the viewer role to someone who joined, unless their role was
+// changed since. That is looked up under the lock that all changes of roles take,
+// so neither a none nor a promotion is undone.
+func (p *Publisher) finish(ctx context.Context, id int64) error {
+	key, err := p.inviteKey()
+	if err != nil {
+		return err // as after a restore
+	}
+	var unlock func()
+	for end := time.Now().Add(p.accessWait); ; {
+		if unlock, err = p.tryLock(ctx, "roles"); err == nil {
+			break
+		}
+		if !errors.Is(err, errLocked) || time.Now().After(end) || !pause(ctx, 50*time.Millisecond) {
+			return err
+		}
+	}
+	defer unlock()
+	var user, of string
+	var set int64
+	err = p.db.QueryRowContext(ctx, `SELECT user_id, key, role_set FROM joins WHERE id = $1 AND state = 'recorded'`, id).Scan(&user, &of, &set)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil // the leader was faster
+	} else if err != nil {
+		return err
+	}
+	if of != key.id() {
+		return errors.New("it belongs to another key")
+	}
+	last, _, err := lastRole(ctx, p.db, user)
+	if err != nil {
+		return err
+	}
+	state := joinClosed
+	if last == set {
+		if err := p.access.AddViewer(ctx, user); err != nil {
+			return err
+		}
+		state = joinDone
+	}
+	_, err = p.db.ExecContext(ctx, `UPDATE joins SET state = $1 WHERE id = $2`, state, id)
+	return err
+}
+
+// KeepJoins finishes what was left unfinished, until ctx ends.
+func (p *Publisher) KeepJoins(ctx context.Context) {
+	for {
+		if err := p.keepJoins(ctx); err != nil && ctx.Err() == nil {
+			p.log.Warn("finishing joins", "err", err)
+		}
+		if !pause(ctx, p.accessEvery) {
+			return
+		}
+	}
+}
+
+type openJoin struct {
+	id                          int64
+	app, key, user, name, state string
+	taken                       int64
+}
+
+func (p *Publisher) openJoins(ctx context.Context) (all []openJoin, err error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT id, app, key, user_id, name, state, taken FROM joins WHERE state IN ('ordered', 'recorded') ORDER BY id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var j openJoin
+		if err := rows.Scan(&j.id, &j.app, &j.key, &j.user, &j.name, &j.state, &j.taken); err != nil {
+			return nil, err
+		}
+		all = append(all, j)
+	}
+	return all, rows.Err()
+}
+
+func (p *Publisher) keepJoins(ctx context.Context) error {
+	key, err := p.inviteKey()
+	if err == error(errNoLinks) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	all, err := p.openJoins(ctx)
+	if err != nil {
+		return err
+	}
+	var failed error
+	for _, j := range all {
+		switch {
+		case j.state == joinRecorded && j.key == key.id():
+			failed = errors.Join(failed, p.finish(ctx, j.id))
+		case j.state == joinRecorded:
+			// From before a restored backup. Whether the operator has taken the
+			// role away since isn't known here.
+			failed = errors.Join(failed, p.lose(ctx, j, fmt.Sprintf("%s joined %s, but the key for links was replaced before they got a role. Give them one, or none: /publisher admin role %s viewer", j.name, j.app, j.user)))
+		case time.Now().Add(-holdPlace).Unix() >= j.taken:
+			failed = errors.Join(failed, p.lose(ctx, j, fmt.Sprintf("Making the account %s for %s didn't end well. Look in the login whether it is there. It has no role", j.name, j.app)))
+		}
+	}
+	return failed
+}
+
+// lose gives a join up, and tells the operator once.
+func (p *Publisher) lose(ctx context.Context, j openJoin, message string) error {
+	return inTx(ctx, p.db, func(tx *sql.Tx) error {
+		r, err := tx.ExecContext(ctx, `UPDATE joins SET state = 'lost' WHERE id = $1 AND state = $2`, j.id, j.state)
+		if err != nil {
+			return err
+		}
+		if n, _ := r.RowsAffected(); n == 0 {
+			return nil
+		}
+		return p.audit(ctx, tx, operator, j.app, inviteLost, strings.TrimSpace(j.name+" "+j.user), message)
+	})
+}
+
+// madeByLink says whether an account is one that the registrar made. If its answer
+// was lost, only the name is known.
+func (p *Publisher) madeByLink(ctx context.Context, user string) (made bool, err error) {
+	err = p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM joins WHERE form <> '' AND
+		(user_id = $1 OR user_id = '' AND name = (SELECT name FROM users WHERE id = $1)))`, user).Scan(&made)
+	return made, err
+}
+
+// joinedAt are an app's guests who came through a link.
+func (p *Publisher) joinedAt(ctx context.Context, app string) (map[string]time.Time, error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT guests.user_id, max(at) FROM guests JOIN joins ON joins.app = guests.app AND joins.user_id = guests.user_id
+		WHERE guests.app = $1 AND at >= added GROUP BY guests.user_id`, app)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	all := map[string]time.Time{}
+	for rows.Next() {
+		var user string
+		var at int64
+		if err := rows.Scan(&user, &at); err != nil {
+			return nil, err
+		}
+		all[user] = time.Unix(at, 0)
+	}
+	return all, rows.Err()
+}
+
+// JoinAs lets someone in who has an account. Repeating it does no harm.
+func (p *Publisher) JoinAs(ctx context.Context, u User, app, secret string) error {
+	_, l, err := p.findLink(ctx, app, secret)
+	if err != nil {
+		return err
+	}
+	in, err := p.isIn(ctx, u, l)
+	if err != nil {
+		return err
+	}
+	if in {
+		if err := p.inForce(ctx, app); err != nil {
+			return errors.Join(errAlmost, err)
+		}
+		return nil
+	}
+	s, err := p.mayJoin(ctx, u.ID)
+	if err != nil {
+		return err
+	}
+	return p.join(ctx, l, u, s, 0)
+}
+
+// isIn says whether the app is theirs, or they are a guest with a role.
+func (p *Publisher) isIn(ctx context.Context, u User, l *link) (bool, error) {
+	if u.ID == l.Owner {
+		return true, nil
+	}
+	var guest bool
+	if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM guests WHERE app = $1 AND user_id = $2)`, l.App, u.ID).Scan(&guest); err != nil || !guest {
+		if err != nil {
+			err = cantNow(err)
+		}
+		return false, err
+	}
+	ok, err := p.access.May(ctx, u.ID, access.OpenApps)
+	if err != nil {
+		return false, errNoJoins
+	}
+	return ok, nil
+}
+
+// formRE is what rand.Text gives.
+var formRE = regexp.MustCompile(`^[A-Z2-7]{26}$`)
+
+// badName is a name that can't be had. The person chooses another.
+type badName struct{ text string }
+
+func (e *badName) Error() string { return e.text }
+
+var errInUse = &badName{"this username is in use. Choose another"}
+
+// oneTime is a password that only the key and this form give. It is never stored.
+func (k inviteKey) oneTime(app, form, name string) string {
+	return base64.RawURLEncoding.EncodeToString(k.mac("password", app, form, name))[:24]
+}
+
+// JoinNew makes an account for someone and lets them in. The same form again
+// gives the same password, for a while. soon says that the app doesn't open yet.
+func (p *Publisher) JoinNew(ctx context.Context, app, secret, form, name string) (password string, soon bool, err error) {
+	if !formRE.MatchString(form) {
+		return "", false, &userError{text: "the form is wrong. Open the link again"}
+	}
+	if err := registrar.CheckName(name); err != nil {
+		return "", false, &badName{err.Error()}
+	}
+	sum := sha256.Sum256([]byte(form))
+	hash := hex.EncodeToString(sum[:])
+	if password, soon, found, err := p.again(ctx, app, hash, form, name); found || err != nil {
+		return password, soon, err
+	}
+	key, l, err := p.findLink(ctx, app, secret)
+	if err != nil {
+		return "", false, err
+	}
+	if p.registrar == nil {
+		return "", false, errNewOnly
+	}
+	ctx = context.WithoutCancel(ctx) // a place is taken, and an account made
+	author := User{ID: l.Owner, Name: l.From}
+	var place int64
+	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if err := l.still(ctx, tx); err != nil {
+			return err
+		}
+		if err := p.hasRoom(ctx, tx, app); err != nil {
+			return err
+		}
+		if err := maxJoined.allow(ctx, tx, author); err != nil {
+			return err
+		}
+		err := tx.QueryRowContext(ctx, `INSERT INTO joins (app, number, key, name, form, taken, state) VALUES ($1, $2, $3, $4, $5, $6, 'ordered')
+			ON CONFLICT DO NOTHING RETURNING id`, app, l.number, l.key, name, hash, time.Now().Unix()).Scan(&place)
+		if errors.Is(err, sql.ErrNoRows) {
+			return errAlmost // the same form, at the same time
+		} else if err != nil {
+			return err
+		}
+		return p.audit(ctx, tx, author, app, inviteTried, name, "")
+	})
+	var told *userError
+	if errors.As(err, &told) && told.limit != "" {
+		p.noted(ctx, author, app, err)
+		return "", false, errNewOnly
+	} else if err != nil {
+		return "", false, joinError(err)
+	}
+	password = key.oneTime(app, form, name)
+	id, err := p.registrar.Create(ctx, name, password)
+	if errors.Is(err, registrar.ErrInUse) || errors.Is(err, registrar.ErrNotMade) {
+		if _, e := p.db.ExecContext(ctx, `DELETE FROM joins WHERE id = $1`, place); e != nil {
+			p.log.Error("a place wasn't given back, and runs out", "app", app, "err", e)
+		}
+		if errors.Is(err, registrar.ErrInUse) {
+			return "", false, errInUse
+		}
+		return "", false, errors.Join(errNewOnly, err)
+	} else if err != nil {
+		return "", false, errors.Join(errNewOnly, err) // the leader reports it
+	}
+	// Whatever comes of it, this account is in the registrar's reach: madeByLink.
+	if _, err := p.db.ExecContext(ctx, `UPDATE joins SET user_id = $1 WHERE id = $2`, id, place); err != nil {
+		p.log.Error("the ID of a new account isn't recorded", "user", id, "name", name, "err", err)
+	}
+	err = p.join(ctx, l, User{id, name}, &standing{needs: true}, place)
+	if err != nil && err != error(errAlmost) {
+		p.log.Error("an account was made, but its owner didn't join", "user", id, "name", name, "app", app, "err", err)
+		if e := p.lose(ctx, openJoin{id: place, app: app, user: id, name: name, state: joinOrdered},
+			fmt.Sprintf("The account %s was made for %s, but the link ended meanwhile or something failed. It has no role. ID %s", name, app, id)); e != nil {
+			p.log.Error("giving up a join", "err", e)
+		}
+		return "", false, err
+	}
+	return password, err != nil, nil
+}
+
+// again is for a form that was sent before.
+func (p *Publisher) again(ctx context.Context, app, hash, form, name string) (password string, soon, found bool, err error) {
+	var id, taken int64
+	var in, as, state, of string
+	err = p.db.QueryRowContext(ctx, `SELECT id, app, name, state, key, taken FROM joins WHERE form = $1`, hash).Scan(&id, &in, &as, &state, &of, &taken)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", false, false, nil
+	} else if err != nil {
+		return "", false, false, cantNow(err)
+	}
+	key, err := p.inviteKey()
+	switch {
+	case err != nil:
+		p.logKey(err)
+		return "", false, true, errNoJoins
+	case in != app || as != name:
+		return "", false, true, &userError{text: "this form was used already. Open the link again"}
+	case state == joinOrdered && time.Now().Add(-holdPlace).Unix() < taken:
+		return "", false, true, errAlmost
+	case state == joinOrdered || state == joinLost:
+		return "", false, true, &userError{text: "that didn't work. Open the link again, and choose another username"}
+	case of != key.id() || time.Now().Add(-showPassword).Unix() >= taken:
+		return "", false, true, errOver
+	}
+	if state == joinRecorded {
+		if err := p.finish(ctx, id); err != nil {
+			p.log.Warn("someone who joined waits for the role", "app", app, "err", err)
+			soon = true
+		}
+	}
+	return key.oneTime(app, form, name), soon, true, nil
+}
+
+// joinPage is what the pages show. The first three are for a page with the link.
+type joinPage struct {
+	App, From, Link string
+	URL             string // the app's
+	Form, Name      string
+	Wrong           string // with the name
+	Password        string
+	Soon            bool
+	NoNew           bool
+}
+
+// joinRoutes are the pages that work without a login.
+func (p *Publisher) joinRoutes(mux *http.ServeMux) {
+	handle := func(pattern string, f func(rw http.ResponseWriter, r *http.Request, app, secret string) error) {
+		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
+			if err := f(rw, r, r.PathValue("app"), r.PathValue("secret")); err != nil {
+				p.failJoin(rw, pattern, err)
+			}
+		})
+	}
+	// Whatever the method, so that no request with a link gets to the console.
+	mux.HandleFunc(joinPath, func(rw http.ResponseWriter, r *http.Request) { p.failJoin(rw, joinPath, errLink) })
+	handle("GET /join/{app}/{secret}", func(rw http.ResponseWriter, r *http.Request, app, secret string) error {
+		_, l, err := p.findLink(r.Context(), app, secret)
+		if err == nil {
+			err = p.hasRoom(r.Context(), p.db, app)
+		}
+		if err != nil {
+			return joinError(err)
+		}
+		// So that the link isn't in the address that goes through the login, and
+		// from there into its log. Whoever sends this cookie has the link.
+		http.SetCookie(rw, &http.Cookie{Name: joinCookie, Value: app + "/" + secret, Path: "/", MaxAge: 3600, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+		p.renderJoin(rw, http.StatusOK, "join", page{Title: l.From + " invites you to " + app, Data: joinPage{App: app, From: l.From, Link: r.URL.Path, NoNew: p.registrar == nil}})
+		return nil
+	})
+	handle("GET /join/{app}/{secret}/new", func(rw http.ResponseWriter, r *http.Request, app, secret string) error {
+		_, _, err := p.findLink(r.Context(), app, secret)
+		if err == nil {
+			err = p.hasRoom(r.Context(), p.db, app)
+		}
+		if err != nil {
+			return joinError(err)
+		}
+		if p.registrar == nil {
+			return errNewOnly
+		}
+		p.renderJoin(rw, http.StatusOK, "join-new", page{Title: "Choose a username", Data: joinPage{App: app, Link: r.URL.Path, Form: rand.Text()}})
+		return nil
+	})
+	handle("POST /join/{app}/{secret}/new", func(rw http.ResponseWriter, r *http.Request, app, secret string) error {
+		r.Body = http.MaxBytesReader(rw, r.Body, 4<<10)
+		if err := r.ParseForm(); err != nil {
+			return refuse("the form didn't arrive whole")
+		}
+		form, name := r.PostForm.Get("form"), strings.ToLower(strings.TrimSpace(r.PostForm.Get("username")))
+		password, soon, err := p.JoinNew(r.Context(), app, secret, form, name)
+		var bad *badName
+		if errors.As(err, &bad) {
+			// Also for a name that is wrong, the link has to work: see findLink.
+			if _, _, err := p.findLink(r.Context(), app, secret); err != nil {
+				return err
+			}
+			p.renderJoin(rw, http.StatusBadRequest, "join-new", page{Title: "Choose a username",
+				Data: joinPage{App: app, Link: r.URL.Path, Form: rand.Text(), Name: clean(cut(name, 30)), Wrong: capital(bad.text) + "."}})
+			return nil
+		} else if err != nil {
+			return err
+		}
+		p.renderJoin(rw, http.StatusOK, "joined-new", page{Title: "Your account", Data: joinPage{App: app, URL: p.appURL(app), Name: name, Password: password, Soon: soon}})
+		return nil
+	})
+}
+
+func cut(s string, n int) string { return s[:min(len(s), n)] }
+
+// joiningRoutes are for people who have an account, whatever their role is.
+func (p *Publisher) joiningRoutes(mux *http.ServeMux) {
+	handle := func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User, app, secret string) error) {
+		mux.HandleFunc(pattern, func(rw http.ResponseWriter, r *http.Request) {
+			u, ok := userFrom(r.Header)
+			if !ok {
+				http.Error(rw, "sign in first", http.StatusUnauthorized)
+				return
+			}
+			err := error(&userError{text: "open the link again"})
+			if c, e := r.Cookie(joinCookie); e == nil {
+				if app, secret, ok := strings.Cut(c.Value, "/"); ok {
+					err = f(rw, r, u, app, secret)
+				}
+			}
+			if err != nil {
+				p.failJoin(rw, pattern, err)
+			}
+		})
+	}
+	handle("GET "+joiningPath, func(rw http.ResponseWriter, r *http.Request, u User, app, secret string) error {
+		_, l, err := p.findLink(r.Context(), app, secret)
+		if err != nil {
+			return err
+		}
+		if in, err := p.isIn(r.Context(), u, l); err != nil {
+			return err
+		} else if !in {
+			if _, err := p.mayJoin(r.Context(), u.ID); err != nil {
+				return err
+			}
+			if err := p.hasRoom(r.Context(), p.db, app); err != nil {
+				return joinError(err)
+			}
+		}
+		p.renderJoin(rw, http.StatusOK, "joining", page{User: u, Title: l.From + " invites you to " + app, Data: joinPage{App: app, From: l.From}})
+		return nil
+	})
+	handle("POST "+joiningPath, func(rw http.ResponseWriter, r *http.Request, u User, app, secret string) error {
+		r.Body = http.MaxBytesReader(rw, r.Body, 4<<10)
+		if err := r.ParseForm(); err != nil {
+			return refuse("the form didn't arrive whole")
+		}
+		if r.PostForm.Get("app") != app { // another link was opened since
+			return refuse("open the link again")
+		}
+		if err := p.JoinAs(context.WithoutCancel(r.Context()), u, app, secret); err != nil {
+			return err
+		}
+		// Not a redirect: browsers apply form-action to where a form leads in the end.
+		to := p.appURL(app)
+		rw.Header().Set("Refresh", "0; url="+to)
+		p.renderJoin(rw, http.StatusOK, "joined", page{User: u, Title: "You can open " + app, Data: joinPage{App: app, URL: to}})
+		return nil
+	})
+}
+
+// failJoin logs the pattern and never the address, which has the link.
+func (p *Publisher) failJoin(rw http.ResponseWriter, pattern string, err error) {
+	var told *userError
+	if !errors.As(err, &told) {
+		told = errNoJoins
+	}
+	if err != error(told) {
+		p.log.Error("joining failed", "page", pattern, "err", err)
+	}
+	pg := page{Title: "That didn't work", Error: capital(told.text) + "."}
+	if told == errAlmost {
+		pg.Title = "Almost there"
+	}
+	p.renderJoin(rw, cmp.Or(told.status, http.StatusBadRequest), "join-failed", pg)
+}
+
+// renderJoin keeps the link out of the Referer. It isn't no-referrer, with which
+// browsers wouldn't say either which origin a form comes from.
+func (p *Publisher) renderJoin(rw http.ResponseWriter, status int, name string, pg page) {
+	p.renderAs(rw, status, name, pg, "strict-origin")
+}

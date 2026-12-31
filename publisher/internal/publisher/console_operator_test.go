@@ -625,3 +625,42 @@ func TestWhatNothingAndARebuildDont(t *testing.T) {
 	e.worker.Unlock()
 	e.see("/operator/repairs", "A rebuild brings back")
 }
+
+// Links on the operator's pages: a role that is taken ends them, and an account
+// that the registrar made gets no more rights without a warning.
+func TestTheOperatorsPagesAndLinks(t *testing.T) {
+	e, _, f := inviting(t)
+	e.p.cfg.NewConsole = "everyone"
+	e.visit(olga)
+	e.admin("POST", "/operator/id-olga/on")
+	link := e.link("todo")
+	e.registers(link, e.form(link), "zoe")
+	if f.orders != 1 {
+		t.Fatal(f.orders)
+	}
+	e.role(bob, access.Viewer)
+	e.joins(bob, link)
+
+	const made, zoe = "This account was made through an invite link.", "/operator/people/id-zoe"
+	e.see(zoe+"/role", made, "Before you make them a creator", "It also ends those apps’ invite links.")
+	e.see(zoe+"/operator", made, "Before you make them an operator")
+	for _, page := range []string{"/role", "/operator"} {
+		if text := e.see("/operator/people/id-bob" + page); strings.Contains(text, made) {
+			t.Error(page, text)
+		}
+	}
+	wantText(t, e.admin("POST", "/operator/id-zoe/on"), "TAKE IT OUT OF THE GROUP")
+	for _, path := range []string{"/operator/id-zoe/off", "/operator/id-bob/on", "/operator/id-bob/off"} {
+		if text := e.admin("POST", path); strings.Contains(text, "GROUP") {
+			t.Error(path, text)
+		}
+	}
+
+	if status, _, text := e.send(olga, "/operator/people/id-bob/role", url.Values{"role": {"none"}}, nil); status != 303 {
+		t.Fatal(status, text)
+	}
+	e.staysOut(dave, link, errLink)
+	if n := e.count(`SELECT count(*) FROM audit WHERE event = $1 AND user_id = 'id-olga' AND app = 'todo'`, inviteEnded); n != 1 {
+		t.Error("the audit log doesn't say who ended the link:", n)
+	}
+}

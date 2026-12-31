@@ -607,6 +607,25 @@ type env struct {
 	worker *fakeWorker
 	url    string
 	log    slog.Handler // or nil
+	logged *logged      // what it logged, if log is nil
+}
+
+// logged is all that the publisher logged.
+type logged struct {
+	sync.Mutex
+	b bytes.Buffer
+}
+
+func (l *logged) Write(b []byte) (int, error) {
+	l.Lock()
+	defer l.Unlock()
+	return l.b.Write(b)
+}
+
+func (l *logged) String() string {
+	l.Lock()
+	defer l.Unlock()
+	return l.b.String()
 }
 
 // setup is a publisher where anna and bob are creators. No role can be changed
@@ -636,7 +655,7 @@ func setupWith(t *testing.T, s *accesstest.Server) *env {
 	ws.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
 	ws.StartTLS()
 	t.Cleanup(ws.Close)
-	e := &env{t: t, worker: f, cfg: Config{Name: "my-apps", PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", Scope: "publish",
+	e := &env{t: t, logged: &logged{}, worker: f, cfg: Config{Name: "my-apps", PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", Scope: "publish",
 		AppsDomain: "apps.example.com", DataDir: dir, WorkerURL: strings.Replace(ws.URL, "127.0.0.1", "localhost", 1),
 		DatabaseURL: testDB(t), NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
 		WorkerCert: dir + "/client.crt", WorkerKey: dir + "/client.key", WorkerCA: dir + "/ca.crt"}}
@@ -686,7 +705,7 @@ func (e *env) another() (p *Publisher, url string, stop func()) {
 	e.t.Helper()
 	log := e.log
 	if log == nil {
-		log = slog.DiscardHandler
+		log = slog.NewJSONHandler(e.logged, &slog.HandlerOptions{Level: slog.LevelDebug})
 	}
 	p, err := New(e.cfg, slog.New(log))
 	if err != nil {

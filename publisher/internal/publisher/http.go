@@ -26,6 +26,9 @@ func (p *Publisher) Handler() http.Handler {
 		rw.Write(css)
 	})
 	mux.HandleFunc(console.AssetPattern, console.ServeAsset)
+	join := http.NewServeMux()
+	p.joinRoutes(join)
+	mux.Handle(joinPath, http.NewCrossOriginProtection().Handler(join))
 	mux.Handle("/", p.console())
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		h := rw.Header()
