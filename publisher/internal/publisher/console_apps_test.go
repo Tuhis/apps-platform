@@ -281,7 +281,7 @@ func TestListByRole(t *testing.T) {
 		}
 	}
 	_, text := e.browse(anna, "GET", "/connect", nil, nil)
-	has(t, text, theSteps, "<pre data-copy>", "Claude Desktop or claude.ai", "Add marketplace", "path:plugin&#39;\nopencode mcp auth ioio-vibe</pre>", `<a href="/connect" aria-current="page"`,
+	has(t, text, theSteps, "<pre data-copy>", "Claude Desktop or claude.ai", "Add marketplace", "path:plugin&#39;</pre>", "<code>/mcps</code>", "-opencode mcp auth", `<a href="/connect" aria-current="page"`,
 		"Only you can open a new app.", "There are no backups.", "link to download its data", "The operator can read what your apps print", "a short note about it")
 
 	e.app("todo", func(a *fakeApp) { a.use = args{"crashed": true} })

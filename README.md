@@ -528,8 +528,10 @@ The same folder is a plugin for opencode 2, which doesn't read Claude Code's:
 
 ```bash
 opencode plugin add 'github:Tuhis/apps-platform#main::path:plugin'
-opencode mcp auth ioio-vibe
 ```
+
+Then sign in with `/mcps` in opencode. `opencode mcp auth ioio-vibe` does the same, but
+right after installing it can fail, because opencode is still loading the plugin.
 
 `plugin/opencode.js` registers the server from `.mcp.json` and the same skill. It
 also makes opencode ask before `share_app`, `invite_link` and `delete_app`, every
