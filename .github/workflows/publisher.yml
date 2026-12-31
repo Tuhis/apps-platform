@@ -7,6 +7,9 @@
 # can open a pull request that changes what runs here.
 #
 # The sealed values in the worker's testdata are read by the tests here too.
+#
+# It should take at most 90 seconds. So nothing waits for anything but the last
+# job, and the slow tests are divided over several runners.
 name: publisher
 
 on:
@@ -30,9 +33,17 @@ defaults:
 
 jobs:
   publisher-test:
+    name: publisher-test (${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        # internal/publisher has most of the tests. Each number runs every third
+        # one of them, and rest is all other packages.
+        part: [1, 2, 3, rest]
     env:
+      PART: ${{ matrix.part }}
       TEST_DATABASE_URL: postgres://postgres:x@127.0.0.1:5433/postgres
       TEST_OPENFGA_URLS: http://127.0.0.1:8181,http://127.0.0.1:8182
       TEST_KEYCLOAK_URL: http://127.0.0.1:8183
@@ -40,73 +51,155 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      # Keycloak takes a minute or so to start. The checks before the tests
-      # don't need it.
-      - run: docker compose -f compose.test.yaml up -d
+      # Meanwhile the rest goes on. Only the registrar's tests, in rest, need
+      # Keycloak, which takes longest to start.
+      - name: Start the servers
+        run: |
+          [ "$PART" = rest ] || only="openfga-1 openfga-2"
+          docker compose -f compose.test.yaml up -d --quiet-pull $only > "$RUNNER_TEMP/compose.log" 2>&1 &
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: publisher/go.mod
           cache-dependency-path: publisher/go.sum
-      - run: test -z "$(gofmt -l . | tee /dev/stderr)"
-      - run: go vet ./...
-      - run: docker compose -f compose.test.yaml up -d --wait
-      - run: go test -race ./...
-      - run: go mod tidy -diff
+      - if: matrix.part == 'rest'
+        run: |
+          test -z "$(gofmt -l . | tee /dev/stderr)"
+          go vet ./...
+          go mod tidy -diff
+      - name: Build the tests
+        run: |
+          if [ "$PART" = rest ]; then
+            go test -race -run '^$' ./... > /dev/null
+          else
+            go test -race -c -o "$RUNNER_TEMP/publisher.test" ./internal/publisher
+          fi
+      - name: Wait for the servers
+        run: |
+          [ "$PART" = rest ] || only="openfga-1 openfga-2"
+          docker compose -f compose.test.yaml up -d --quiet-pull --wait $only || { cat "$RUNNER_TEMP/compose.log"; exit 1; }
+      - name: Test
+        run: |
+          if [ "$PART" = rest ]; then
+            go test -race $(go list ./... | grep -v '/internal/publisher$')
+          else
+            cd internal/publisher
+            "$RUNNER_TEMP/publisher.test" -test.list . > "$RUNNER_TEMP/all"
+            names=$(awk -v part="$PART" 'NR % 3 == part % 3' "$RUNNER_TEMP/all" | paste -sd '|')
+            echo "$(wc -l < "$RUNNER_TEMP/all") tests, of which this runs every third one"
+            test -n "$names"
+            "$RUNNER_TEMP/publisher.test" -test.timeout 10m -test.run "^($names)\$"
+          fi
 
   # The console's pages, in real browsers. Its packages come from npm, so it can
   # publish nothing and has no secrets, and the image has nothing of it.
   publisher-browser:
+    name: publisher-browser (${{ matrix.browser }} ${{ matrix.part }})
     runs-on: ubuntu-24.04
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        browser: [chromium, webkit]
+        part: [1, 2, 3]
+    env:
+      BROWSER: ${{ matrix.browser }}
+      PART: ${{ matrix.part }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      # WebKit needs hundreds of packages that the runner doesn't have. The image
+      # of the same version has them, and loads faster than they install.
+      - name: Start WebKit
+        if: matrix.browser == 'webkit'
+        working-directory: publisher/browser
+        run: |
+          version=$(jq -r '.packages["node_modules/@playwright/test"].version' package-lock.json)
+          docker run -d --init --network host "mcr.microsoft.com/playwright:v$version-noble" \
+            npx -y "playwright@$version" run-server --port 3111 --host 127.0.0.1 > "$RUNNER_TEMP/webkit.log" 2>&1 &
+          echo WEBKIT=ws://127.0.0.1:3111/ >> "$GITHUB_ENV"
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: publisher/go.mod
-          cache: false
+          # Two files, so that the key isn't the one of the tests above, which
+          # keep more.
+          cache-dependency-path: |
+            publisher/go.sum
+            publisher/browser/package-lock.json
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           package-manager-cache: false
       - run: npm ci --ignore-scripts
         working-directory: publisher/browser
-      # It takes a minute. Once it hung, and held up a deployment for 20.
-      - run: npx playwright install --with-deps chromium webkit
+      # The runner has what Chromium needs. Installing hung once, and held up a
+      # deployment for 20 minutes.
+      - run: npx playwright install --only-shell chromium
+        if: matrix.browser == 'chromium'
         working-directory: publisher/browser
-        timeout-minutes: 6
-      - run: npx playwright test
+        timeout-minutes: 3
+      - name: Wait for WebKit
+        if: matrix.browser == 'webkit'
+        run: |
+          timeout 120 sh -c 'until nc -z 127.0.0.1 3111; do sleep 0.5; done' || { cat "$RUNNER_TEMP/webkit.log"; exit 1; }
+      - run: npx playwright test --project "$BROWSER" --shard "$PART/3"
         working-directory: publisher/browser
       # With a picture of every page, for whoever reviews a change.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:
-          name: console-pages
+          name: console-pages-${{ matrix.browser }}-${{ matrix.part }}
           path: publisher/browser/report
           retention-days: 14
           if-no-files-found: ignore
 
+  # Beside the tests, to save time. What main pushes has no tag, so nobody finds
+  # it, until publisher-publish gives it one.
   publisher-image:
-    needs: [publisher-test, publisher-browser]
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     permissions:
       contents: read
       packages: write
+    outputs:
+      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - run: docker build -t publisher --label org.opencontainers.image.source=https://github.com/${{ github.repository }} .
-      - name: Push
-        if: github.ref == 'refs/heads/main'
+      - id: build
         env:
+          MAIN: ${{ github.ref == 'refs/heads/main' }}
           GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           ACTOR: ${{ github.actor }}
         run: |
+          if [ "$MAIN" != true ]; then
+            docker build .
+            exit
+          fi
+          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
+          docker buildx create --use
+          docker buildx build --provenance=false \
+            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+            --output type=image,name=ghcr.io/tuhis/apps-publisher,push-by-digest=true,name-canonical=true,push=true \
+            --metadata-file "$RUNNER_TEMP/image.json" .
+          jq -r '"digest=" + ."containerimage.digest"' "$RUNNER_TEMP/image.json" | tee -a "$GITHUB_OUTPUT"
+
+  publisher-publish:
+    if: github.ref == 'refs/heads/main'
+    needs: [publisher-test, publisher-browser, publisher-image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      packages: write
+    steps:
+      - working-directory: .
+        env:
+          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          ACTOR: ${{ github.actor }}
+          DIGEST: ${{ needs.publisher-image.outputs.digest }}
+        run: |
           image=ghcr.io/tuhis/apps-publisher:$(date -u +%Y%m%d%H%M%S)
           echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker tag publisher "$image"
-          docker push "$image"
+          docker buildx imagetools create -t "$image" "ghcr.io/tuhis/apps-publisher@$DIGEST"
           echo "Pushed \`$image\`" >> "$GITHUB_STEP_SUMMARY"
