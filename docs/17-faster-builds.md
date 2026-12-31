@@ -55,6 +55,7 @@ An image from `scratch` with one program also has nearly nothing to write out.
 | D6 | **It is tried with a build before any deployment gets it** | BuildKit has to accept a state that it finds, and every build would fail if it didn't |
 | D7 | **A deployment ends the preparing**, which begins again later. It is made anew when the builder or the template changes, and after a week | Preparing takes about four minutes. The week is for updates of the image with that name |
 | D8 | **The template writes its program to a directory of its own**, `/out/app` | To copy a file from `/`, BuildKit reads all of the image. That took 12 s |
+| D9 | **The `static` template has a small server of its own, in Go**, built on the prepared image. *Added 2026-12-31* | busybox starts a process and a connection for each request, which is slow under gVisor, and its pages weren't compressed: [the numbers](#static-pages). It builds a second or two slower |
 
 ## Considered and rejected
 
@@ -63,6 +64,8 @@ An image from `scratch` with one program also has nearly nothing to write out.
 | The agent compiles, and uploads the program | As fast, but needs Go there, doesn't work with `put_files`, and a forgotten step puts an old program live without an error |
 | A cache that all builds write to | See D1 |
 | Publishing the prepared image in a registry | Each build would still download and unpack it |
+| nginx, or static-web-server, for static pages | nginx was half as fast with small pages and faster with large ones, and is one more image to download at each build. static-web-server was slower than both |
+| Publishing an image with our static server | It would build in about 3 s, but is one more thing to release and update |
 | Making it when the VM's system is built | Nix would need every file by its hash, and a VM to run BuildKit in |
 
 ## A cache for each person, measured
@@ -146,6 +149,42 @@ BuildKit runs as before in gVisor, and nothing changes for an app that runs.
 - `internal/worker/toolchain.go`: when it is made, how it becomes an image, and which image a
   build gets.
 - It takes about 0.8 GB of the disk that may be lost.
+
+### Static pages
+
+The template's `main.go` reads `public` when it starts, keeps up to 64 MB of it in memory and
+compresses text once. A browser asks each time whether its copy is still good, and gets an
+answer without the content if so. `plugin-test/testdata/static_test.go` tests it.
+
+Measured 2026-12-31 under gVisor with one core, without the proxies in front, on a busy
+machine, two runs each:
+
+| | busybox, before | The template's server |
+|---|---|---|
+| One visitor, a small page, median | 4.3 to 4.8 ms | 0.4 to 0.5 ms |
+| 20 connections, a small page | 174 to 178 requests/s | 2,890 to 3,490 requests/s |
+| 10 connections, a script of 392 KB | 162 requests/s | 1,040 requests/s |
+| What is sent of that script | 392 KB | 97 KB |
+| Build, once the prepared image is in the disk cache | 3.9 to 5.5 s | 5.0 to 5.9 s |
+
+The very first build after the image was loaded took 17 s.
+
+### In production
+
+Measured 2026-12-31, one deployment each, on a quiet platform. From the call of `deploy` until
+the app was live, with up to a second of overhead from measuring:
+
+| Deployment | Until live | The build's steps |
+|---|---|---|
+| `static`, as it is | 6.6 s | 2.1 s |
+| `static`, a page changed, twice | 7.6 and 8.6 s | 2.0 and 2.2 s |
+| `go`, as it is | 10.6 s | 3.2 s |
+| `go`, its code changed | 8.7 s | 3.4 s |
+| `go`, a package added that it didn't have | 9.7 s | 3.6 s |
+
+The prepared image was used in all six. The other 4 to 7 s go into what is around the steps, such
+as starting the sandbox, loading the image and starting the app. The logs don't say how much
+each takes.
 
 ## Chunks
 
