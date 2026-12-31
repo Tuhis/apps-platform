@@ -1,3 +1,5 @@
 /* How one signs in. */
 .choice > p { margin-bottom: 1.1rem; }
 .choice > .cancel { margin-bottom: 0; }
+.card > ul.keys:first-child { margin: -.5rem 0 .6rem; }
+.keys + p { margin-bottom: 1.1rem; }

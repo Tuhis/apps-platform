@@ -257,6 +257,9 @@ func makeAccounts(log *slog.Logger) error {
 	env, missing := settings()
 	cfg := registrar.Config{URL: env("KEYCLOAK_URL"), Realm: env("KEYCLOAK_REALM"), ClientID: env("KEYCLOAK_CLIENT_ID"), SecretFile: env("KEYCLOAK_CLIENT_SECRET_FILE"),
 		Group: env("KEYCLOAK_GROUP"), KeyFile: env("REGISTRAR_KEY_FILE")}
+	if cfg.KeysClient = os.Getenv("KEYCLOAK_KEYS_CLIENT_ID"); cfg.KeysClient != "" { // optional
+		cfg.KeysReturn = env("PUBLIC_URL") + publisher.KeysReturn
+	}
 	listen, status := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
@@ -315,6 +318,7 @@ func run(log *slog.Logger) error {
 	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
 	cfg.SecretsPublicKey = os.Getenv("SECRETS_PUBLIC_KEY")       // optional
 	cfg.AccountClient = os.Getenv("ACCOUNT_CLIENT_ID")           // optional
+	cfg.KeysClient = os.Getenv("ACCOUNT_KEYS_CLIENT_ID")         // optional, and needs the registrar
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err

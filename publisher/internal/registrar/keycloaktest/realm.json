@@ -10,6 +10,7 @@
   "webAuthnPolicyPasswordlessRequireResidentKey": "Yes",
   "adminPermissionsEnabled": true,
   "passwordPolicy": "length(14) and notUsername(undefined)",
+  "clientScopeMappings": {"account": [{"client": "account-keys", "roles": ["view-profile"]}]},
   "groups": [{"name": "joined"}, {"name": "other"}],
   "clients": [
     {
@@ -30,6 +31,26 @@
       "attributes": {"pkce.code.challenge.method": "S256"},
       "defaultClientScopes": [],
       "optionalClientScopes": []
+    },
+    {
+      "clientId": "account-keys",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8199/account/passkeys/list"],
+      "attributes": {"pkce.code.challenge.method": "S256", "use.refresh.tokens": "false", "access.token.lifespan": "60"},
+      "defaultClientScopes": [],
+      "optionalClientScopes": [],
+      "protocolMappers": [
+        {"name": "the account's own API", "protocol": "openid-connect", "protocolMapper": "oidc-audience-mapper",
+          "config": {"included.client.audience": "account", "access.token.claim": "true", "id.token.claim": "false"}},
+        {"name": "may look, not change", "protocol": "openid-connect", "protocolMapper": "oidc-usermodel-client-role-mapper",
+          "config": {"usermodel.clientRoleMapping.clientId": "account", "claim.name": "resource_access.account.roles", "jsonType.label": "String", "multivalued": "true", "access.token.claim": "true", "id.token.claim": "false"}},
+        {"name": "whose it is", "protocol": "openid-connect", "protocolMapper": "oidc-sub-mapper",
+          "config": {"access.token.claim": "true"}}
+      ]
     },
     {
       "clientId": "console",

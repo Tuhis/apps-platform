@@ -41,6 +41,7 @@ type Config struct {
 	LogsURL string // an OTLP collector for apps' logs, or empty
 
 	AccountClient string // the login's client for changing passkeys and passwords, or empty: then the console has no page for it
+	KeysClient    string // the login's client for listing one's passkeys, which the registrar does. Or empty: then the page leads to the login's own list
 
 	Access access.Config // where people's roles are
 

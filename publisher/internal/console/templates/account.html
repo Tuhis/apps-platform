@@ -19,12 +19,35 @@
 {{define "account-done"}}{{template "top" .}}
 <div class="ask">
 {{if .Done}}<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>
-<section class="say"><h1>{{if eq .What "passkey"}}Your passkey is ready.{{else}}Your password is changed.{{end}}</h1>
-<p>{{if eq .What "passkey"}}Next time, choose “Sign in with Passkey” at the login.{{else}}Use the new one the next time you sign in.{{end}}</p></section>
-<a class="button" href="/">Back to your apps</a>
+<section class="say"><h1>{{if eq .What "passkey"}}Your passkey is ready.{{else if eq .What "removal"}}Your passkey is removed.{{else}}Your password is changed.{{end}}</h1>
+<p>{{if eq .What "passkey"}}Next time, choose “Sign in with Passkey” at the login.{{else if eq .What "removal"}}It can’t sign in any more. Your phone or password manager may still offer it: delete it there too.{{else}}Use the new one the next time you sign in.{{end}}</p></section>
+{{if eq .What "removal"}}<a class="button" href="/account/passkeys">Your passkeys</a>{{else}}<a class="button" href="/">Back to your apps</a>{{end}}
 {{else}}<section class="say"><h1>{{if .Cancelled}}Nothing was changed.{{else}}That didn’t work.{{end}}</h1>
-<p>{{if .Cancelled}}You cancelled at the login.{{else}}The login didn’t say why. Try again, and tell the operator if it happens again.{{end}}</p></section>
-<a class="button" href="/account/{{.What}}">Try again</a>{{end}}
-<p class="cancel"><a class="link" href="/account">Your account</a></p>
+<p>{{if .Cancelled}}You cancelled at the login.{{else if eq .What "removal"}}The login didn’t say why. Maybe the passkey was gone already: look at the list again.{{else}}The login didn’t say why. Try again, and tell the operator if it happens again.{{end}}</p></section>
+{{if eq .What "removal"}}<a class="button" href="/account/passkeys">Your passkeys</a>{{else}}<a class="button" href="/account/{{.What}}">Try again</a>{{end}}{{end}}
+<p class="cancel">{{if and .Done .Lists (eq .What "passkey")}}<a class="link" href="/account/passkeys">Your passkeys</a>{{else}}<a class="link" href="/account">Your account</a>{{end}}</p>
 </div>
+{{template "bottom" .}}{{end}}
+
+{{define "passkeys"}}{{template "top" .}}
+<div class="ask">
+<a class="back" href="/account">Your account</a>
+{{if .Failed}}<section class="say"><h1>The list isn’t there.</h1><p>The login didn’t give it. Your passkeys still work.</p></section>
+<a class="button" href="/account/passkeys">Try again</a>
+<p class="cancel"><a class="link" href="{{.Login}}">See them at the login</a></p>
+{{else if .Other}}<section class="say"><h1>The login has another account.</h1><p>It isn’t signed in as {{template "name" .User}}, as this console is. Sign out here, and in again.</p></section>
+<a class="button" href="/oauth2/logout">Sign out</a>
+{{else}}{{$last := .Last}}<section class="say"><h1>Your passkeys.</h1><p>{{if .Password}}You can also sign in with your password.{{else}}You have no password.{{end}}</p></section>
+<section class="card">
+{{if .Keys}}<ul class="rows keys">{{range .Keys}}<li><span>{{if .Name}}{{template "name" .Name}}{{else}}Passkey{{end}}<small>Added {{template "time" .Made}}</small></span>
+{{if not $last}}<a class="link" href="/account/passkeys/remove?id={{.ID}}" aria-label="Remove {{or .Name "Passkey"}}">Remove</a>{{end}}</li>
+{{end}}</ul>
+{{if $last}}<p>This is your only way to sign in. To remove it, first <a href="/account/passkey">add another passkey</a> or <a href="/account/password">a password</a>.</p>{{end}}
+{{else}}<p>You have none yet. With one, you sign in with your fingerprint, your face or your screen lock.</p>{{end}}
+<a class="button{{if .Keys}} quiet{{end}}" href="/account/passkey">Add a passkey</a></section>
+{{if and .Keys (not $last)}}<ul class="facts">
+<li>Lost a device? Remove its passkey here, and it can’t sign in with it any more.</li>
+<li>The login asks you before it removes one, and maybe to sign in again.</li>
+</ul>{{end}}
+{{end}}</div>
 {{template "bottom" .}}{{end}}

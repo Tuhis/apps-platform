@@ -424,6 +424,14 @@ public, with PKCE (`S256`), no scopes, and `<PUBLIC_URL>/account/done` as its on
 to. **Don't call it `account`**: Keycloak has one of that name. Without the setting there is no such
 page. Make the client before setting it.
 
+`/account/passkeys` lists one's passkeys, and leads to the login to remove one. The registrar gets
+the list, so it needs a second client, named in the publisher's `ACCOUNT_KEYS_CLIENT_ID` and the
+registrar's `KEYCLOAK_KEYS_CLIENT_ID`, and the registrar needs `PUBLIC_URL` too. The client is like
+the first one, but returns to `<PUBLIC_URL>/account/passkeys/list`, and its token is good for one
+thing: looking at one's own account. `account-keys` in `keycloaktest/realm.json` has all of it: the
+role `view-profile` of the client `account` as its only scope, three mappers, no refresh tokens and a
+minute to live. Without these settings the page leads to the login's own list.
+
 The login's pages have the console's look from `login-theme/ioio-vibe`, a theme for Keycloak: a
 stylesheet and texts, no templates. After a change there, count up the `v=` in its
 `theme.properties`, and copy it to the private side. `messages_en.properties` names the shortest

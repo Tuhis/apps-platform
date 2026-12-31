@@ -34,7 +34,7 @@ change on the private side".
 | R15 | [Ask for access](#r15--ask-for-access) | 💡 proposed 2026-12-31 |
 | R16 | [Operators invite creators](#r16--operators-invite-creators) | 🔧 built 2026-12-31, from [`docs/16`](docs/16-creator-links.md). Left: trying it in production |
 | R17 | [Faster builds](#r17--faster-builds) | ✅ done 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md) |
-| R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
+| R18 | [Your account](#r18--your-account) | 🔧 in use since 2026-12-31, from [`docs/18`](docs/18-your-account.md). YA3, the list of passkeys, is built. Left: trying it in production |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
@@ -458,12 +458,14 @@ look.
 
 - **YA1**: the page, and the way there and back.
 - **YA2**: the login's look.
+- **YA3**: one's passkeys on a page of the console, and removing them.
 
 **Order**: Needs R4. The private side needs a client and the theme in the login.
 
-**Acceptance**: [YA1 and YA2](docs/18-your-account.md#chunks).
+**Acceptance**: [YA1 to YA3](docs/18-your-account.md#chunks).
 
-**Status**: ✅ done 2026-12-31. A test goes the whole way in a real browser, with the
+**Status**: 🔧 YA1 and YA2 are done, and YA3 is built, 2026-12-31. Left: trying YA3 in
+production. A test goes the whole way in a real browser, with the
 real login and the same proxy as in production, from a one-time password to a passkey and a new
 password. In use since the same day, and [checked in production](docs/18-your-account.md#in-production)
 with a temporary account and a simulated authenticator, and then by the owner.

@@ -1,7 +1,8 @@
 // Package registrar makes accounts in the login, Keycloak, for people who join
 // through a link (docs/03-invite-links.md, D3 to D5). It is a program of its own
 // because the publisher must not have the credential that this takes. This file
-// is that program, client.go is the publisher's side.
+// is that program, client.go is the publisher's side. It also lists somebody's
+// own passkeys, without that credential: keys.go.
 package registrar
 
 import (
@@ -29,6 +30,10 @@ type Config struct {
 	SecretFile string // the client's secret. Both files are read each time, so that a new one needs no restart
 	Group      string // its name, without a slash. Accounts are made in it, and the credential reaches nothing else
 	KeyFile    string // what the publisher must show
+
+	// The login's client for looking at one's own passkeys, and where in the
+	// console it returns to. Without them there is no list.
+	KeysClient, KeysReturn string
 }
 
 const (
@@ -72,8 +77,8 @@ type Registrar struct {
 	log  *slog.Logger
 	http *http.Client
 	now  func() time.Time
-	// tokenIn and createIn, which tests change
-	tokenIn, createIn time.Duration
+	// The constants, which tests change.
+	tokenIn, createIn, keysIn time.Duration
 
 	ready atomic.Bool
 	up    atomic.Bool
@@ -89,14 +94,21 @@ type Registrar struct {
 }
 
 func New(cfg Config, log *slog.Logger) *Registrar {
-	return &Registrar{cfg: cfg, log: log, http: oneShot(), now: time.Now, tokenIn: tokenIn, createIn: createIn}
+	return &Registrar{cfg: cfg, log: log, http: oneShot(), now: time.Now, tokenIn: tokenIn, createIn: createIn, keysIn: keysIn}
 }
 
-// Handler takes one order, POST /accounts. It isn't a ServeMux, which would
-// answer some requests before the key is looked at.
+// Handler takes two orders, POST /accounts and POST /keys. It isn't a ServeMux,
+// which would answer some requests before the key is looked at.
 func (g *Registrar) Handler() http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		status, res := g.answer(rw, r)
+		status, res := g.allowed(r)
+		if status == 0 && r.RequestURI == keysPath && g.cfg.KeysClient != "" {
+			g.serveKeys(rw, r)
+			return
+		}
+		if status == 0 {
+			status, res = g.answer(rw, r)
+		}
 		switch res.Result {
 		case made:
 			g.made.Add(1)
@@ -114,19 +126,26 @@ func (g *Registrar) Handler() http.Handler {
 	})
 }
 
-func (g *Registrar) answer(rw http.ResponseWriter, r *http.Request) (int, result) {
-	refuse := func(status int, why string) (int, result) {
-		g.log.Warn("refused", "why", why)
-		return status, result{Result: refused, Why: why}
-	}
+func (g *Registrar) refuse(status int, why string) (int, result) {
+	g.log.Warn("refused", "why", why)
+	return status, result{Result: refused, Why: why}
+}
+
+// allowed looks at the publisher's key. It returns no status if that is right.
+func (g *Registrar) allowed(r *http.Request) (int, result) {
 	key, err := readKey(g.cfg.KeyFile)
 	if err != nil {
 		g.log.Error("the key can't be read", "err", err)
 		return http.StatusInternalServerError, result{Result: failed, Why: "the registrar isn't set up"}
 	}
 	if h := r.Header.Values("Authorization"); len(h) != 1 || !same(h[0], "Bearer "+key) {
-		return refuse(http.StatusUnauthorized, "wrong key")
+		return g.refuse(http.StatusUnauthorized, "wrong key")
 	}
+	return 0, result{}
+}
+
+func (g *Registrar) answer(rw http.ResponseWriter, r *http.Request) (int, result) {
+	refuse := g.refuse
 	if r.RequestURI != path {
 		return refuse(http.StatusNotFound, "no such path")
 	}
