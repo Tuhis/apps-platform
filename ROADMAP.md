@@ -33,7 +33,7 @@ change on the private side".
 | R14 | [Hear of shared apps, and leave them](#r14--hear-of-shared-apps-and-leave-them) | 💡 proposed 2026-12-31 |
 | R15 | [Ask for access](#r15--ask-for-access) | 💡 proposed 2026-12-31 |
 | R16 | [Operators invite creators](#r16--operators-invite-creators) | 🔧 built 2026-12-31, from [`docs/16`](docs/16-creator-links.md). Left: trying it in production |
-| R17 | [Faster builds](#r17--faster-builds) | 🔧 being built since 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md). FA1, a prepared Go image, is done, and the code of FA2, the same for Node and Python with build times as metrics. Left: FA2 in production |
+| R17 | [Faster builds](#r17--faster-builds) | ✅ done 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md) |
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
 
@@ -438,11 +438,10 @@ them unpacked and read-only. Builds still leave nothing for each other.
 
 **Acceptance**: [FA1 and FA2](docs/17-faster-builds.md#chunks).
 
-**Status**: 🔧 FA1 is done and checked in production, 2026-12-31: the Go template was live
-8.7 s after a change, and 9.7 s after one that added a package
-([the times](docs/17-faster-builds.md#in-production)). The code of FA2 is done: Node's and
-Python's images are prepared too, and each app's build times are metrics. No cache for each
-person for now (OD1). Left: FA2's times in production.
+**Status**: ✅ done and checked in production, 2026-12-31
+([the times](docs/17-faster-builds.md#in-production)). The Go template is live within 10 s of a
+change (FA1). Node's build takes 20 s instead of 45, and Python's 15 s instead of 26 (FA2). No cache
+for each person for now (OD1): each app's build times are metrics, to decide again by.
 
 ## R18 — Your account
 
