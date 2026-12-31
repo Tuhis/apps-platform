@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.2.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.1.0...publisher/v1.2.0) (2026-12-31)
+
+
+### Features
+
+* **publisher:** creators invite creators, as many as an operator allows (R19) ([#122](https://github.com/Tuhis/apps-platform/issues/122)) ([2e1ff2f](https://github.com/Tuhis/apps-platform/commit/2e1ff2f73fea63141664795c6f5b0e48ba4dbc0d))
+
 ## [1.1.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.0.0...publisher/v1.1.0) (2026-12-31)
 
 

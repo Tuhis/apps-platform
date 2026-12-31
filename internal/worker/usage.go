@@ -340,8 +340,8 @@ func (w *Worker) report() (*report, error) {
 	return r, nil
 }
 
-// useMetrics writes a fixed number of series for each app: ten, whatever it
-// does. Call it with w.mu held.
+// useMetrics writes a fixed number of series for each app: thirteen, whatever it
+// does, and three more once it has been live. Call it with w.mu held.
 func (w *Worker) useMetrics(out io.Writer) {
 	gauge := func(name, kind, help string, value func(*entry) float64) {
 		fmt.Fprintf(out, "# HELP %s %s\n# TYPE %s %s\n", name, help, name, kind)
@@ -370,6 +370,22 @@ func (w *Worker) useMetrics(out io.Writer) {
 		}
 		for _, reason := range slices.Sorted(maps.Keys(reasons)) {
 			fmt.Fprintf(out, "apps_app_limit_events_total{app=%q,reason=%q} %d\n", app, reason, reasons[reason])
+		}
+	}
+	gauge("apps_app_build_seconds_total", "counter", "Time that an app's good builds took together, without waiting for others.", func(e *entry) float64 { return e.app.Builds.Seconds })
+	fmt.Fprintln(out, "# HELP apps_app_builds_total Builds of an app.\n# TYPE apps_app_builds_total counter")
+	for app, e := range w.apps {
+		fmt.Fprintf(out, "apps_app_builds_total{app=%q,result=\"good\"} %d\napps_app_builds_total{app=%q,result=\"failed\"} %d\n", app, e.app.Builds.Good, app, e.app.Builds.Failed)
+	}
+	fmt.Fprintln(out, "# HELP apps_app_last_deployment_seconds Parts of the last deployment that went live: waiting for other builds, the build, and the start.\n# TYPE apps_app_last_deployment_seconds gauge")
+	for app, e := range w.apps {
+		if t := e.app.Builds.Last; t != nil {
+			for _, p := range []struct {
+				name    string
+				seconds float64
+			}{{"wait", t.Wait}, {"build", t.Build}, {"start", t.Start}} {
+				fmt.Fprintf(out, "apps_app_last_deployment_seconds{app=%q,phase=%q} %g\n", app, p.name, p.seconds)
+			}
 		}
 	}
 	fmt.Fprintf(out, "# HELP apps_memory_bytes Memory that all apps use together.\n# TYPE apps_memory_bytes gauge\napps_memory_bytes %d\n", memoryOf(w.allDir()))

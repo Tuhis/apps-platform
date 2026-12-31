@@ -71,10 +71,12 @@ let
   # Runs one build (internal/worker/build.go): the source as .tar.gz on stdin,
   # the image on stdout, the log on stderr. /work is disk-backed and limited.
   #
-  # `prepare <name>` makes what builds start from (internal/worker/toolchain.go,
-  # docs/17): it builds the source, and writes /ready to stdout as a tar. That has
-  # the image, which `FROM <name>` then means, and BuildKit's state with the image
-  # unpacked. `check` tries /ready with a build that has no output.
+  # `prepare` makes what builds start from (internal/worker/toolchain.go, docs/17).
+  # Its source has a directory for each image: a Dockerfile, a file `name`, and a
+  # file `final` if apps run on the image and don't only compile with it. It writes
+  # /ready to stdout as a tar. That has the images, which `FROM <name>` then means,
+  # and BuildKit's state with all of them unpacked. `check` tries /ready with
+  # builds that have no output.
   buildScript = pkgs.writeTextFile {
     name = "apps-build";
     executable = true;
@@ -92,7 +94,7 @@ let
         echo "The upload is not a complete .tar.gz archive." >&2
         exit 1
       fi
-      if [ ! -f /work/src/Dockerfile ]; then
+      if [ -z "''${1:-}" ] && [ ! -f /work/src/Dockerfile ]; then
         echo "There is no Dockerfile at the top of the upload. It has: $(ls /work/src | head -20 | tr '\n' ' ')" >&2
         exit 1
       fi
@@ -128,9 +130,12 @@ let
         buildctl --addr "$addr" build --progress=plain --frontend dockerfile.v0 \
           --local context="$dir" --local dockerfile="$dir" "$@"
       }
-      # Where the prepared image is.
+      # Where the prepared images are.
       prepared() {
-        echo "--oci-layout toolchain=$1/layout --opt context:$(cat "$1/name")=oci-layout://toolchain@$(cat "$1/digest")"
+        for i in "$1"/images/*; do
+          n=$(basename "$i")
+          echo "--oci-layout ready-$n=$i/layout --opt context:$(cat "$i/name")=oci-layout://ready-$n@$(cat "$i/digest")"
+        done
       }
 
       # The large layers are only mounted, and read-only. Unpacking them is what
@@ -154,22 +159,32 @@ let
         out=/work/ready
         mkdir -p $out/layers $out/blobs /work/use
         start
-        build /work/src --output type=oci,tar=false,dest=$out/layout >&2
+        for d in /work/src/*; do
+          i=$out/images/$(basename "$d")
+          mkdir -p "$i"
+          # An app's image has these layers uncompressed. To convert them takes
+          # each build longer than to write them.
+          how=
+          [ ! -f "$d/final" ] || how=,compression=uncompressed,force-compression=true
+          build "$d" --output type=oci,tar=false,dest="$i/layout$how" >&2
+          cp "$d/name" "$i/name"
+          grep -o 'sha256:[0-9a-f]*' "$i/layout/index.json" | head -n 1 > "$i/digest"
+        done
         stop
-        # From an empty state, or it would keep the steps that made the image.
+        # From an empty state, or it would keep the steps that made the images.
         rm -rf "$state"
-        printf %s "$2" > $out/name
-        grep -o 'sha256:[0-9a-f]*' $out/layout/index.json | head -n 1 > $out/digest
-        printf 'FROM %s\nCOPY Dockerfile /\n' "$2" > /work/use/Dockerfile
         start
-        build /work/use $(prepared $out) >&2
+        for d in /work/src/*; do
+          printf 'FROM %s\nCOPY Dockerfile /\n' "$(cat "$d/name")" > /work/use/Dockerfile
+          build /work/use $(prepared $out) >&2
+        done
         stop
         for d in "$state/$snapshots"/*/fs; do
           [ "$(du -sm "$d" | cut -f1)" -gt 5 ] || continue
           mv "$d" "$out/layers/$(basename "$(dirname "$d")")"
         done
         # Both name what they hold by its hash, so once is enough.
-        for f in "$state/$blobs"/* $out/layout/blobs/sha256/*; do
+        for f in "$state/$blobs"/* $out/images/*/layout/blobs/sha256/*; do
           mv "$f" $out/blobs/
           ln -s "/ready/blobs/$(basename "$f")" "$f"
         done
@@ -189,7 +204,9 @@ let
       fi
       [ -n "$from" ] || start
       if [ "''${1:-}" = check ]; then
-        build /work/src $from >&2
+        for d in /work/src/*; do
+          build "$d" $from >&2
+        done
         exit
       fi
       # No name: the worker refuses an image that has one (imagetar.go).
@@ -219,28 +236,46 @@ let
     config.Entrypoint = [ "/bin/apps-build" ];
   };
 
-  # The base image of the plugin's Go template, with what the template needs
-  # downloaded and compiled. The template says which versions.
-  toolchain = rec {
-    template = ../plugin/templates/go;
-    name = lib.head (
-      builtins.match ".*\nFROM ([^ \n]+) AS build\n.*" (
-        "\n" + builtins.readFile (template + "/Dockerfile")
-      )
-    );
-    source = pkgs.runCommand "apps-toolchain.tar.gz" { } ''
-      mkdir a
-      cp -r ${template}/{go.mod,go.sum,main.go,public} a/
-      cp ${pkgs.writeText "Dockerfile" ''
-        FROM ${name}
+  # The base images of the plugin's templates, and for Go also what the template
+  # needs, downloaded and compiled. The templates say which versions.
+  toolchain =
+    let
+      templates = ../plugin/templates;
+      # What the first FROM names. A template compiles there, or runs on it.
+      from =
+        template:
+        let
+          lines = lib.splitString "\n" (builtins.readFile (templates + "/${template}/Dockerfile"));
+          name = lib.elemAt (lib.splitString " " (lib.findFirst (lib.hasPrefix "FROM ") null lines)) 1;
+        in
+        assert lib.hasInfix ":" name;
+        name;
+      go = pkgs.writeText "Dockerfile" ''
+        FROM ${from "go"}
         # The archives aren't needed once they are unpacked.
         RUN --mount=type=bind,target=/template,rw cd /template \
           && CGO_ENABLED=0 go build -mod=mod -ldflags="-s -w" -o /dev/null . \
           && find /go/pkg/mod/cache/download -name '*.zip' -delete
-      ''} a/Dockerfile
+      '';
+    in
+    pkgs.runCommand "apps-toolchain.tar.gz" { } ''
+      mkdir -p a/{go,node,python}
+      cp -r ${templates + "/go"}/{go.mod,go.sum,main.go,public} a/go/
+      cp ${go} a/go/Dockerfile
+      printf %s ${lib.escapeShellArg (from "go")} > a/go/name
+      ${lib.concatMapStrings
+        (t: ''
+          printf %s ${lib.escapeShellArg (from t)} > a/${t}/name
+          printf 'FROM %s\n' ${lib.escapeShellArg (from t)} > a/${t}/Dockerfile
+          touch a/${t}/final
+        '')
+        [
+          "node"
+          "python"
+        ]
+      }
       tar czf $out --owner=0 --group=0 --mtime=@0 --sort=name -C a .
     '';
-  };
 in
 {
   inherit

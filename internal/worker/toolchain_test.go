@@ -66,8 +66,7 @@ func TestPreparingMakesWay(t *testing.T) {
 	source, started := filepath.Join(dir, "source"), filepath.Join(dir, "started")
 	os.WriteFile(source, nil, 0o600)
 	os.WriteFile(filepath.Join(os.Getenv("PATH"), "docker"), []byte("#!/bin/sh\n: > "+started+"\nwhile :; do :; done\n"), 0o755)
-	w.cfg.Toolchain = Toolchain{Name: "golang", Source: source}
-	w.cfg.BuildTimeout.Duration = time.Minute
+	w.cfg.Toolchain = Toolchain{Source: source}
 
 	prepared := make(chan error, 1)
 	go func() { prepared <- w.prepare(context.Background()) }()

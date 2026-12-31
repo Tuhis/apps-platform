@@ -1002,6 +1002,48 @@ func TestNoBuildWithoutRoom(t *testing.T) {
 	}
 }
 
+func TestBuildTimesAreKept(t *testing.T) {
+	w, _, _ := testWorker(t, nil)
+	e, _ := w.entry("poll")
+	begin := time.Now().Add(-time.Minute)
+	at := func(seconds int) time.Time { return begin.Add(time.Duration(seconds) * time.Second) }
+	w.countBuild(e, &Deployment{accepted: begin, began: at(10), built: at(40)}, true)
+	w.countBuild(e, &Deployment{accepted: begin, began: at(10), built: at(30)}, false) // it didn't start
+	w.countBuild(e, &Deployment{accepted: begin, began: at(10)}, false)                // the build failed
+	w.countBuild(e, &Deployment{accepted: begin}, false)                               // refused before
+
+	metrics := func(w *Worker) string {
+		rec := httptest.NewRecorder()
+		w.MetricsHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
+		return rec.Body.String()
+	}
+	again, err := New(t.Context(), w.cfg, w.log)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for when, body := range map[string]string{"now": metrics(w), "after a restart": metrics(again)} {
+		for _, want := range []string{
+			`apps_app_builds_total{app="poll",result="good"} 2`,
+			`apps_app_builds_total{app="poll",result="failed"} 1`,
+			`apps_app_build_seconds_total{app="poll"} 50`,
+			`apps_app_last_deployment_seconds{app="poll",phase="wait"} 10`,
+			`apps_app_last_deployment_seconds{app="poll",phase="build"} 30`,
+			`apps_app_last_deployment_seconds{app="poll",phase="start"} 2`,
+		} {
+			if !strings.Contains(body, want) {
+				t.Errorf("%s, there is no %s in\n%s", when, want, body)
+			}
+		}
+	}
+
+	// Another app has got the name since.
+	w.apps["poll"] = &entry{app: App{Name: "poll"}}
+	w.countBuild(e, &Deployment{accepted: begin, began: at(10), built: at(40)}, true)
+	if again, err = New(t.Context(), w.cfg, w.log); err != nil || again.apps["poll"].app.Builds.Good != 2 {
+		t.Errorf("a deleted app's build was counted: %v", err)
+	}
+}
+
 func TestOldVersionIsRefusedBeforeTheUpload(t *testing.T) {
 	w, _, _ := testWorker(t, nil)
 	r := strings.NewReader("the upload")
