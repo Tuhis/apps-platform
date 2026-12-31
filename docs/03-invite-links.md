@@ -83,7 +83,9 @@ is. What is new is that the internet can reach a page that makes accounts.
 
 Since a creator can publish code, an account made through a link should leave the group once
 its owner becomes one. The operator does that in the login, and `admin role <who> creator`
-says so if the account came from a link.
+says so if the account came from a link. *Revised 2026-12-31, as the owner decided:* who joins
+through [an operator's link for creators](16-creator-links.md) is one at once, and the operator
+takes the account out afterwards.
 
 ## Design
 
@@ -253,7 +255,8 @@ Built after R2's OA4.
 
 ## Out of scope
 
-- **Links that make creators.**
+- **Links that make creators.** *2026-12-31: an operator can make those since
+  [R16](16-creator-links.md). An app's link still never does.*
 - **Invitations by email**, and recovering a lost password by oneself. Both need email.
 - **Links to something other than an app**, such as a group (R9).
 - **Removing accounts that nobody uses.** The operator does it in the login.

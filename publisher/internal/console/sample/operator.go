@@ -181,6 +181,19 @@ func init() {
 	end.App, end.Heading, end.Button, end.Lines, end.Facts = "bird-count", []console.Phrase{{Text: "End the invite link of"}, {Name: "bird-count", Text: "?"}}, text("End the link"), [][]console.Phrase{text("Nobody can join through it any more. Its author can make a new one.")}, facts("Whoever joined through it stays a guest.", notified)
 	add("operator-end-link", &end)
 
+	creators := console.OperatorCreatorLinks{OperatorFrame: operates("invite creators", "people"), Say: console.Say{Text: text("Invite creators."), Help: []string{"Whoever has a link can make an account with it and publish apps, until its places are used up or 7 days are over."}}, Max: 10}
+	add("operator-creator-links-none", &creators)
+	some := creators
+	some.Links = []console.OperatorCreatorLink{{ID: 3, By: sam, Until: morning, Used: "1 of 3 used", URL: "https://apps.example.com/join/-/3.c2FtcGxlLW5vdC1hLXJlYWwtbGluaw"}, {ID: 4, By: console.OperatorWho{Name: Awful, ID: sam.ID}, Until: morning, Used: "0 of 1 used"}}
+	some.Joins = []console.OperatorJoin{{Name: "kim", Since: morning, Text: "Their account is being made"}, {Name: "toni", ID: toni.ID, Since: morning, Text: "Waits for the role"}}
+	add("operator-creator-links", &some)
+	creatorsOff := creators
+	creatorsOff.Off, creatorsOff.Say = true, console.Say{Level: "warn", Text: text("Invite links are switched off."), Help: []string{"There is no key for them that works, so nobody can join, and links that were open let nobody in."}}
+	add("operator-creator-links-off", &creatorsOff)
+	endCreators := change("people", "/operator/creator-links")
+	endCreators.Heading, endCreators.Button, endCreators.Lines, endCreators.Facts = text("End this link for creators?"), text("End the link"), [][]console.Phrase{{{Name: "sam", Text: " made it for three accounts, and 1 of 3 used."}}}, facts("Whoever joined through it stays a creator.", notified)
+	add("operator-end-creator-link", &endCreators)
+
 	alarms := []console.OperatorAlarm{{ID: 8, Title: "A program ran that has no business there", Time: morning, More: 3, Words: console.Words{From: "What the VM says", Text: "/tmp/some-program\nat 2026-12-09 08:14:58 UTC pid=4711 uid=1000"}},
 		{ID: 7, Title: "The kernel dropped records", Time: morning, Words: console.Words{From: "What the VM says", Text: "lost=12"}}}
 	old := alarms[1]

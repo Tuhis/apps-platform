@@ -961,7 +961,7 @@ func TestAnotherKeyMeanwhile(t *testing.T) {
 	if status, text := e.register(link, form, "zoe"); status != errOver.status || passwordIn.MatchString(text) {
 		t.Fatal(status, text)
 	}
-	if err := e.p.finish(t.Context(), int64(e.count(`SELECT id FROM joins WHERE state = 'recorded'`))); err == nil || e.roles()[dave.id] != "" {
+	if err := e.p.finish(t.Context(), guestJoins, int64(e.count(`SELECT id FROM joins WHERE state = 'recorded'`))); err == nil || e.roles()[dave.id] != "" {
 		t.Fatal(err, e.roles())
 	}
 	if status, _ := e.register(e.link("todo"), "not-one-of-ours", "yuri"); status != 400 || f.made["yuri"] != "" {

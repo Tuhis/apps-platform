@@ -249,7 +249,7 @@ it.
 | `/apps/<app>/versions/<n>/go-back` | Go back to a version | New |
 | `/apps/<app>/delete` | Delete an app | New |
 | `/connect` | Connect an agent | The same |
-| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/links`, `/operator/repairs`, `/operator/alarms`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
+| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/links`, `/operator/creator-links` ([R16](16-creator-links.md)), `/operator/repairs`, `/operator/alarms`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
 | `/assets/<hash>/<file>` | D11 | New. `/console.css` is for the pages of an invite link only: they work without a login, so they load one file, whose address never changes and which names no fonts |

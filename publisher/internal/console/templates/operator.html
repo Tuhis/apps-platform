@@ -40,6 +40,7 @@
 {{template "say" .Say}}
 {{if .People}}<section class="card" aria-label="Everyone"><ul class="entries">{{range .People}}<li>{{template "face" .}}<div>{{template "operator-who" .}}<small>{{.Role}}{{if .Operator}}, and an operator{{end}}. {{.Apps}}</small>{{if not .First.IsZero}}<small>First here {{template "time" .First}}</small>{{end}}</div>
 <a class="link" href="/operator/people/{{.ID}}" aria-label="Manage {{.Shown}}">Manage</a></li>{{end}}</ul></section>{{end}}
+<section class="section"><div class="card"><ul class="rows"><li><span>Invite creators<small>With a link that makes accounts which can publish</small></span><a class="link" href="/operator/creator-links" aria-label="Invite creators with a link">Invite</a></li></ul></div></section>
 <section class="section"><h2>Someone who hasn’t been here yet</h2>
 <form class="card" action="/operator/people"><label for="id">The ID of their login</label><input id="id" name="id" autocomplete="off" autocapitalize="off" spellcheck="false" required><p>It is in the login’s administration. Then you can give them a role before their first visit.</p><button class="button quiet">Go on</button></form></section>
 {{template "bottom" .}}{{end}}
@@ -105,7 +106,18 @@
 {{define "operator-links"}}{{template "operator-top" .}}
 {{template "say" .Say}}
 {{if .Links}}<section class="card" aria-label="Open links"><ul class="entries">{{range .Links}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>by {{template "name" .By.Shown}}, made {{template "time" .Made}}</small><small>{{.Joined}}</small></div><a class="link" href="/operator/apps/{{.App}}/link/end" aria-label="End the link of {{.App}}">End</a></li>{{end}}</ul></section>{{end}}
-{{if .Joins}}<section class="section"><h2>Joining now</h2><div class="card"><ul class="entries">{{range .Joins}}<li>{{template "icon" .App}}<div><b>{{template "name" .Name}}</b><small>joins {{template "name" .App}}, since {{template "time" .Since}}</small><small>{{.Text}}</small></div>{{if .ID}}<a class="link" href="/operator/people/{{.ID}}" aria-label="Manage {{.Name}}">Manage</a>{{end}}</li>{{end}}</ul></div></section>{{end}}
+{{template "operator-joins" .Joins}}
+{{template "bottom" .}}{{end}}
+
+{{define "operator-joins"}}{{if .}}<section class="section"><h2>Joining now</h2><div class="card"><ul class="entries">{{range .}}<li>{{if .App}}{{template "icon" .App}}{{end}}<div><b>{{template "name" .Name}}</b><small>joins {{if .App}}{{template "name" .App}}{{else}}as a creator{{end}}, since {{template "time" .Since}}</small><small>{{.Text}}</small></div>{{if .ID}}<a class="link" href="/operator/people/{{.ID}}" aria-label="Manage {{.Name}}">Manage</a>{{end}}</li>{{end}}</ul></div></section>{{end}}{{end}}
+
+{{define "operator-creator-links"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if not .Off}}<form class="card" method="post" action="/operator/creator-links"><label for="places">For how many accounts?</label><input id="places" name="places" type="number" inputmode="numeric" min="1" max="{{.Max}}" value="1" required aria-describedby="places-help"><p id="places-help">1 to {{.Max}}. Whoever has an account already can use the link too, and takes one of these places.</p><button class="button">Make a link</button></form>{{end}}
+{{if .Links}}<section class="section"><h2>Open links</h2><div class="cards">{{range .Links}}<section class="card share"><h3>Link {{.ID}}, by {{template "name" .By.Shown}}</h3><p>{{.Used}}. Ends {{template "time" .Until}}.</p>
+{{with .URL}}{{template "copy" .}}{{end}}<a class="link" href="/operator/creator-links/{{.ID}}/end" aria-label="End the link {{.ID}}">End the link</a></section>{{end}}</div></section>{{end}}
+{{template "operator-joins" .Joins}}
+<ul class="facts"><li class="mind">When someone new joins, take their account out of the group for such accounts in the login’s administration. Until then, the registrar’s credential can take it over. The notification says so too.</li><li>Send a link only to people you know. Only you see the ones that you made.</li><li>The operator’s phone gets a notification, as for every change made here.</li></ul>
 {{template "bottom" .}}{{end}}
 
 {{define "operator-ask"}}{{template "operator-top" .}}

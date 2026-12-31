@@ -235,6 +235,8 @@ The operator's commands run in the publisher's container:
 /publisher admin access-close-all         # once: apps from before authors could choose become invite-only
 /publisher admin invites                  # the open invite links with their authors, and joins that aren't finished
 /publisher admin invite-end <app>         # ends an app's link
+/publisher admin creator-links            # the open links that make creators, and joins that aren't finished
+/publisher admin creator-link-end <link>  # ends one, by the number that creator-links shows
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
@@ -309,7 +311,7 @@ People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, wit
 the model in `internal/access/model.json`. Without its settings the
 publisher doesn't start. Someone new can sign in, and nothing else until the operator
 gives them a role (the notification about their first visit has the command) or they
-join through an [invite link](#invite-links).
+join through an [invite link](#invite-links): an app's makes them a viewer, an operator's a creator.
 
 | | No role | Viewer | Creator |
 |---|---|---|---|
@@ -376,7 +378,7 @@ the screen, can't be read or used, or is refused by the content policy. CI keeps
 every page with the run.
 
 Operators have pages of their own there, below `/operator`: every app, people with their roles
-and limits, who can open an app, invite links, repairs, alarms and agents' notes. They do what the
+and limits, who can open an app, invite links, links for creators, repairs, alarms and agents' notes. They do what the
 commands above do, except `access-init`. For anyone else these addresses don't exist. The first
 operator is made with `admin operator`.
 
@@ -422,15 +424,22 @@ A link ends when its author ends it, when anyone removes a guest of the app, whe
 a guest is set to `none`, and when the app is deleted. It lets nobody in while its author can't
 publish.
 
+**Links for creators** ([`docs/16`](docs/16-creator-links.md)) are made by an operator, under
+People in the console, for one account or up to ten. Whoever joins through one can publish at
+once. Their address is `/join/-/…`, and the key, the registrar and the pages are the same. One
+ends after 7 days, when it is used up, when an operator ends it, when its maker is no operator
+any more, and when someone who joined through it is made a viewer or gets `none`.
+
 **What the operator does:**
 
-- Someone who joined needs nothing. A notification says who, where and through whose link.
+- Someone who joined an app needs nothing. A notification says who, where and through whose link.
 - An account that should stay without a role gets `admin role <who> none`. One that was just
   left alone can get the viewer role through a link.
 - Disable accounts in the login, don't delete them: a deleted one's name can be had again.
 - Someone who lost their one-time password gets a new one in the login.
 - Before an account that came through a link becomes a creator or an operator, take it out of
   the group of such accounts in the login. The commands and the operator's pages say so too.
+  Who came through a link for creators is one already: do it when the notification comes.
 - **After a restore of the database**: take the key away *before* the publisher starts, set
   `none` again where the collected logs say so, then put in a new key. Whoever had joined without
   getting their role yet is reported, and `admin access-compare` lists them.

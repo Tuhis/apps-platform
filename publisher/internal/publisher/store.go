@@ -347,6 +347,49 @@ CREATE TABLE secrets_ran (
 -- First and last name as the login has them, for authors who add guests. ''
 -- until the person has opened the console with them.
 ALTER TABLE users ADD COLUMN full_name text NOT NULL DEFAULT '';
+`, `
+-- An operator's links that make creators: see creators.go.
+CREATE TABLE creator_links (
+	id     bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	number text NOT NULL UNIQUE, -- random. The link is computed from it
+	key    text NOT NULL,        -- which key it belongs to
+	maker  text NOT NULL REFERENCES users(id),
+	places integer NOT NULL,     -- how many creators it can make
+	made   bigint NOT NULL,
+	until  bigint NOT NULL,
+	ended  bigint                -- if that was before
+);
+
+-- Who joined through one. As joins, but the release before must not see these: it
+-- would make them viewers.
+CREATE TABLE creator_joins (
+	id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	link     bigint NOT NULL REFERENCES creator_links(id),
+	key      text NOT NULL,
+	user_id  text NOT NULL DEFAULT '',
+	name     text NOT NULL,
+	form     text NOT NULL DEFAULT '',
+	taken    bigint NOT NULL,
+	at       bigint,
+	state    text NOT NULL,
+	role_set bigint NOT NULL DEFAULT 0
+);
+CREATE UNIQUE INDEX creator_joins_form ON creator_joins(form) WHERE form <> '';
+CREATE INDEX creator_joins_link ON creator_joins(link);
+CREATE INDEX creator_joins_user ON creator_joins(user_id);
+
+-- Whoever is no operator any more has no links, and who lost what a link gave them
+-- must not come back through it.
+CREATE FUNCTION creator_links_end() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	UPDATE creator_links SET ended = unixepoch() WHERE ended IS NULL AND (
+		NEW.event = 'operator.changed' AND maker = split_part(NEW.detail, ' ', 1) OR
+		NEW.event = 'role.changed' AND id IN (SELECT link FROM creator_joins WHERE user_id = split_part(NEW.detail, ' ', 1)));
+	RETURN NULL;
+END $$;
+CREATE TRIGGER creator_links_end AFTER INSERT ON audit FOR EACH ROW
+	WHEN (NEW.event = 'operator.changed' AND split_part(NEW.detail, ' ', 2) = 'off'
+		OR NEW.event = 'role.changed' AND split_part(NEW.detail, ' ', 2) <> 'creator') EXECUTE FUNCTION creator_links_end();
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

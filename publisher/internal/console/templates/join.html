@@ -20,15 +20,21 @@
 </body>
 </html>{{end}}
 
+{{define "join-heading"}}{{if .App}}<div class="invited">{{template "icon" .App}}</div>{{end}}
+<section class="say"><h1>{{template "name" .From}} invites you to {{if .App}}{{template "name" .App}}{{else}}make apps here{{end}}</h1></section>{{end}}
+
+{{define "join-open"}}<a class="button" href="{{.Open}}"><span>{{if .App}}Open {{template "name" .App}}{{else}}Connect your agent{{end}}</span></a>{{end}}
+
 {{define "join-about"}}<ul class="facts">
-<li>{{template "name" .App}} is a small app that {{template "name" .From}} made.</li>
+{{if .App}}<li>{{template "name" .App}} is a small app that {{template "name" .From}} made.</li>
 <li>An account here opens it, and the other apps that people here share with everyone.</li>
+{{else}}<li>Your AI agent makes small web apps, and publishes them here. You choose who can open them.</li>
+<li>An account here also opens the apps that people here share with everyone.</li>{{end}}
 <li>The operator of this platform can see what apps store.</li>
 </ul>{{end}}
 
 {{define "join"}}{{template "join-top" .}}
-<div class="invited">{{template "icon" .App}}</div>
-<section class="say"><h1>{{template "name" .From}} invites you to {{template "name" .App}}</h1></section>
+{{template "join-heading" .}}
 <div class="card">
 {{if .New}}<a class="button" href="{{.New}}">I’m new here</a>
 {{else}}<p>New accounts can’t be made right now.</p>{{end}}
@@ -38,9 +44,8 @@
 {{template "join-bottom" .}}{{end}}
 
 {{define "joining"}}{{template "join-top" .}}
-<div class="invited">{{template "icon" .App}}</div>
-<section class="say"><h1>{{template "name" .From}} invites you to {{template "name" .App}}</h1></section>
-<form class="card" method="post" action="/joining"><input type="hidden" name="app" value="{{.App}}">
+{{template "join-heading" .}}
+<form class="card" method="post" action="/joining"><input type="hidden" name="app" value="{{.For}}">
 <button class="button"><span>Join as {{template "name" .User}}</span></button>
 <p class="takes">Not you? <a href="/oauth2/logout">Sign out</a>, then open the link again.</p>
 </form>
@@ -49,8 +54,8 @@
 
 {{define "joined"}}{{template "join-top" .}}
 <svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>
-<section class="say"><h1>You can open {{template "name" .App}}</h1></section>
-<a class="button" href="{{.Open}}"><span>Open {{template "name" .App}}</span></a>
+<section class="say"><h1>{{if .App}}You can open {{template "name" .App}}{{else}}You can publish apps{{end}}</h1></section>
+{{template "join-open" .}}
 {{template "join-bottom" .}}{{end}}
 
 {{define "join-new"}}{{template "join-top" .}}
@@ -71,10 +76,10 @@
 <div class="card">
 <dl class="account-new"><dt>Username</dt><dd><code>{{.Name}}</code></dd>
 <dt>One-time password</dt><dd><code>{{.Password}}</code></dd></dl>
-<a class="button" href="{{.Open}}"><span>Open {{template "name" .App}}</span></a>
+{{template "join-open" .}}
 </div>
 <ul class="facts">
-{{if .Soon}}<li>If the app doesn’t let you in at first, try again in a minute.</li>{{end}}
+{{if .Soon}}<li>If {{if .App}}the app doesn’t let you in{{else}}you can’t go on{{end}} at first, try again in a minute.</li>{{end}}
 <li>If you lose the password before you have signed in, ask the operator for a new one.</li>
 </ul>
 {{template "join-bottom" .}}{{end}}

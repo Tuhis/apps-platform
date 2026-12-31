@@ -32,6 +32,7 @@ change on the private side".
 | R13 | [Apps say what they are](#r13--apps-say-what-they-are) | 💡 proposed 2026-12-31 |
 | R14 | [Hear of shared apps, and leave them](#r14--hear-of-shared-apps-and-leave-them) | 💡 proposed 2026-12-31 |
 | R15 | [Ask for access](#r15--ask-for-access) | 💡 proposed 2026-12-31 |
+| R16 | [Operators invite creators](#r16--operators-invite-creators) | 🔧 built 2026-12-31, from [`docs/16`](docs/16-creator-links.md). Left: trying it in production |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -40,13 +41,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R16 — Title
+## R17 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/16-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/17-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -121,7 +122,7 @@ with someone new waits for them.
 most one link. Whoever opens it becomes a viewer and a guest of the app, until the
 author ends the link or the app has 40 guests. Someone new gets an account from a
 small program of ours, which can't touch the accounts that it didn't make. Agents can make
-links too. A link never makes creators.
+links too. An app's link never makes creators: that is [R16](#r16--operators-invite-creators).
 
 **Order**: Needs R1 and R2, and a change on the private side.
 
@@ -399,3 +400,22 @@ open isn't part of this: R5 names none of them on purpose.
 **Order**: Needs R2 and R5. Shares with R14 the question of how people are told something.
 
 **Status**: 💡 proposed 2026-12-31.
+
+## R16 — Operators invite creators
+
+**Goal**: an operator makes a link with which a set number of people become creators, one by
+default and ten at most, also people without an account.
+
+**Why**: R3's links make only viewers. For a creator, the operator still makes the account by
+hand and then gives the role.
+
+**Design**: [`docs/16-creator-links.md`](docs/16-creator-links.md). The link is made on the
+operator's pages and works like an app's: the same key, registrar and pages. It ends after 7
+days, when its places are used up, or when an operator ends it. Whoever joins can publish at
+once, and the operator takes a new account out of the registrar's group afterwards.
+
+**Order**: Needs R3 and R4. The private side doesn't have to change.
+
+**Acceptance**: [CL1](docs/16-creator-links.md#chunks).
+
+**Status**: 🔧 `CL1` is built and its tests pass, 2026-12-31. Left: the check in production.

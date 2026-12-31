@@ -109,8 +109,9 @@ func TestOperatorsPagesAnswerAnOperator(t *testing.T) {
 	e.leftOut("todo", bob)
 	e.raise("killed")
 	e.openLink("todo")
+	e.openCreatorLink()
 	patterns := operatorPatterns(e)
-	if len(patterns) != 48 {
+	if len(patterns) != 52 {
 		t.Fatal(len(patterns), patterns)
 	}
 	for _, pattern := range patterns {
@@ -280,6 +281,7 @@ func TestEveryChangeIsRecordedAndTold(t *testing.T) {
 	e.leftOut("poll", as{})
 	e.asBefore("quiet")
 	e.openLink("todo")
+	e.openCreatorLink()
 	e.raise("killed")
 	stream := &alarmStream{drills: make(chan string, 10)}
 	e.worker.Lock()
@@ -320,6 +322,7 @@ func TestEveryChangeIsRecordedAndTold(t *testing.T) {
 		{"/operator/repairs/access/poll/drop/everyone", nil, accessChanged, "drop everyone", "took out of the record of poll: everyone", func() bool { return !e.getsIn(carl, "poll") }},
 		{"/operator/apps/poll/access/everyone", nil, accessChanged, "everyone", "opened poll to everyone here", func() bool { return e.getsIn(carl, "poll") }},
 		{"/operator/apps/todo/link/end", nil, inviteEnded, "by the operator", "ended the invite link of todo", func() bool { return e.count(`SELECT count(*) FROM invites WHERE ended IS NULL`) == 0 }},
+		{"/operator/creator-links/1/end", nil, creatorLinkEnded, "creator link 1", "ended creator link 1", func() bool { return e.count(`SELECT count(*) FROM creator_links WHERE ended IS NULL`) == 0 }},
 		{"/operator/alarms/1/acknowledge", url.Values{"seen": {"0"}}, "alarm.acknowledged", "alarm 1", "acknowledged alarm 1", func() bool { return e.count(`SELECT count(*) FROM alarms WHERE acknowledged IS NULL`) == 0 }},
 		{"/operator/alarms/test", nil, "alarm.tested", "", "is raising an alarm as a test", func() bool { return len(stream.drills) > 0 && strings.HasPrefix(<-stream.drills, "test") }},
 		{"/operator/repairs/close", nil, closingAll, "", "is making every app invite-only that nobody has set", func() bool { return !e.getsIn(carl, "quiet") }},
@@ -655,6 +658,11 @@ func (e *env) leftOut(app string, who as) {
 // openLink is one that lets nobody in, as there is no key here.
 func (e *env) openLink(app string) {
 	e.exec(`INSERT INTO invites (app, number, key, made) VALUES ($1, 'N', 'K', 0)`, app)
+}
+
+// openCreatorLink is one like that.
+func (e *env) openCreatorLink() {
+	e.exec(`INSERT INTO creator_links (number, key, maker, places, made, until) VALUES ('N', 'K', 'id-olga', 1, 0, unixepoch() + 1000)`)
 }
 
 func (e *env) raise(kind string) {

@@ -760,6 +760,11 @@ func (p *Publisher) askRole(ctx context.Context, r *http.Request) (*console.Oper
 	if len(apps) > 0 {
 		page.Facts = append(page.Facts, mind(phrase("They are still a guest of "+counted(len(apps), "app", "apps")+". With nothing they can’t open any, but could again with a role. It also ends those apps’ invite links.")))
 	}
+	if open, err := p.joinedByOpenLink(ctx, who.ID); err != nil {
+		return nil, err
+	} else if open {
+		page.Facts = append(page.Facts, mind(phrase("They became a creator through a link that is still open. As a viewer or with nothing, it ends too.")))
+	}
 	if now != "Creator" {
 		return page, p.mindMadeByLink(ctx, page, "Before you make them a creator")
 	}
@@ -922,11 +927,10 @@ func (p *Publisher) operatorLinks(rw http.ResponseWriter, r *http.Request, u Use
 	if err != nil {
 		return err
 	}
-	joins, err := p.openJoins(r.Context())
-	if err != nil {
+	page := &console.OperatorLinks{}
+	if page.Joins, err = p.joinsPage(r.Context(), guestJoins, key); err != nil {
 		return err
 	}
-	page := &console.OperatorLinks{}
 	page.Say.Text = []console.Phrase{phrase("No open invite links.")}
 	if len(links) > 0 {
 		page.Say.Text = []console.Phrase{phrase(capital(counted(len(links), "invite link is", "invite links are")) + " open.")}
@@ -938,6 +942,19 @@ func (p *Publisher) operatorLinks(rw http.ResponseWriter, r *http.Request, u Use
 	for _, l := range links {
 		page.Links = append(page.Links, linkPage(l))
 	}
+	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: invite links", "apps"); err != nil {
+		return err
+	}
+	p.show(rw, http.StatusOK, page)
+	return nil
+}
+
+// joinsPage are the joins that aren't finished. key is nil if there is none.
+func (p *Publisher) joinsPage(ctx context.Context, k *joinKind, key inviteKey) (all []console.OperatorJoin, err error) {
+	joins, err := p.openJoins(ctx, k)
+	if err != nil {
+		return nil, err
+	}
 	for _, j := range joins {
 		one := console.OperatorJoin{App: j.app, Name: j.name, Since: time.Unix(j.taken, 0), Text: "Their account is being made"}
 		if access.UserID.MatchString(j.user) {
@@ -946,16 +963,12 @@ func (p *Publisher) operatorLinks(rw http.ResponseWriter, r *http.Request, u Use
 		if j.state == joinRecorded {
 			one.Text = "Waits for the role"
 		}
-		if off || j.key != key.id() {
+		if key == nil || j.key != key.id() {
 			one.Text += ", and stays so, as the key for links isn’t the one from then. Give them a role, or none"
 		}
-		page.Joins = append(page.Joins, one)
+		all = append(all, one)
 	}
-	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: invite links", "apps"); err != nil {
-		return err
-	}
-	p.show(rw, http.StatusOK, page)
-	return nil
+	return all, nil
 }
 
 func linkPage(l openLink) console.OperatorLink {

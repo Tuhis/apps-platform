@@ -225,7 +225,14 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	if err != nil {
 		return err
 	}
+	linked, err := p.joinedByOpenLink(ctx, user)
+	if err != nil {
+		return err
+	}
 	before, ended, err := p.setRole(ctx, operator, user, name, role)
+	if linked && role != access.Creator {
+		fmt.Fprintln(rw, "The link through which they became a creator has ended too.")
+	}
 	if len(ended) > 0 {
 		fmt.Fprintf(rw, "The invite links of these apps have ended, as they are a guest there: %s\n", strings.Join(ended, " "))
 	}
