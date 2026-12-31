@@ -110,7 +110,7 @@ func TestOperatorsPagesAnswerAnOperator(t *testing.T) {
 	e.raise("killed")
 	e.openLink("todo")
 	patterns := operatorPatterns(e)
-	if len(patterns) != 41 {
+	if len(patterns) != 48 {
 		t.Fatal(len(patterns), patterns)
 	}
 	for _, pattern := range patterns {

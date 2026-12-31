@@ -122,6 +122,38 @@ func init() {
 			{App: "quiz-night", Whom: "Everyone here", Give: "/operator/repairs/access/quiz-night/give/everyone", Drop: "/operator/repairs/access/quiz-night/drop/everyone"},
 			{App: "song-swap", Whom: "Author", Who: &robin, Give: "/operator/repairs/access/song-swap/give/x"}},
 		People: []console.OperatorPersonDiffers{{Who: toni, Text: "Role in OpenFGA: creator. Set last: viewer."}}})
+	const key, oldKey, nextKey = "3f0a9c4417de52b8", "9b61e2d07c35af14", "c2d85f1b6e0947a3"
+	inUse := console.OperatorKey{ID: key, Name: "In use", Text: []string{"Four apps’ secrets are sealed for it.", "The app server holds its private half."}}
+	steps := func(adopt, rekey string) []console.OperatorStep {
+		return []console.OperatorStep{{Text: "Take over what only the app server has", Now: adopt, Link: "/operator/repairs/key/adopt", Do: "Take over"}, {Text: "Seal all secrets for the key in use", Now: rekey, Link: "/operator/repairs/key/rekey", Do: "Seal again"}}
+	}
+	keys := func() console.OperatorFrame { return operates("the key for secrets", "repairs") }
+	add("operator-keys", &console.OperatorKeys{OperatorFrame: keys(), Say: console.Say{Text: text("All secrets are sealed for the key in use."), Help: []string{"Old values are still there, sealed for an old key."}}, Steps: steps("No app needs it now", "No app needs it now"),
+		Keys: []console.OperatorKey{inUse, {ID: oldKey, Name: "An old key", Text: []string{"Only older values are sealed for it, and no app’s newest.", "The app server holds its private half."}, Link: "/operator/repairs/key/retire/" + oldKey, Do: "Retire"}, {ID: nextKey, Name: "Only on the app server", Text: []string{"Nothing in the database is sealed for it. It may be the next key."}}},
+		Run:  &console.OperatorRebuild{Heading: "The last run: sealing again", By: "alex", Started: morning, Ended: morning, Apps: []console.OperatorRebuilt{{Name: "bird-count", State: console.State{Kind: "live", Text: "Done"}, Why: "Two secrets are sealed for the new key now."}, {Name: "quiz-night", State: console.State{Kind: "live", Text: "Nothing to do"}, Why: "It has no secrets."}}}})
+	add("operator-keys-none", &console.OperatorKeys{OperatorFrame: keys(), Say: console.Say{Text: text("No key for secrets is set."), Help: []string{"So only the app server keeps apps’ secrets, and there is nothing to take over, to seal again or to retire.", "With SECRETS_PUBLIC_KEY set, the database keeps them too, sealed so that only the app server can open them."}}})
+	add("operator-keys-under-way", &console.OperatorKeys{OperatorFrame: keys(), Say: console.Say{Text: text("Some apps’ secrets are still sealed for an old key.")},
+		Keys: []console.OperatorKey{inUse, {ID: oldKey, Name: "An old key", Text: []string{"One app’s secrets are sealed for it.", "The app server holds its private half.", "It can’t be retired yet: one app may need it."}, Link: "/operator/repairs/key/retire/" + oldKey, Do: "See why not"}},
+		Run:  &console.OperatorRebuild{Heading: "Sealing again is under way", Started: morning, UnderWay: true, Apps: []console.OperatorRebuilt{{Name: "bird-count", State: console.State{Kind: "live", Text: "Done"}, Why: "Two secrets are sealed for the new key now."}, {Name: "quiz-night", State: console.State{Kind: "building", Text: "Its turn now"}}, {Name: "song-swap", State: console.State{Kind: "unknown", Text: "Waits for its turn"}}}}})
+	add("operator-keys-cut-short", &console.OperatorKeys{OperatorFrame: keys(), Say: console.Say{Text: text("The secrets of two apps aren’t the same here and on the app server.")}, Keys: []console.OperatorKey{inUse}, Steps: steps("It would take over secrets of one app", "No app needs it now"),
+		Unlike: []console.OperatorBlock{{App: "pizza-poll", Known: true, Text: "Some of its secrets are nowhere but on the app server, and not sealed. Take them over."}, {App: "plant-diary", Known: true, Text: "The app server can’t open its secrets. It says: the VM's copy of its secrets can't be read"}},
+		Run: &console.OperatorRebuild{Heading: "The last run, taking over, was cut short", By: "alex", Started: morning, Apps: []console.OperatorRebuilt{{Name: "bird-count", State: console.State{Kind: "stopped", Text: "Failed"}, Why: "Another change to bird-count is under way. Try again in a minute."},
+			{Name: "pizza-poll", State: console.State{Kind: "stopped", Text: "Interrupted"}}, {Name: "song-swap", State: console.State{Kind: "unknown", Text: "Not reached"}}}}})
+	add("operator-keys-away", &console.OperatorKeys{OperatorFrame: keys(), Say: console.Say{Level: "warn", Text: text("The app server doesn’t answer."), Help: []string{"So what it has isn’t known now, and nothing can be done about apps’ secrets."}},
+		Keys: []console.OperatorKey{{ID: key, Name: "In use", Text: []string{"Four apps’ secrets are sealed for it.", "Whether the app server holds its private half isn’t known now."}}}})
+	rekey := change("repairs", "/operator/repairs/key")
+	rekey.Heading, rekey.Button = text("Seal all secrets for the key in use?"), text("Seal them again")
+	rekey.Lines = [][]console.Phrase{text("The app server opens every app’s secrets and seals them for the key " + key + ". One app after another."), text("Three apps need it.")}
+	rekey.Facts = facts("No app is restarted.", "What is sealed for an old key stays until you retire that key.", "It goes on when you leave the page.", "If it is cut short, it can be started again.", notified)
+	add("operator-key-rekey", &rekey)
+	retire := change("repairs", "/operator/repairs/key")
+	retire.Heading, retire.Button, retire.Type, retire.Danger = []console.Phrase{{Text: "Retire the key"}, {Name: oldKey, Text: "?"}}, text("Retire it"), "Type the key’s ID to retire it", true
+	retire.Error = "That isn’t the ID of this key, so nothing is deleted."
+	retire.Lines = [][]console.Phrase{text("This deletes five values sealed for it from the database, and can’t be undone."), text("Nothing can be sealed for this key again.")}
+	retire.Facts = facts("No app’s newest secrets need it.", notified)
+	add("operator-key-retire", &retire)
+	add("operator-key-needed", &console.OperatorCant{OperatorFrame: keys(), Back: "/operator/repairs/key", Say: console.Say{Level: "warn", Text: text("This key can’t be retired yet."), Help: []string{"Nothing was deleted. Two apps may still need it:"}},
+		Apps: []console.OperatorBlock{{App: "bird-count", Known: true, Text: "Its newest secrets in the database are sealed for it."}, {App: "old-poll", Known: true, Text: "Only the app server knows it and has secrets of it, and nobody can say for which key: delete it."}}})
 	settle := change("repairs", "/operator/repairs")
 	settle.App, settle.Who, settle.Heading, settle.Button = "bird-count", &robin, []console.Phrase{{Text: "Let"}, {Name: "robin"}, {Text: "in again?"}}, text("Let in")
 	settle.Lines, settle.Facts = [][]console.Phrase{text("The record says that they can open it. Choose this if the record is right, and OpenFGA has lost it.")}, facts(notified)
@@ -178,6 +210,9 @@ func init() {
 	add("awful-operator-sharing", &console.OperatorSharing{OperatorFrame: operates("app", "apps"), SharingForms: console.SharingForms{App: "a-name-that-is-as-long-as-one-can-be-1234", To: "/operator/apps/x/access", Author: Awful, Guests: bad, CanAdd: bad, NotYet: Awful}})
 	add("awful-operator-repairs", &console.OperatorRepairs{OperatorFrame: operates("repairs", "repairs"), Say: console.Say{Text: text("Who may do what differs from the record in two places.")},
 		Access: []console.OperatorAccess{{App: "a-name-that-is-as-long-as-one-can-be-1234", Whom: "Guest", Who: &awful, Give: "/x", Drop: "/y"}}, People: []console.OperatorPersonDiffers{{Who: awful, Text: "Role in OpenFGA: creator. Set last: viewer."}}})
+	add("awful-operator-keys", &console.OperatorKeys{OperatorFrame: keys(), Say: console.Say{Text: text("The secrets of one app aren’t the same here and on the app server.")}, Keys: []console.OperatorKey{inUse}, Unlike: []console.OperatorBlock{{App: Awful, Text: Awful}},
+		Run: &console.OperatorRebuild{Heading: "The last run: taking over", By: Awful, Started: morning, Ended: morning, Apps: []console.OperatorRebuilt{{Name: "a-name-that-is-as-long-as-one-can-be-1234", State: console.State{Kind: "stopped", Text: "Not settled yet"}, Why: Awful}}}})
+	add("awful-operator-key-needed", &console.OperatorCant{OperatorFrame: keys(), Back: "/operator/repairs/key", Say: console.Say{Level: "warn", Text: text("This key can’t be retired yet.")}, Apps: []console.OperatorBlock{{App: Awful, Text: Awful}}})
 	add("awful-operator-ask", &console.OperatorAsk{OperatorFrame: operates("who gets in", "repairs"), Say: console.Say{Text: text("Who gets in now.")}, Apps: []console.OperatorAsked{{App: "a-name-that-is-as-long-as-one-can-be-1234", Refused: []console.OperatorWho{awful}}}})
 	add("awful-operator-alarms", &console.OperatorAlarms{OperatorFrame: operates("alarms", "alarms"), Say: console.Say{Level: "bad", Text: text("One alarm is open.")}, Open: []console.OperatorAlarm{{ID: 9223372036854775807, Title: "Something else", Time: morning, More: 9223372036854775807, Words: console.Words{From: "What the VM says", Text: Awful}}}})
 }

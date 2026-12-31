@@ -147,13 +147,14 @@ func (p *Publisher) Close() error {
 // userError is shown to the caller as it is. Anything else is logged, and the
 // caller learns only that it happened.
 type userError struct {
-	text   string
-	people string // the same for someone in the console, if text names an agent's tool
-	output string // from the worker: untrusted
-	limit  string // which limit it is, if it is one: see noted
-	status int    // of HTTP, 400 if 0
-	title  string // of the console's page, if it isn't about a failure
-	viewer bool   // refused for being a viewer
+	text     string
+	people   string // the same for someone in the console, if text names an agent's tool
+	nameless string // the same without the names of secrets, if text has some: for the operator's pages (D20)
+	output   string // from the worker: untrusted
+	limit    string // which limit it is, if it is one: see noted
+	status   int    // of HTTP, 400 if 0
+	title    string // of the console's page, if it isn't about a failure
+	viewer   bool   // refused for being a viewer
 }
 
 func (e *userError) Error() string { return e.text }

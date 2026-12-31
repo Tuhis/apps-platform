@@ -351,7 +351,9 @@ func tooMany(app string, there workerApp, ours *savedSet) error {
 	if n <= maxSecrets || len(mine) == 0 {
 		return nil
 	}
-	return refuse("nothing was changed: %s would have %d secrets with those that the app server has, and can have %d. Remove %d of these first: %s", app, n, maxSecrets, n-maxSecrets, strings.Join(mine, ", "))
+	text := fmt.Sprintf("nothing was changed: %s would have %d secrets with those that the app server has, and can have %d. ", app, n, maxSecrets)
+	return &userError{text: text + fmt.Sprintf("Remove %d of these first: %s", n-maxSecrets, strings.Join(mine, ", ")),
+		nameless: text + fmt.Sprintf("Its author has to remove %d first", n-maxSecrets)}
 }
 
 // sayReplaced is for when the worker took ours in place of plaintext, both as they
@@ -567,7 +569,8 @@ func (p *Publisher) sealThere(ctx context.Context, app string, names []string, r
 
 func (p *Publisher) nonsense(app, what string) error {
 	p.log.Error("the worker's answer about secrets makes no sense", "app", app, "what", what)
-	return refuse("the app server gave an answer about secrets that makes no sense: %s. Nothing was changed. Tell the operator", what)
+	const text = "the app server gave an answer about secrets that makes no sense"
+	return &userError{text: text + ": " + what + ". Nothing was changed. Tell the operator", nameless: text + ". Nothing was changed. The publisher's log says more"}
 }
 
 func validSecretName(name string) bool { return secretRE.MatchString(name) && name != "PORT" }
@@ -724,143 +727,89 @@ func (p *Publisher) allApps(ctx context.Context) ([]string, error) {
 	return all, rows.Err()
 }
 
-// adminSecretsAdopt takes over the secrets that only the worker has, app by app,
-// and settles the apps of which it has others than the database. It goes on if
-// the caller leaves, and can be repeated.
-func (p *Publisher) adminSecretsAdopt(rw http.ResponseWriter, r *http.Request) {
-	p.eachApp(rw, r, p.adoptOne, func(context.Context, func(string, ...any)) {})
-}
-
-// eachApp runs a command for secrets, app by app, and says how each went.
-func (p *Publisher) eachApp(rw http.ResponseWriter, r *http.Request, one func(ctx context.Context, app string) (string, error), last func(ctx context.Context, say func(format string, args ...any))) {
-	if p.sealer == nil {
-		http.Error(rw, "SECRETS_PUBLIC_KEY is not set, so nothing was done for any app: only the worker keeps secrets", http.StatusConflict)
-		return
-	}
-	unlock, err := p.secretsLock(r.Context())
-	if err != nil {
-		http.Error(rw, err.Error(), http.StatusConflict)
-		return
-	}
-	defer unlock()
-	ctx := context.WithoutCancel(r.Context())
-	if err := p.ownKeyRetired(ctx, p.db); err != nil {
-		http.Error(rw, "nothing was done for any app: "+err.Error(), http.StatusConflict)
-		return
-	}
-	w, err := p.worker.state(ctx)
-	if err != nil {
-		http.Error(rw, "nothing was done for any app: the worker doesn't answer: "+err.Error(), http.StatusBadGateway)
-		return
-	}
-	if !w.keys[p.sealer.id] {
-		http.Error(rw, "nothing was done for any app: "+lacksOurKey+p.sealer.id, http.StatusConflict)
-		return
-	}
-	apps, err := p.allApps(ctx)
-	if err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
-		return
-	}
-	say := func(format string, args ...any) {
-		fmt.Fprintf(rw, format+"\n", args...)
-		http.NewResponseController(rw).Flush()
-	}
-	for _, app := range apps {
-		text, err := one(ctx, app)
-		if err != nil {
-			text = "nothing done: " + err.Error()
-		}
-		say("%s: %s", app, text)
-		delete(w.apps, app)
-	}
-	for _, app := range slices.Sorted(maps.Keys(w.apps)) {
-		say("%.60q: nothing done: not in the record", app)
-	}
-	last(ctx, say)
-	say("done")
-}
-
-// adoptOne returns what the operator should read about an app.
-const allHere = "all of its secrets were here already, and the app server has them now"
-
-func (p *Publisher) adoptOne(ctx context.Context, app string) (string, error) {
+// adoptOne settles one app: it takes over the secrets that only the worker has,
+// and those that are newer or others there.
+func (p *Publisher) adoptOne(ctx context.Context, by User, app string) (did outcome, err error) {
 	unlock, err := p.lock(ctx, app)
 	if err != nil {
-		return "", err
+		return did, err
 	}
 	defer unlock()
 	ours, err := p.savedOf(ctx, app)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "nothing done: it was deleted meanwhile", nil
+		return deletedMeanwhile, nil
 	} else if err != nil {
-		return "", err
+		return did, err
 	}
 	if n, err := unfinished(ctx, p.db, app); err != nil {
-		return "", err
+		return did, err
 	} else if n != 0 {
-		return "", refuse("version %d is still being deployed. Run this again after that", n)
+		return did, refuse("version %d is still being deployed. Run this again after that", n)
 	}
 	w, err := p.worker.state(ctx)
 	if err != nil {
-		return "", err
+		return did, err
 	}
+	allHere := outcome{"done", "all of its secrets were here already, and the app server has them now", "All of its secrets were here already, and the app server has them now."}
 	there, known := w.apps[app]
 	switch {
 	case !known && len(ours.Secrets) > 0:
-		return fmt.Sprintf("nothing done: not on the app server, which gets its %d secrets with a deployment", len(ours.Secrets)), nil
+		return outcome{"same", fmt.Sprintf("nothing done: not on the app server, which gets its %d secrets with a deployment", len(ours.Secrets)),
+			"It isn’t on the app server, which gets its secrets with a deployment."}, nil
 	case !known:
-		return "nothing done: not on the app server, and no secrets here", nil
+		return outcome{"same", "nothing done: not on the app server, and no secrets here", noSecrets}, nil
 	case w.mustAdopt(app, ours):
 	case there.plaintext():
 		if err := p.sendBack(ctx, app); err != nil {
-			return "all of its secrets are here already, but the app server hasn't taken them, which is tried again: " + err.Error(), nil
+			return p.notYet(app, "all of its secrets are here already, but the app server hasn't taken them, which is tried again: ", err,
+				"All of its secrets are here already, but the app server hasn’t taken them. That is tried again by itself."), nil
 		}
 		p.sayReplaced(app, there, ours)
 		return allHere, nil
 	case there.behind(ours) && !there.SecretsPlaintext && !ours.unconfirmed:
-		return "nothing done: the app server has older secrets, and gets the newer ones by itself", nil
+		return outcome{"same", "nothing done: the app server has older secrets, and gets the newer ones by itself", "The app server has older secrets, and gets the newer ones by itself."}, nil
 	case there.wants(ours) && !(there.unreadable() && there.SecretsPlaintext):
 		if err := p.sendBack(ctx, app); err != nil {
-			return "the app server hasn't taken back what it had given, which is tried again: " + err.Error(), nil
+			return p.notYet(app, "the app server hasn't taken back what it had given, which is tried again: ", err,
+				"The app server hasn’t taken back what it had given. That is tried again by itself."), nil
 		}
 		if p.sayReplaced(app, there, ours) {
 			return allHere, nil
 		}
-		return "the app server has taken back what it had given", nil
+		return outcome{"done", "the app server has taken back what it had given", "The app server has taken back what it had given."}, nil
 	case there.unreadable():
-		return "nothing done: the app server can't read its secrets: " + there.SecretsError, nil
+		return outcome{"left", "nothing done: the app server can't read its secrets: " + there.SecretsError, there.cantOpen()}, nil
 	case there.SecretsRevision == 0:
-		return "nothing done: it has no secrets", nil
+		return outcome{"same", "nothing done: it has no secrets", noSecrets}, nil
 	case !there.ahead(ours):
 		for _, s := range ours.Secrets {
 			if s.Key != p.sealer.id {
-				return "nothing done: its secrets are sealed for another key, " + s.Key + ". secrets-rekey replaces it", nil
+				return outcome{"same", "nothing done: its secrets are sealed for another key, " + s.Key + ". secrets-rekey replaces it",
+					"There was nothing to take over. Its secrets are sealed for another key, " + s.Key + "."}, nil
 			}
 		}
 	}
-	did, err := p.adopt(ctx, operator, app, w)
+	took, err := p.adopt(ctx, by, app, w)
 	if err != nil {
-		return "", err
+		return did, err
 	}
-	if did == nil {
-		return "nothing to do: the same secrets here and there", nil
+	if took == nil {
+		return outcome{"same", "nothing to do: the same secrets here and there", "The same secrets here and there."}, nil
 	}
-	text := fmt.Sprintf("took %d secrets from the app server", did.secrets)
-	if len(did.replaced) > 0 {
-		text += ". Replaced here: " + strings.Join(did.replaced, ", ")
+	did = outcome{"done", fmt.Sprintf("took %d secrets from the app server", took.secrets), "Took " + counted(took.secrets, "secret", "secrets") + " from the app server."}
+	add := func(names []string, text, page string) {
+		if len(names) > 0 {
+			did.text += ". " + text + ": " + strings.Join(names, ", ")
+			did.page += " " + page + ": " + inWords(len(names)) + "."
+		}
 	}
-	if len(did.dropped) > 0 {
-		text += ". Removed here, as it no longer had them: " + strings.Join(did.dropped, ", ")
-	}
-	if len(did.kept) > 0 {
-		text += ". Only the database had these: " + strings.Join(did.kept, ", ")
-	}
-	if len(did.ours) > 0 {
-		text += ". The database had its own values of these, and kept them: " + strings.Join(did.ours, ", ")
-	}
+	add(took.replaced, "Replaced here", "Replaced here")
+	add(took.dropped, "Removed here, as it no longer had them", "Removed here, as it no longer had them")
+	add(took.kept, "Only the database had these", "Only the database had")
+	add(took.ours, "The database had its own values of these, and kept them", "Of which the database had its own values, and kept them")
 	if err := p.sendBack(ctx, app); err != nil {
-		text += ". It hasn't taken them back yet, which is tried again: " + err.Error()
+		return p.notYet(app, did.text+". It hasn't taken them back yet, which is tried again: ", err,
+			did.page+" It hasn’t taken them back yet. That is tried again by itself."), nil
 	}
-	return text, nil
+	return did, nil
 }

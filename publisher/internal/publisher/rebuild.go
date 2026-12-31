@@ -294,7 +294,7 @@ type rebuiltApp struct {
 }
 
 // lastRebuild returns nil if there never was one.
-func (p *Publisher) lastRebuild(ctx context.Context) (*rebuildState, error) {
+func (p *Publisher) lastRebuild(ctx context.Context) (_ *rebuildState, err error) {
 	var id, started int64
 	var ended sql.NullInt64
 	s := &rebuildState{}
@@ -309,9 +309,7 @@ func (p *Publisher) lastRebuild(ctx context.Context) (*rebuildState, error) {
 	}
 	if !ended.Valid {
 		// It has the lock from before its first row until after its last.
-		if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND granted
-			AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
-			AND (classid::bigint << 32) | objid::bigint = hashtextextended($1, 0))`, rebuildLock).Scan(&s.underWay); err != nil {
+		if s.underWay, err = p.held(ctx, rebuildLock, 0); err != nil {
 			return nil, err
 		}
 		if !s.underWay { // or it ended just now

@@ -187,6 +187,25 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 		run.do(func(string, ...any) {}) // the page reads the record
 		return "/operator/repairs", nil
 	})
+	operate("GET /operator/repairs/key", p.operatorKey)
+	for _, kind := range []string{"adopt", "rekey"} {
+		change("/operator/repairs/key/"+kind, p.askSecretsRun(kind), func(ctx context.Context, _ *http.Request, u User) (string, error) {
+			run, err := p.startSecretsRun(ctx, kind, u)
+			if err != nil {
+				return "", secretsRefused(err)
+			}
+			run.do(func(string, ...any) {}) // the page reads the record
+			return "/operator/repairs/key", nil
+		})
+	}
+	change("/operator/repairs/key/retire/{key}", p.askRetire, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		key := r.PathValue("key")
+		if strings.TrimSpace(r.PostForm.Get("typed")) != key {
+			return "", retry("That isn’t the ID of this key, so nothing is deleted.")
+		}
+		_, err := p.retireKey(ctx, u, key)
+		return "/operator/repairs/key", secretsRefused(err)
+	})
 	change("/operator/notes/{note}/close", p.askClose, func(ctx context.Context, r *http.Request, u User) (string, error) {
 		return "/operator/notes", p.deleteFeedback(ctx, u, r.PathValue("note"))
 	})
@@ -278,6 +297,11 @@ func (p *Publisher) operatorFrame(ctx context.Context, u User, title, tab string
 // operatorFailed is failPage for an operator, whom it leads back to the page
 // that they came from.
 func (p *Publisher) operatorFailed(rw http.ResponseWriter, r *http.Request, u User, err error) {
+	if c := (*cant)(nil); errors.As(err, &c) {
+		if err := p.showCant(rw, r, u, c); err == nil {
+			return
+		}
+	}
 	if half := (*halfDone)(nil); errors.As(err, &half) {
 		p.log.Error("a change is half done", "path", r.URL.Path, "err", err)
 		text, output := half.text, ""

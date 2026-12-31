@@ -59,6 +59,15 @@ func release(conn *sql.Conn, name string) {
 	conn.Close()
 }
 
+// held says whether anyone has a lock, or if holder isn't 0, whether that process
+// of the database has it.
+func (p *Publisher) held(ctx context.Context, name string, holder int) (yes bool, err error) {
+	err = p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM pg_locks WHERE locktype = 'advisory' AND objsubid = 1 AND granted
+		AND database = (SELECT oid FROM pg_database WHERE datname = current_database())
+		AND (classid::bigint << 32) | objid::bigint = hashtextextended($1, 0) AND $2 IN (0, pid))`, name, holder).Scan(&yes)
+	return yes, err
+}
+
 // drop ends the connection instead of giving it back to the pool, and with it
 // what it has locked.
 func drop(conn *sql.Conn) {
