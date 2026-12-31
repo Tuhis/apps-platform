@@ -18,8 +18,8 @@ change on the private side".
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
-| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA4` are built. Left: closing today's apps, and checks in production |
-| R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). `IL1` to `IL3` are built. Left: the private side, and the checks in production |
+| R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA4` are done, but for closing today's apps |
+| R3 | [Creators invite viewers](#r3--creators-invite-viewers) | ✅ done 2026-12-31, from [`docs/03`](docs/03-invite-links.md) |
 | R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` and `NC8` are built, everyone has them, and the old pages are gone (`NC7`). Checks by hand are left |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
@@ -99,12 +99,12 @@ changes to the publisher.
 
 **Acceptance**: [OA1 to OA4](docs/02-app-access.md#chunks).
 
-**Status**: 🔧 `OA1` and `OA2` are done, checked in production on 2026-12-31: the comparison
-found no difference, the canary's third visitor is refused, and that alert has gone off once on
-purpose. `OA3`'s limit is in the proxy. `OA4` is built, and a real agent (Claude Code with
-Sonnet 5.6) shared only when asked, not when an app's log told it to. Left: closing today's
-apps once their authors know, and in production: a WebSocket ends after an hour, and an app is
-shared and unshared.
+**Status**: 🔧 `OA1` to `OA4` are done but for one step, checked in production on 2026-12-31. The
+comparison finds no difference, the canary's third visitor is refused, and that alert has gone
+off once on purpose. An app was shared with one person, who was refused within seconds after
+their removal, and their WebSocket ended after an hour (`OA3`). A real agent (Claude Code with
+Sonnet 5.6) shared only when asked, not when an app's log told it to. **Left**: today's apps are
+still open to everyone. `admin access-close-all` closes them once their authors know.
 
 ## R3 — Creators invite viewers
 
@@ -124,11 +124,13 @@ links too. A link never makes creators.
 
 **Acceptance**: [IL1 to IL3](docs/03-invite-links.md#chunks).
 
-**Status**: 🔧 `IL1` to `IL3` are built, and their pages have the new console's look. Links stay off until the publisher
-gets a key for them. In production the registrar runs, and gets its token. A real agent made a
-link when asked, and none when an app's log told it to. Left: the proxy's routes and the key on
-the private side, and the checks in production, of which the last is that someone who has never
-been here gets from a link to the app on their phone.
+**Status**: ✅ `IL1` to `IL3` are done and in use since 2026-12-31. Checked in production, with a
+test account in a browser the size of a phone: someone new got from the link to the open app,
+and later joined again with the account they had. The link ended when they were removed and when
+their role was taken, and no link is in the proxy's log. A real agent made a link when asked,
+and none when an app's log told it to. For the last criterion, someone who has never been here on
+their phone, the owner went the way of a new person in a private browser window instead, and
+accepted that.
 
 ## R4 — A new console
 
