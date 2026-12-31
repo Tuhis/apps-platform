@@ -196,11 +196,12 @@ func (p *Publisher) EndInvite(ctx context.Context, u User, app, by string) error
 		if _, err := ownApp(ctx, tx, u, app); err != nil {
 			return err
 		}
-		return p.endInvite(ctx, tx, u, app, by)
+		return p.endInvite(ctx, tx, u, app, by, "")
 	})
 }
 
-func (p *Publisher) endInvite(ctx context.Context, tx *sql.Tx, u User, app, by string) error {
+// endInvite also sends a message, or none if it is empty.
+func (p *Publisher) endInvite(ctx context.Context, tx *sql.Tx, u User, app, by, message string) error {
 	r, err := tx.ExecContext(ctx, `UPDATE invites SET ended = unixepoch() WHERE app = $1 AND ended IS NULL`, app)
 	if err != nil {
 		return err
@@ -208,7 +209,7 @@ func (p *Publisher) endInvite(ctx context.Context, tx *sql.Tx, u User, app, by s
 	if n, _ := r.RowsAffected(); n == 0 {
 		return refuse("%s has no invite link", app)
 	}
-	return p.audit(ctx, tx, u, app, inviteEnded, by, "")
+	return p.audit(ctx, tx, u, app, inviteEnded, by, message)
 }
 
 // endInvitesOf ends the links of all apps that someone is a guest of, when their
@@ -304,12 +305,49 @@ func (p *Publisher) invitePages(handle func(pattern string, f func(rw http.Respo
 func (p *Publisher) inviteRoutes(handle func(pattern string, f func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error)) {
 	handle("GET /invites", p.adminInvites)
 	handle("POST /invite-end/{app}", func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
-		err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.endInvite(ctx, tx, operator, r.PathValue("app"), "by the operator") })
+		err := p.endInviteOf(ctx, operator, r.PathValue("app"))
 		if err == nil {
 			fmt.Fprintln(rw, "done")
 		}
 		return err
 	})
+}
+
+// endInviteOf is for an operator.
+func (p *Publisher) endInviteOf(ctx context.Context, by User, app string) error {
+	return inTx(ctx, p.db, func(tx *sql.Tx) error {
+		return p.endInvite(ctx, tx, by, app, "by the operator", news(by, "ended the invite link of %s", app))
+	})
+}
+
+// openLink is what an operator may know of a link: never the link itself.
+type openLink struct {
+	app, name, owner string
+	made             time.Time
+	joined           int
+	other            bool // of another key, so it lets nobody in
+}
+
+// openLinks are those of one app, or of all if it is empty. key may be nil.
+func (p *Publisher) openLinks(ctx context.Context, key inviteKey, app string) (all []openLink, err error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT app, users.name, owner, invites.key, made,
+			(SELECT count(*) FROM joins WHERE joins.number = invites.number AND state IN ('recorded', 'done'))
+		FROM invites JOIN apps ON apps.name = app JOIN users ON users.id = owner WHERE ended IS NULL AND ($1 = '' OR app = $1) ORDER BY app`, app)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var l openLink
+		var id string
+		var made int64
+		if err := rows.Scan(&l.app, &l.name, &l.owner, &id, &made, &l.joined); err != nil {
+			return nil, err
+		}
+		l.made, l.other = time.Unix(made, 0), key != nil && id != key.id()
+		all = append(all, l)
+	}
+	return all, rows.Err()
 }
 
 // adminInvites lists the open links, never the links themselves, and the joins
@@ -319,29 +357,18 @@ func (p *Publisher) adminInvites(ctx context.Context, rw http.ResponseWriter, _ 
 	if err != nil {
 		fmt.Fprintln(rw, "There is no key for links, so nobody can join:", strings.ReplaceAll(err.Error(), "\n", ": "))
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT app, users.name, owner, invites.key, made,
-			(SELECT count(*) FROM joins WHERE joins.number = invites.number AND state IN ('recorded', 'done'))
-		FROM invites JOIN apps ON apps.name = app JOIN users ON users.id = owner WHERE ended IS NULL ORDER BY app`)
+	links, err := p.openLinks(ctx, key, "")
 	if err != nil {
 		return err
 	}
-	defer rows.Close()
 	w := tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "APP\tAUTHOR\tID\tMADE\tJOINED")
-	for rows.Next() {
-		var app, name, owner, id string
-		var made, joined int64
-		if err := rows.Scan(&app, &name, &owner, &id, &made, &joined); err != nil {
-			return err
-		}
+	for _, l := range links {
 		note := ""
-		if key != nil && id != key.id() {
+		if l.other {
 			note = " (of another key, so it lets nobody in)"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d%s\n", app, name, owner, time.Unix(made, 0).UTC().Format(time.DateOnly), joined, note)
-	}
-	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
-		return err
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d%s\n", l.app, l.name, l.owner, l.made.UTC().Format(time.DateOnly), l.joined, note)
 	}
 	w.Flush()
 	open, err := p.openJoins(ctx)

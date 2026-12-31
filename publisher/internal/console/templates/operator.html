@@ -2,6 +2,7 @@
 <a href="/operator"{{if eq .Tab "apps"}} aria-current="page"{{end}}>Apps</a>
 <a href="/operator/people"{{if eq .Tab "people"}} aria-current="page"{{end}}>People</a>
 <a href="/operator/repairs"{{if eq .Tab "repairs"}} aria-current="page"{{end}}>Repairs</a>
+<a href="/operator/alarms"{{if eq .Tab "alarms"}} aria-current="page"{{end}}>Alarms</a>
 <a href="/operator/notes"{{if eq .Tab "notes"}} aria-current="page"{{end}}>Notes</a>
 </nav>{{end}}
 
@@ -17,6 +18,7 @@
 {{define "operator-apps"}}{{template "operator-top" .}}
 {{template "say" .Say}}
 {{if .Apps}}<section class="card" aria-label="All apps"><ul class="entries">{{range .Apps}}{{template "operator-row" .}}{{end}}</ul></section>{{end}}
+<section class="section"><div class="card"><ul class="rows"><li><span>Invite links<small>Which apps people can join by themselves</small></span><a class="link" href="/operator/links" aria-label="See the invite links">See</a></li></ul></div></section>
 {{if .Strangers}}<section class="section"><h2>Not in the record</h2><div class="card"><p>Only the app server says that it has these. Nobody owns them, so they can only be deleted.</p>
 <ul class="entries">{{range .Strangers}}<li><div><b>{{template "name" .Name}}</b>{{if not .Valid}}<small>No app can have this name, so it can’t be deleted here.</small>{{end}}</div>{{if .Valid}}<a class="link" href="/operator/apps/{{.Name}}" aria-label="Manage {{.Name}}">Manage</a>{{end}}</li>{{end}}</ul>
 {{if .More}}<p>And {{.More}} more.</p>{{end}}</div></section>{{end}}
@@ -27,6 +29,7 @@
 <div class="cards">
 {{if .Stranger}}<section class="card"><h2>Not in the record</h2><p>Only the app server says that it has this app. Nobody owns it, so it can only be deleted.</p></section>
 {{else}}<section class="card three"><h2>Limits</h2>{{template "operator-limits" .Limits}}{{if .Why.Text}}{{template "words" .Why}}{{end}}<a class="button quiet" href="/operator/apps/{{.App}}/limits">Change the limits</a></section>
+<section class="card three"><h2>Who can open it</h2><p>{{.OpenTo}}</p>{{with .NotYet}}<p class="notice wait op-end">{{.}}</p>{{end}}<a class="button quiet" href="/operator/apps/{{.App}}/access">Change who can open it</a></section>
 {{if .Stopped}}<section class="card three"><h2>Release it</h2><p>It starts again, and <span>{{template "name" .Owner.Shown}}</span> can change it again.</p><a class="button" href="/operator/apps/{{.App}}/release"><span>Release {{template "name" .App}}</span></a></section>
 {{else}}<section class="card three"><h2>Stop it</h2><p>Nobody can open it, and {{template "name" .Owner.Shown}} can’t start or change it until you release it. Its data stays.</p><a class="button" href="/operator/apps/{{.App}}/stop"><span>Stop {{template "name" .App}}</span></a></section>{{end}}{{end}}
 </div>
@@ -55,9 +58,58 @@
 {{define "operator-repairs"}}{{template "operator-top" .}}
 {{template "say" .Say}}
 {{if .Differences}}<section class="card" aria-label="Differences"><ul class="entries">{{range .Differences}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>{{.Text}}</small></div><a class="link" href="/operator/apps/{{.App}}" aria-label="Manage {{.App}}">Manage</a></li>{{end}}</ul></section>{{end}}
+{{if .Access}}<section class="section"><h2>Who can open apps</h2><div class="card"><p>The record lets them in, and OpenFGA, which decides, doesn’t. That happens after one of the two came back from a backup. They don’t get in until you say which is right.</p>
+<ul class="entries">{{range .Access}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>{{.Whom}}{{with .Who}} {{template "name" .Shown}}{{end}}</small>{{with .Who}}<small class="mono">{{template "name" .ID}}</small>{{end}}</div><span class="links"><a class="link" href="{{.Give}}" aria-label="Let in: {{.Whom}}{{with .Who}} {{.Shown}}{{end}}, {{.App}}">Let in</a>{{if .Drop}}<a class="link" href="{{.Drop}}" aria-label="Take out: {{.Whom}}{{with .Who}} {{.Shown}}{{end}}, {{.App}}">Take out</a>{{end}}</span></li>{{end}}</ul></div></section>{{end}}
+{{if .People}}<section class="section"><h2>Roles and operators</h2><div class="card"><p>What OpenFGA has counts. If it is wrong, set the right one.</p>
+<ul class="entries">{{range .People}}<li>{{template "face" .Who}}<div>{{template "operator-who" .Who}}<small>{{.Text}}</small></div><a class="link" href="/operator/people/{{.Who.ID}}" aria-label="Manage {{.Who.Shown}}">Manage</a></li>{{end}}</ul></div></section>{{end}}
 {{with .Run}}<section class="section"><h2>{{.Heading}}</h2><div class="card"><p>Started {{if .By}}by {{template "name" .By}}{{else}}with the command{{end}}, {{template "time" .Started}}.{{if not .Ended.IsZero}} Ended {{template "time" .Ended}}.{{end}}{{if .UnderWay}} It goes on when you leave. Load the page again to see how far it is.{{end}}</p>
 {{if .Apps}}<ul class="entries">{{range .Apps}}<li>{{template "icon" .Name}}<div><b>{{template "name" .Name}}</b><small>{{template "state" .State}}</small>{{with .Why}}<small><bdi>{{.}}</bdi></small>{{end}}{{if .Lost}}<small>{{if eq .Lost 1}}One secret is lost{{else}}{{.Lost}} secrets are lost{{end}}. Its author has to set {{if eq .Lost 1}}it{{else}}them{{end}} again.</small>{{end}}</div></li>{{end}}</ul>{{else}}<p>There was no app to bring back.</p>{{end}}</div></section>{{end}}
 {{if not (and .Run .Run.UnderWay)}}<section class="section"><h2>Bring back what is lost</h2><div class="card"><p>If the app server has lost its disk, this deploys every app that is missing there from its kept source. The data and secrets don’t come back with it.</p><a class="button quiet" href="/operator/repairs/rebuild">Rebuild all apps</a></div></section>{{end}}
+<section class="section"><h2>Who gets into apps</h2><div class="card"><ul class="rows">
+<li><span>Ask about everyone and every app<small>What the access check would answer now</small></span><a class="link" href="/operator/repairs/ask">Ask</a></li>
+<li><span>Apps from before their authors could choose<small>Make those invite-only that nobody has set</small></span><a class="link" href="/operator/repairs/close" aria-label="See apps from before their authors could choose">See</a></li></ul></div></section>
+{{template "bottom" .}}{{end}}
+
+{{define "operator-sharing"}}{{template "operator-top" .}}
+<div class="ask">
+<p class="about">{{template "icon" .App}}{{template "name" .App}}</p>
+<section class="say"><h1>Who can open {{template "name" .App}}?</h1><p>{{template "name" .Author}} made it and always gets in. They see what you change.</p></section>
+{{template "sharing-forms" .SharingForms}}
+{{if .Link}}<section class="card share"><h2>Invite link</h2><p>It has one, so people can join by themselves. Removing a guest ends it.</p><a class="button quiet" href="/operator/apps/{{.App}}/link/end">End the link</a></section>{{end}}
+<ul class="facts"><li>The operator’s phone gets a notification, as for every change made here.</li></ul>
+<p class="cancel"><a class="link" href="/operator/apps/{{.App}}">Back to the app</a></p>
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "operator-links"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .Links}}<section class="card" aria-label="Open links"><ul class="entries">{{range .Links}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>by {{template "name" .By.Shown}}, made {{template "time" .Made}}</small><small>{{.Joined}}</small></div><a class="link" href="/operator/apps/{{.App}}/link/end" aria-label="End the link of {{.App}}">End</a></li>{{end}}</ul></section>{{end}}
+{{if .Joins}}<section class="section"><h2>Joining now</h2><div class="card"><ul class="entries">{{range .Joins}}<li>{{template "icon" .App}}<div><b>{{template "name" .Name}}</b><small>joins {{template "name" .App}}, since {{template "time" .Since}}</small><small>{{.Text}}</small></div>{{if .ID}}<a class="link" href="/operator/people/{{.ID}}" aria-label="Manage {{.Name}}">Manage</a>{{end}}</li>{{end}}</ul></div></section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "operator-ask"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .Apps}}<section class="card" aria-label="Every app"><ul class="entries">{{range .Apps}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b>{{if .Refused}}<small>Not let in:</small>{{range .Refused}}<small>{{template "name" .Shown}}{{if .Name}} <span class="mono">{{template "name" .ID}}</span>{{end}}</small>{{end}}{{else}}<small>Everyone with a role gets in</small>{{end}}</div><a class="link" href="/operator/apps/{{.App}}/access" aria-label="Change who can open {{.App}}">Change</a></li>{{end}}</ul></section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "operator-unset"}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>by {{template "name" .By}}</small>{{with .Text}}<small>{{.}}</small>{{end}}</div><a class="link" href="/operator/apps/{{.App}}/access" aria-label="Change who can open {{.App}}">Change</a></li>{{end}}
+
+{{define "operator-close"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .Open}}<section class="card" aria-label="Still open"><ul class="entries">{{range .Open}}{{template "operator-unset" .}}{{end}}</ul>
+{{if .Any}}<form method="post" action="/operator/repairs/close"><button class="button">Make them invite-only</button></form>{{end}}</section>
+<ul class="facts"><li class="mind">Only the author and the guests get in then, until the author shares it. Tell the authors first.</li><li>What an author or an operator has chosen stays.</li><li>The operator’s phone gets a notification, as for every change made here.</li></ul>{{end}}
+{{if .Closed}}<section class="section"><h2>Closed this way</h2><div class="card"><ul class="entries">{{range .Closed}}{{template "operator-unset" .}}{{end}}</ul></div></section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "operator-alarm"}}<h2>{{.Title}}</h2><p>Alarm {{.ID}}, {{template "time" .Time}}{{if .More}}, and {{.More}} more of this kind since{{end}}.{{if not .Acknowledged.IsZero}} Acknowledged {{template "time" .Acknowledged}}.{{end}}</p>{{template "words" .Words}}{{end}}
+
+{{define "operator-alarms"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+<div class="cards">{{range .Open}}<section class="card">{{template "operator-alarm" .}}<a class="link" href="/operator/alarms/{{.ID}}/acknowledge" aria-label="Acknowledge alarm {{.ID}}">Acknowledge</a></section>{{end}}</div>
+{{if .More}}<p class="op-end soft">And {{.More}} older ones. Acknowledge some to see them.</p>{{end}}
+<section class="section"><h2>Is the watch awake?</h2><div class="card"><p>{{if .Drill.IsZero}}No drill has raised its alarm yet. One runs every day.{{else}}A drill runs every day. The last one raised its alarm {{template "time" .Drill}}.{{end}}</p><a class="button quiet" href="/operator/alarms/test">Raise a test alarm</a></div></section>
+{{if .Closed}}<section class="section"><h2>Acknowledged lately</h2><div class="cards">{{range .Closed}}<section class="card">{{template "operator-alarm" .}}</section>{{end}}</div></section>{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "operator-note"}}<h2>{{.Title}}</h2><p>From <a href="/operator/people/{{.ByID}}">{{template "name" .By}}</a>’s agent{{if .App}}, about {{template "name" .App}}{{end}}, {{template "time" .Time}}{{with .Was}}. {{.}}.{{end}}</p>{{template "words" .Words}}{{end}}
@@ -76,11 +128,13 @@
 <section class="say"><h1>{{template "phrases" .Heading}}</h1>{{range .Lines}}<p>{{template "phrases" .}}</p>{{end}}</section>
 {{with .Error}}<p class="op-wrong" role="alert"><bdi>{{.}}</bdi></p>{{end}}
 {{with .Note}}<section class="card op-note">{{template "operator-note" .}}</section>{{end}}
+{{with .Alarm}}<section class="card op-note">{{template "operator-alarm" .}}</section>{{end}}
 <form method="post" class="card">
 {{if .Choices}}<fieldset class="pick"><legend class="unseen">Role</legend>{{range .Choices}}<label><input type="radio" name="role" value="{{.Value}}" required{{if .Chosen}} checked{{end}}><span><b>{{.Name}}</b> {{.Text}}</span></label>{{end}}</fieldset>{{end}}
 {{range .Fields}}<label for="{{.Name}}">{{.Label}}</label><p class="op-now" id="now-{{.Name}}">{{.Now}}</p><input id="{{.Name}}" name="{{.Name}}" value="{{.Value}}" inputmode="numeric" pattern="[0-9]*" autocomplete="off" aria-describedby="now-{{.Name}}">{{end}}
 {{with .Type}}<label for="typed"><bdi>{{.}}</bdi></label><input id="typed" name="typed" autocomplete="off" autocapitalize="off" spellcheck="false" required>{{end}}
 {{with .On}}<input type="hidden" name="on" value="{{.}}">{{end}}
+{{with .Alarm}}<input type="hidden" name="seen" value="{{.More}}">{{end}}
 <button class="button{{if .Danger}} delete{{end}}"><span>{{template "phrases" .Button}}</span></button>
 {{with .Other}}<button class="button quiet" name="default" value="1" formnovalidate>{{.}}</button>{{end}}
 </form>

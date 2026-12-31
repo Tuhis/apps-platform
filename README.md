@@ -333,10 +333,9 @@ the screen, can't be read or used, or is refused by the content policy. CI keeps
 every page with the run.
 
 Operators have pages of their own there, below `/operator`: every app, people with their roles
-and limits, repairs, and agents' notes. They do what the commands above do, except `access-init`,
-those about who can open an app (`access` and the other `access-` ones) and those about alarms,
-which have no page yet. For anyone else these addresses don't exist. The first operator is made with
-`admin operator`.
+and limits, who can open an app, invite links, repairs, alarms and agents' notes. They do what the
+commands above do, except `access-init` and `secrets-adopt`. For anyone else these addresses don't
+exist. The first operator is made with `admin operator`.
 
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one
 types a secret don't load it, and neither do refusals.

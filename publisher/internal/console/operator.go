@@ -12,7 +12,7 @@ import (
 // OperatorFrame is around each of them.
 type OperatorFrame struct {
 	Frame
-	Tab string // "apps", "people", "repairs" or "notes"
+	Tab string // "apps", "people", "repairs", "alarms" or "notes"
 }
 
 func (*OperatorFrame) Scripts() bool { return false }
@@ -61,7 +61,9 @@ type OperatorOne struct {
 	Stopped  bool // by an operator
 	Stranger bool // only the app server knows it
 	Limits   []OperatorLimit
-	Why      Words // there are no numbers
+	Why      Words  // there are no numbers
+	OpenTo   string // who can open it, in our words
+	NotYet   string // whether that isn't in force
 }
 
 func (*OperatorOne) template() string { return "operator-app" }
@@ -123,10 +125,113 @@ type OperatorRepairs struct {
 	OperatorFrame
 	Say         Say
 	Differences []Also
+	Access      []OperatorAccess
+	People      []OperatorPersonDiffers
 	Run         *OperatorRebuild // nil if there never was one
 }
 
 func (*OperatorRepairs) template() string { return "operator-repairs" }
+
+// OperatorAccess is someone whom the record lets into an app, but who doesn't
+// get in until an operator has decided which side is right.
+type OperatorAccess struct {
+	App        string
+	Whom       string // in our words, before
+	Who        *OperatorWho
+	Give, Drop string // the pages that ask. Drop may be empty
+}
+
+// OperatorPersonDiffers is someone whose role, or being an operator, isn't what
+// was set last.
+type OperatorPersonDiffers struct {
+	Who  OperatorWho
+	Text string
+}
+
+// OperatorSharing is who can open an app.
+type OperatorSharing struct {
+	OperatorFrame
+	SharingForms
+	Link bool // it has an open invite link
+}
+
+func (*OperatorSharing) template() string { return "operator-sharing" }
+
+// OperatorAsk is what the access check would answer about everyone and every app.
+type OperatorAsk struct {
+	OperatorFrame
+	Say  Say
+	Apps []OperatorAsked
+}
+
+func (*OperatorAsk) template() string { return "operator-ask" }
+
+// OperatorAsked is one app there.
+type OperatorAsked struct {
+	App     string
+	Refused []OperatorWho
+}
+
+// OperatorClose makes the apps invite-only that nobody has set.
+type OperatorClose struct {
+	OperatorFrame
+	Say    Say
+	Open   []OperatorUnset
+	Closed []OperatorUnset // earlier
+	Any    bool            // one of them can be closed
+}
+
+func (*OperatorClose) template() string { return "operator-close" }
+
+// OperatorUnset is an app there.
+type OperatorUnset struct{ App, By, Text string }
+
+// OperatorLinks is about invite links. It has no field for a link: whoever has
+// one can join.
+type OperatorLinks struct {
+	OperatorFrame
+	Say   Say
+	Links []OperatorLink
+	Joins []OperatorJoin // that aren't finished
+}
+
+func (*OperatorLinks) template() string { return "operator-links" }
+
+type OperatorLink struct {
+	App    string
+	By     OperatorWho
+	Made   Time
+	Joined string // how many, in our words
+}
+
+// OperatorJoin is someone who is joining. The ID is empty until it is known.
+type OperatorJoin struct {
+	App, Name, ID string
+	Since         Time
+	Text          string
+}
+
+// OperatorAlarms is what looked like a breakout from the VM.
+type OperatorAlarms struct {
+	OperatorFrame
+	Say    Say
+	Open   []OperatorAlarm
+	More   int // open ones that aren't shown
+	Closed []OperatorAlarm
+	Drill  Time // when the last one raised its alarm, or zero
+}
+
+func (*OperatorAlarms) template() string { return "operator-alarms" }
+
+// OperatorAlarm is one of them.
+type OperatorAlarm struct {
+	ID           int64
+	Title        string
+	Time         Time
+	More         int64 // of the same kind, that were only counted
+	Acknowledged Time  // zero while it is open
+	Words        Words
+}
 
 // OperatorRebuild is one run of rebuild-all.
 type OperatorRebuild struct {
@@ -174,6 +279,7 @@ type OperatorChange struct {
 	App     string       // what it is about,
 	Who     *OperatorWho // one of
 	Note    *OperatorNote
+	Alarm   *OperatorAlarm
 	Heading []Phrase
 	Lines   [][]Phrase
 	Error   string // what was wrong with the last try

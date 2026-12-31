@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
@@ -62,10 +63,29 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 			}
 		})
 	}
-	// change is a page that asks and the form on it. ask makes the page. do
-	// makes the change and says where to go then. Its error that is a retry
-	// shows the page again.
-	change := func(pattern string, ask func(ctx context.Context, r *http.Request) (*console.OperatorChange, error), do func(ctx context.Context, r *http.Request, u User) (next string, err error)) {
+	// form is where a page's form goes. do makes the change and says where to go
+	// then. If its error is a retry, again shows the page once more.
+	type showing func(rw http.ResponseWriter, r *http.Request, u User, status int, wrong string) error
+	type doing func(ctx context.Context, r *http.Request, u User) (next string, err error)
+	form := func(pattern string, again showing, do doing) {
+		operate("POST "+pattern, func(rw http.ResponseWriter, r *http.Request, u User) error {
+			r.Body = http.MaxBytesReader(rw, r.Body, maxOperatorForm)
+			if err := r.ParseForm(); err != nil {
+				return refuse("the form didn't arrive whole")
+			}
+			// It goes on if the person leaves, or half of it could be missing.
+			next, err := do(context.WithoutCancel(r.Context()), r, u)
+			if wrong := (retry)(""); again != nil && errors.As(err, &wrong) {
+				return again(rw, r, u, http.StatusBadRequest, string(wrong))
+			} else if err != nil {
+				return err
+			}
+			http.Redirect(rw, r, next, http.StatusSeeOther)
+			return nil
+		})
+	}
+	// change is a page that asks and the form on it. ask makes the page.
+	change := func(pattern string, ask func(ctx context.Context, r *http.Request) (*console.OperatorChange, error), do doing) {
 		show := func(rw http.ResponseWriter, r *http.Request, u User, status int, wrong string) error {
 			page, err := ask(r.Context(), r)
 			if err != nil {
@@ -81,29 +101,18 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 		operate("GET "+pattern, func(rw http.ResponseWriter, r *http.Request, u User) error {
 			return show(rw, r, u, http.StatusOK, "")
 		})
-		operate("POST "+pattern, func(rw http.ResponseWriter, r *http.Request, u User) error {
-			r.Body = http.MaxBytesReader(rw, r.Body, maxOperatorForm)
-			if err := r.ParseForm(); err != nil {
-				return refuse("the form didn't arrive whole")
-			}
-			// It goes on if the person leaves, or half of it could be missing.
-			next, err := do(context.WithoutCancel(r.Context()), r, u)
-			if again := (retry)(""); errors.As(err, &again) {
-				return show(rw, r, u, http.StatusBadRequest, string(again))
-			} else if err != nil {
-				return err
-			}
-			http.Redirect(rw, r, next, http.StatusSeeOther)
-			return nil
-		})
+		form(pattern, show, do)
 	}
 
 	operate("GET /operator", p.operatorApps)
 	operate("GET /operator/apps/{app}", p.operatorApp)
+	operate("GET /operator/links", p.operatorLinks)
 	operate("GET /operator/people", p.operatorPeople)
 	operate("GET /operator/people/{id}", p.operatorPerson)
 	operate("GET /operator/repairs", p.operatorRepairs)
 	operate("GET /operator/notes", p.operatorNotes)
+	operate("GET /operator/alarms", p.operatorAlarms)
+	operate("GET /operator/repairs/ask", p.operatorAsk)
 
 	change("/operator/apps/{app}/limits", p.askAppLimits, func(ctx context.Context, r *http.Request, u User) (string, error) {
 		set, err := limitsFrom(r, appAllowances)
@@ -181,6 +190,67 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 	change("/operator/notes/{note}/close", p.askClose, func(ctx context.Context, r *http.Request, u User) (string, error) {
 		return "/operator/notes", p.deleteFeedback(ctx, u, r.PathValue("note"))
 	})
+	// Who can open an app. A change that isn't in force yet is saved, and the page
+	// says so.
+	saved := func(err error) error {
+		if errors.Is(err, errNotCopied) {
+			return nil
+		}
+		return err
+	}
+	operate("GET /operator/apps/{app}/access", p.operatorSharing)
+	form("/operator/apps/{app}/access", nil, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		app, what, who := r.PathValue("app"), r.PostForm.Get("change"), r.PostForm.Get("who")
+		switch what {
+		case "invited":
+			who = ""
+		case "add":
+			roles, err := p.access.Roles(ctx)
+			if err != nil {
+				return "", errors.Join(errCantAsk, err)
+			} else if roles[who] == "" {
+				return "", refuse("they have no role, so they couldn't open it. Give them one first")
+			}
+		case "remove":
+		default: // also everyone, which has a page that asks
+			return "", refuse("the form is wrong")
+		}
+		return operatorApp(app) + "/access", saved(p.setSharing(ctx, u, app, what, who))
+	})
+	change("/operator/apps/{app}/access/everyone", p.askEveryone, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		app := r.PathValue("app")
+		return operatorApp(app) + "/access", saved(p.setSharing(ctx, u, app, "everyone", ""))
+	})
+	change("/operator/apps/{app}/link/end", p.askEndLink, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		return "/operator/links", p.endInviteOf(ctx, u, r.PathValue("app"))
+	})
+	change("/operator/repairs/access/{app}/{what}/{who}", p.askSettle, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		what, user, err := settling(r)
+		if err != nil {
+			return "", err
+		}
+		return "/operator/repairs", saved(p.settle(ctx, u, r.PathValue("app"), what, false, user))
+	})
+	operate("GET /operator/repairs/close", p.operatorClose)
+	form("/operator/repairs/close", nil, func(ctx context.Context, _ *http.Request, u User) (string, error) {
+		var b strings.Builder
+		if err := p.closeAll(ctx, u, &b); err != nil {
+			p.log.Error("closing the apps that nobody has set", "said", b.String(), "err", err)
+			return "", refuse("not every app could be closed. The page for it shows which are left. Try again there")
+		}
+		return "/operator/repairs/close", nil
+	})
+	change("/operator/alarms/{alarm}/acknowledge", p.askAcknowledge, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		seen, err := strconv.ParseInt(r.PostForm.Get("seen"), 10, 64)
+		if err != nil {
+			return "", refuse("the form didn't arrive whole")
+		}
+		_, err = p.acknowledge(ctx, u, r.PathValue("alarm"), &seen)
+		return "/operator/alarms", err
+	})
+	change("/operator/alarms/test", p.askTestAlarm, func(ctx context.Context, _ *http.Request, u User) (string, error) {
+		return "/operator/alarms", told(p.testAlarm(ctx, u))
+	})
 	return patterns
 }
 
@@ -224,7 +294,7 @@ func (p *Publisher) operatorFailed(rw http.ResponseWriter, r *http.Request, u Us
 	f.Bare = frameErr != nil
 	back := "/operator"
 	if parts := strings.Split(r.URL.Path, "/"); len(parts) > 2 { // our own words, never a name
-		for _, tab := range []string{"people", "repairs", "notes"} {
+		for _, tab := range []string{"people", "repairs", "alarms", "notes"} {
 			if parts[2] == tab {
 				back += "/" + tab
 			}

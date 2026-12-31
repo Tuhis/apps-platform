@@ -1,6 +1,6 @@
 /* The operator's pages. */
-.pills { display: flex; flex-wrap: wrap; gap: .5rem; margin-bottom: 1.25rem; }
-.pills a { display: flex; align-items: center; min-height: 2.75rem; padding: .4rem 1.1rem; border-radius: 6rem; background: var(--card); font-weight: 600; text-decoration: none; }
+.pills { display: flex; flex-wrap: wrap; gap: .25rem; margin-bottom: 1.25rem; }
+.pills a { display: flex; align-items: center; min-height: 2.75rem; padding: .4rem .62rem; border-radius: 6rem; background: var(--card); font-size: .97rem; font-weight: 600; text-decoration: none; }
 .pills a[aria-current] { background: var(--ink); color: var(--on-ink); }
 
 .entries > li { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem .75rem; padding: .85rem 0; border-top: 1px solid var(--line); }
@@ -28,6 +28,10 @@
 .ask .about small { display: block; color: var(--soft); font-weight: 400; }
 .card .button { margin-top: .9rem; }
 .card > .rows { margin-top: .5rem; }
+.card > .rows:first-child { margin: -.5rem 0; }
+.card > .rows:first-child > li:first-child { border-top: 0; }
+.rows .link, .entries .link { justify-content: end; }
+.ask > form > .button:first-child { margin-top: 0; }
 .op-now { margin: -.4rem 0 .5rem; font-size: .906rem; }
 
 .pick { border: 0; margin: 0; padding: 0; display: grid; gap: .6rem; }
@@ -38,6 +42,8 @@
 .pick b { margin-right: .4rem; }
 
 @media (min-width: 47.5em) {
+  .pills { gap: .5rem; }
+  .pills a { padding: .4rem 1.1rem; font-size: 1rem; }
   .op-hero .icon, .op-hero .face { width: 7rem; }
   .op-hero h1 { font-size: 2.5rem; }
 }

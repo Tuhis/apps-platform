@@ -135,7 +135,7 @@ func (p *Publisher) secretDone(rw http.ResponseWriter, r *http.Request, u User, 
 		return err
 	}
 	// It then has a title that says so.
-	f, ferr := p.frame(r.Context(), u, cmp.Or(told.title, "That didn't work"), "")
+	f, ferr := p.frame(r.Context(), u, cmp.Or(told.title, "That didn’t work"), "")
 	if ferr != nil {
 		return err
 	}

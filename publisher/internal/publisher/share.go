@@ -294,8 +294,10 @@ func (p *Publisher) nowShared(ctx context.Context, u User, app string, inForce b
 
 const sharingChanged = "Who can open it is changed."
 
+const untilLooked, untilDecided = "the operator has looked at it", "you decide on Repairs who is right"
+
 // notInForce says so on a page, or is empty.
-func (s *Shared) notInForce() string {
+func (s *Shared) notInForce(until string) string {
 	var all []string
 	switch {
 	case s.Unknown:
@@ -304,14 +306,14 @@ func (s *Shared) notInForce() string {
 		all = append(all, "The last change is saved, but not in force yet. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds.")
 	}
 	if s.Left != nil {
-		all = append(all, "Not let in until the operator has looked at it: "+strings.Join(s.Left, ", ")+".")
+		all = append(all, "Not let in until "+until+": "+strings.Join(s.Left, ", ")+".")
 	}
 	return strings.Join(all, " ")
 }
 
 // sharingForms are what the author and an operator choose from.
 func (p *Publisher) sharingForms(ctx context.Context, s *Shared, to string) (console.SharingForms, error) {
-	f := console.SharingForms{App: s.App, To: to, Everyone: s.Everyone, Most: len(s.Guests) >= maxGuests, NotYet: s.notInForce()}
+	f := console.SharingForms{App: s.App, To: to, Everyone: s.Everyone, Most: len(s.Guests) >= maxGuests, NotYet: s.notInForce(untilLooked)}
 	can, err := p.canBeAdded(ctx)
 	if err != nil {
 		return f, err
@@ -428,15 +430,59 @@ const closedWithAll = "invited with all"
 func (p *Publisher) adminCloseAll(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
 	// Not as it comes: the status has to say whether something failed.
 	var b strings.Builder
-	if err := p.closeAll(ctx, &b); err != nil {
+	if err := p.closeAll(ctx, operator, &b); err != nil {
 		return fmt.Errorf("%s%w", b.String(), err)
 	}
 	_, err := io.WriteString(rw, b.String())
 	return err
 }
 
-func (p *Publisher) closeAll(ctx context.Context, w io.Writer) error {
+// unset is an app from before authors could choose.
+type unset struct {
+	name, owner string
+	former      bool // its author can't publish any more, so an operator has to choose
+	gone, set   bool // since it was closed
+}
+
+func (p *Publisher) unsetApps(ctx context.Context, query string, args ...any) (all []unset, err error) {
+	rows, err := p.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a unset
+		if err := rows.Scan(&a.name, &a.owner, &a.gone, &a.set); err != nil {
+			return nil, err
+		}
+		all = append(all, a)
+	}
+	return all, rows.Err()
+}
+
+// toClose are the apps that are open and that nobody has set.
+func (p *Publisher) toClose(ctx context.Context) ([]unset, error) {
 	roles, err := p.access.Roles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	all, err := p.unsetApps(ctx, `SELECT name, owner, false, false FROM apps WHERE deleted IS NULL AND everyone AND NOT access_set ORDER BY name`)
+	for i := range all {
+		all[i].former = roles[all[i].owner] != access.Creator
+	}
+	return all, err
+}
+
+// closedEarlier are the apps that closeAll closed, also if its answer was lost.
+func (p *Publisher) closedEarlier(ctx context.Context) ([]unset, error) {
+	return p.unsetApps(ctx, `SELECT name, owner, deleted IS NOT NULL OR created > at, access_set
+		FROM apps JOIN (SELECT app, max(time) AS at FROM audit WHERE event = $1 AND detail = $2 GROUP BY app) ON app = name ORDER BY name`, accessChanged, closedWithAll)
+}
+
+const closingAll = "access.closing"
+
+func (p *Publisher) closeAll(ctx context.Context, by User, w io.Writer) error {
+	open, err := p.toClose(ctx)
 	if err != nil {
 		return err
 	}
@@ -444,42 +490,26 @@ func (p *Publisher) closeAll(ctx context.Context, w io.Writer) error {
 	if err != nil {
 		return err
 	}
-	type app struct {
-		name, owner string
-		gone, set   bool
-	}
-	list := func(query string, args ...any) (all []app, err error) {
-		rows, err := p.db.QueryContext(ctx, query, args...)
-		if err != nil {
-			return nil, err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var a app
-			if err := rows.Scan(&a.name, &a.owner, &a.gone, &a.set); err != nil {
-				return nil, err
-			}
-			all = append(all, a)
-		}
-		return all, rows.Err()
-	}
-	open, err := list(`SELECT name, owner, false, false FROM apps WHERE deleted IS NULL AND everyone AND NOT access_set ORDER BY name`)
-	if err != nil {
-		return err
-	}
 	if open == nil {
 		fmt.Fprintln(w, "nothing to close")
+	}
+	if !slices.ContainsFunc(open, func(a unset) bool { return !a.former }) {
+		// It only lists them.
+	} else if err := inTx(ctx, p.db, func(tx *sql.Tx) error { // first, as it can fail in the middle
+		return p.audit(ctx, tx, by, "", closingAll, "", news(by, "is making every app invite-only that nobody has set"))
+	}); err != nil {
+		return err
 	}
 	const waits = ", but that isn't in force yet. It is tried again every few seconds"
 	errLeft := errors.New("it isn't as it was")
 	closed, failed := map[string]bool{}, false
 	for _, a := range open {
 		who := called(names[a.owner], a.owner)
-		if roles[a.owner] != access.Creator {
+		if a.former {
 			fmt.Fprintf(w, "%s: SKIPPED, as its author %s can't publish any more. Settle it with `admin access %s everyone` or `invited`\n", a.name, who, a.name)
 			continue
 		}
-		err := p.changeSharing(ctx, operator, a.name, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
+		err := p.changeSharing(ctx, by, a.name, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
 			// Not setEveryone, as nobody chose this for the app.
 			r, err := tx.ExecContext(ctx, `UPDATE apps SET everyone = false WHERE name = $1 AND deleted IS NULL AND everyone AND NOT access_set`, a.name)
 			if err != nil {
@@ -512,9 +542,7 @@ func (p *Publisher) closeAll(ctx context.Context, w io.Writer) error {
 		} // or another run has closed it, and it is on the next list
 	}
 
-	// For undoing it, also if the answer of an earlier run was lost.
-	before, err := list(`SELECT name, owner, deleted IS NOT NULL OR created > at, access_set
-		FROM apps JOIN (SELECT app, max(time) AS at FROM audit WHERE event = $1 AND detail = $2 GROUP BY app) ON app = name ORDER BY name`, accessChanged, closedWithAll)
+	before, err := p.closedEarlier(ctx) // for undoing it
 	if err != nil {
 		return fmt.Errorf("what was closed earlier isn't known: %w", err)
 	}

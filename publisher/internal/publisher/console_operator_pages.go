@@ -2,9 +2,11 @@ package publisher
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -256,6 +258,19 @@ func (p *Publisher) operatorApp(rw http.ResponseWriter, r *http.Request, u User)
 			return err
 		}
 		page.Why = whyNoNumbers(a.use)
+		shared, err := p.sharedNow(r.Context(), app)
+		if err != nil {
+			return err
+		}
+		switch n := len(shared.Guests); {
+		case shared.Everyone:
+			page.OpenTo = "Everyone who has access here."
+		case n > 0:
+			page.OpenTo = "Its author and " + counted(n, "guest", "guests") + "."
+		default:
+			page.OpenTo = "Only its author."
+		}
+		page.NotYet = shared.notInForce(untilDecided)
 	}
 	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: "+app, "apps"); err != nil {
 		return err
@@ -447,6 +462,7 @@ func (p *Publisher) operatorRepairs(rw http.ResponseWriter, r *http.Request, u U
 	if err != nil {
 		return err
 	}
+	disagree, waiting, accessErr := p.accessDifferences(r.Context(), page)
 	there, workerErr := p.worker.apps(r.Context())
 	if workerErr != nil {
 		p.log.Warn("asking the worker for its apps", "err", workerErr)
@@ -457,8 +473,13 @@ func (p *Publisher) operatorRepairs(rw http.ResponseWriter, r *http.Request, u U
 			return err
 		}
 		switch n := len(page.Differences); {
-		case n == 0:
+		case n == 0 && accessErr == nil && disagree == 0:
 			page.Say.Text = []console.Phrase{phrase("Nothing to repair.")}
+			page.Say.Help = []string{"The app server and OpenFGA have what the record says."}
+			if waiting > 0 {
+				page.Say.Help = []string{"The app server has what the record says."}
+			}
+		case n == 0:
 			page.Say.Help = []string{"The app server has what the record says."}
 		default:
 			page.Say.Text = []console.Phrase{phrase("The record and the app server disagree on " + counted(n, "app", "apps") + ".")}
@@ -466,6 +487,17 @@ func (p *Publisher) operatorRepairs(rw http.ResponseWriter, r *http.Request, u U
 				page.Say.Help = []string{"A rebuild brings back what the app server has lost."}
 			}
 		}
+	}
+	switch {
+	case accessErr != nil:
+		p.log.Error("comparing who may do what", "err", accessErr)
+		page.Say.Level = "warn"
+		page.Say.Text = append(page.Say.Text, phrase("Who may do what couldn’t be compared."))
+	case disagree > 0:
+		page.Say.Text = append(page.Say.Text, phrase("Who may do what differs from the record in "+counted(disagree, "place", "places")+"."))
+	}
+	if waiting > 0 {
+		page.Say.Help = append(page.Say.Help, "A change of who can open "+counted(waiting, "app", "apps")+" isn’t in force yet. That is tried again every few seconds.")
 	}
 	if last != nil {
 		page.Run = rebuildPage(last)
@@ -811,4 +843,417 @@ func (p *Publisher) askClose(ctx context.Context, r *http.Request) (*console.Ope
 	return &console.OperatorChange{OperatorFrame: console.OperatorFrame{Tab: "notes"}, Note: &note, Heading: []console.Phrase{phrase("Close this note?")},
 		Lines:  [][]console.Phrase{{phrase("It is removed for good. Its agent isn’t told.")}},
 		Button: []console.Phrase{phrase("Close and remove")}, Back: "/operator/notes", Facts: []console.OperatorFact{notified}}, nil
+}
+
+func (p *Publisher) operatorSharing(rw http.ResponseWriter, r *http.Request, u User) error {
+	app := r.PathValue("app")
+	s, err := p.sharedNow(r.Context(), app)
+	if err != nil {
+		return err
+	}
+	names, err := p.names(r.Context())
+	if err != nil {
+		return err
+	}
+	roles, err := p.access.Roles(r.Context())
+	if err != nil {
+		return errors.Join(errCantAsk, err)
+	}
+	page := &console.OperatorSharing{}
+	if page.SharingForms, err = p.sharingForms(r.Context(), s, operatorApp(app)+"/access"); err != nil {
+		return err
+	}
+	page.Author = console.OperatorWho{ID: s.Owner, Name: names[s.Owner]}.Shown()
+	page.NotYet = s.notInForce(untilDecided)
+	for i := range page.Guests {
+		g := &page.Guests[i]
+		g.Shown = g.ID
+		if names[g.ID] == "" { // which is the ID already
+			g.Shown = ""
+			g.Notes = append(g.Notes, "Never been here")
+		}
+		if roles[g.ID] == "" {
+			g.Notes = append(g.Notes, "No role, so they can’t open it")
+		}
+	}
+	for i := range page.CanAdd {
+		page.CanAdd[i].Shown = page.CanAdd[i].ID
+	}
+	links, err := p.openLinks(r.Context(), nil, app)
+	if err != nil {
+		return err
+	}
+	page.Link = len(links) > 0
+	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: who can open "+app, "apps"); err != nil {
+		return err
+	}
+	p.show(rw, http.StatusOK, page)
+	return nil
+}
+
+func (p *Publisher) askEveryone(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
+	_, page, err := p.asksAbout(ctx, r, true)
+	if err != nil {
+		return nil, err
+	}
+	page.Heading = []console.Phrase{phrase("Open"), {Name: page.App, Text: " to everyone here?"}}
+	page.Lines = [][]console.Phrase{{phrase("Everyone who has a role here, now or later, can open it then.")}}
+	page.Button, page.Back = []console.Phrase{phrase("Open it to everyone here")}, operatorApp(page.App)+"/access"
+	page.Facts = []console.OperatorFact{fact(phrase("It can be closed again, and its guests stay on the list.")), notified}
+	return page, nil
+}
+
+// operatorLinks is about invite links, and never shows one.
+func (p *Publisher) operatorLinks(rw http.ResponseWriter, r *http.Request, u User) error {
+	key, err := p.inviteKey()
+	off := err != nil
+	if off {
+		p.logKey(err)
+	}
+	links, err := p.openLinks(r.Context(), key, "")
+	if err != nil {
+		return err
+	}
+	joins, err := p.openJoins(r.Context())
+	if err != nil {
+		return err
+	}
+	page := &console.OperatorLinks{}
+	page.Say.Text = []console.Phrase{phrase("No open invite links.")}
+	if len(links) > 0 {
+		page.Say.Text = []console.Phrase{phrase(capital(counted(len(links), "invite link is", "invite links are")) + " open.")}
+		page.Say.Help = []string{"Whoever has one can join that app until its link ends."}
+	}
+	if off {
+		page.Say = console.Say{Level: "warn", Text: []console.Phrase{phrase("Invite links are switched off.")}, Help: []string{"There is no key for them that works, so nobody can join, and links that were open let nobody in."}}
+	}
+	for _, l := range links {
+		page.Links = append(page.Links, linkPage(l))
+	}
+	for _, j := range joins {
+		one := console.OperatorJoin{App: j.app, Name: j.name, Since: time.Unix(j.taken, 0), Text: "Their account is being made"}
+		if access.UserID.MatchString(j.user) {
+			one.ID = j.user
+		}
+		if j.state == joinRecorded {
+			one.Text = "Waits for the role"
+		}
+		if off || j.key != key.id() {
+			one.Text += ", and stays so, as the key for links isn’t the one from then. Give them a role, or none"
+		}
+		page.Joins = append(page.Joins, one)
+	}
+	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: invite links", "apps"); err != nil {
+		return err
+	}
+	p.show(rw, http.StatusOK, page)
+	return nil
+}
+
+func linkPage(l openLink) console.OperatorLink {
+	page := console.OperatorLink{App: l.app, By: console.OperatorWho{ID: l.owner, Name: l.name}, Made: l.made, Joined: "Nobody has joined through it"}
+	if l.joined > 0 {
+		page.Joined = capital(counted(l.joined, "person has", "people have")) + " joined through it"
+	}
+	if l.other {
+		page.Joined += ". It is of another key, so it lets nobody in"
+	}
+	return page
+}
+
+func (p *Publisher) askEndLink(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
+	_, page, err := p.asksAbout(ctx, r, true)
+	if err != nil {
+		return nil, err
+	}
+	links, err := p.openLinks(ctx, nil, page.App)
+	if err != nil {
+		return nil, err
+	} else if len(links) == 0 {
+		return nil, refuse("%s has no invite link", page.App)
+	}
+	page.Heading = []console.Phrase{phrase("End the invite link of"), {Name: page.App, Text: "?"}}
+	page.Lines = [][]console.Phrase{{phrase("Nobody can join through it any more. Its author can make a new one.")}}
+	page.Button, page.Back = []console.Phrase{phrase("End the link")}, "/operator/links"
+	page.Facts = []console.OperatorFact{fact(phrase("Whoever joined through it stays a guest.")), notified}
+	return page, nil
+}
+
+// accessDifferences adds to Repairs where the record and OpenFGA disagree.
+func (p *Publisher) accessDifferences(ctx context.Context, page *console.OperatorRepairs) (n, waiting int, err error) {
+	f, waiting, err := p.leftToDecide(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	names, err := p.names(ctx)
+	if err != nil {
+		return 0, 0, err
+	}
+	for _, d := range f.apps {
+		id := d.grant.User()
+		row := console.OperatorAccess{App: d.app, Whom: capital(strings.TrimSpace(kindOf(d.grant)))}
+		to := "everyone"
+		if id == "" {
+			row.Whom = "Everyone here"
+		} else {
+			to = id
+			row.Who = &console.OperatorWho{ID: id, Name: names[id]}
+		}
+		at := "/operator/repairs/access/" + url.PathEscape(d.app)
+		row.Give = at + "/give/" + url.PathEscape(to)
+		if d.grant != access.Owner(id) { // an app is always its author's
+			row.Drop = at + "/drop/" + url.PathEscape(to)
+		}
+		page.Access = append(page.Access, row)
+	}
+	says := func(role access.Role) string {
+		switch role {
+		case "":
+			return "none was ever set"
+		case access.None:
+			return "none"
+		}
+		return string(role)
+	}
+	for _, d := range f.roles {
+		page.People = append(page.People, console.OperatorPersonDiffers{Who: console.OperatorWho{ID: d.user, Name: names[d.user]},
+			Text: "Role in OpenFGA: " + says(d.openfga) + ". Set last: " + says(d.record) + "."})
+	}
+	for _, d := range f.operators {
+		text := "An operator in OpenFGA, but not as it was set last."
+		if !d.openfga {
+			text = "Was made an operator, but isn’t one in OpenFGA."
+		}
+		page.People = append(page.People, console.OperatorPersonDiffers{Who: console.OperatorWho{ID: d.user, Name: names[d.user]}, Text: text})
+	}
+	return f.count(), waiting, nil
+}
+
+// settling reads what an address says is to be decided.
+func settling(r *http.Request) (what, user string, err error) {
+	what, user = r.PathValue("what"), r.PathValue("who")
+	if what != "give" && what != "drop" {
+		return "", "", refuse("it must be give or drop")
+	}
+	if user == "everyone" {
+		return what, "", nil
+	} else if !access.UserID.MatchString(user) {
+		return "", "", refuse("that isn't the ID of a login")
+	}
+	return what, user, nil
+}
+
+func (p *Publisher) askSettle(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
+	what, user, err := settling(r)
+	if err != nil {
+		return nil, err
+	}
+	app := r.PathValue("app")
+	s, have, haveErr, err := p.readBoth(ctx, app)
+	if err != nil {
+		return nil, err
+	} else if haveErr != nil {
+		return nil, errors.Join(errCantAsk, haveErr)
+	}
+	d := compareAccess(app, s, have)
+	i := slices.IndexFunc(d.left, func(d difference) bool { return d.grant.User() == user })
+	if i < 0 {
+		return nil, refuse("there is no such difference any more")
+	}
+	page := &console.OperatorChange{OperatorFrame: console.OperatorFrame{Tab: "repairs"}, App: app, Back: "/operator/repairs", Facts: []console.OperatorFact{notified}}
+	whom := phrase("everyone here")
+	if user != "" {
+		names, err := p.names(ctx)
+		if err != nil {
+			return nil, err
+		}
+		page.Who = &console.OperatorWho{ID: user, Name: names[user]}
+		whom = console.Phrase{Name: page.Who.Shown()}
+	}
+	if what == "give" {
+		page.Heading = []console.Phrase{phrase("Let"), whom, phrase("in again?")}
+		page.Lines = [][]console.Phrase{{phrase("The record says that they can open it. Choose this if the record is right, and OpenFGA has lost it.")}}
+		page.Button = []console.Phrase{phrase("Let in")}
+		return page, nil
+	}
+	if d.left[i].grant == access.Owner(user) {
+		return nil, refuse("%s is its author's. Let them in, or delete it", app)
+	}
+	page.Heading = []console.Phrase{phrase("Take"), whom, phrase("out of the record?")}
+	page.Lines = [][]console.Phrase{{phrase("They don’t get in now, and it stays that way. Choose this if they were removed, and the record came back from a backup.")}}
+	page.Button = []console.Phrase{phrase("Take out")}
+	if links, err := p.openLinks(ctx, nil, app); err != nil {
+		return nil, err
+	} else if user != "" && len(links) > 0 {
+		page.Facts = append([]console.OperatorFact{mind(phrase("It also ends the app’s invite link."))}, page.Facts...)
+	}
+	return page, nil
+}
+
+// askingTakes is how long a page may wait for the answers about every app.
+const askingTakes = 20 * time.Second
+
+func (p *Publisher) operatorAsk(rw http.ResponseWriter, r *http.Request, u User) error {
+	ctx, cancel := context.WithTimeout(r.Context(), askingTakes)
+	defer cancel()
+	_, all, names, err := p.askAll(ctx)
+	if err != nil {
+		p.log.Error("asking about everyone and every app", "err", err)
+		return errCantAsk
+	}
+	page := &console.OperatorAsk{Say: console.Say{Text: []console.Phrase{phrase("Who gets in now.")}, Help: []string{"What the access check answers about everyone with a role and every app. Asking changes nothing."}}}
+	if len(all) == 0 {
+		page.Say.Text = []console.Phrase{phrase("No apps yet.")}
+	}
+	for _, a := range all {
+		row := console.OperatorAsked{App: a.app}
+		for _, id := range a.refused {
+			row.Refused = append(row.Refused, console.OperatorWho{ID: id, Name: names[id]})
+		}
+		page.Apps = append(page.Apps, row)
+	}
+	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: who gets in", "repairs"); err != nil {
+		return err
+	}
+	p.show(rw, http.StatusOK, page)
+	return nil
+}
+
+func (p *Publisher) operatorClose(rw http.ResponseWriter, r *http.Request, u User) error {
+	open, err := p.toClose(r.Context())
+	if err != nil {
+		p.log.Error("asking for the roles", "err", err)
+		return errCantAsk
+	}
+	before, err := p.closedEarlier(r.Context())
+	if err != nil {
+		return err
+	}
+	names, err := p.names(r.Context())
+	if err != nil {
+		return err
+	}
+	by := func(id string) string { return console.OperatorWho{ID: id, Name: names[id]}.Shown() }
+	page := &console.OperatorClose{}
+	still := map[string]bool{}
+	for _, a := range open {
+		still[a.name] = true
+		row := console.OperatorUnset{App: a.name, By: by(a.owner)}
+		if a.former {
+			row.Text = "Its author can’t publish any more, so choose for them."
+		} else {
+			page.Any = true
+		}
+		page.Open = append(page.Open, row)
+	}
+	for _, a := range before {
+		if still[a.name] || a.gone {
+			continue
+		}
+		row := console.OperatorUnset{App: a.name, By: by(a.owner)}
+		if a.set {
+			row.Text = "Set by somebody since."
+		} else if s, err := p.sharedNow(r.Context(), a.name); err != nil {
+			return err
+		} else {
+			row.Text = s.notInForce(untilDecided)
+		}
+		page.Closed = append(page.Closed, row)
+	}
+	if len(open) == 0 {
+		page.Say = console.Say{Text: []console.Phrase{phrase("Nothing to close.")}, Help: []string{"Somebody has chosen who can open each app, or it was invite-only from the start."}}
+	} else {
+		page.Say = console.Say{Text: []console.Phrase{phrase(capital(counted(len(open), "app is", "apps are")) + " open to everyone here, and nobody chose that.")},
+			Help: []string{"They are from before authors could choose."}}
+	}
+	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: apps to close", "repairs"); err != nil {
+		return err
+	}
+	p.show(rw, http.StatusOK, page)
+	return nil
+}
+
+var alarmTitles = map[string]string{"program": "A program ran that has no business there", "killed": "A process made a forbidden system call", "lost": "The kernel dropped records", "other": "Something else"}
+
+func alarmPage(a storedAlarm) console.OperatorAlarm {
+	page := console.OperatorAlarm{ID: a.id, Title: alarmTitles[a.kind], Time: time.Unix(a.time, 0), More: a.more, Words: console.Words{From: "What the VM says", Text: a.detail}}
+	if a.acknowledged > 0 {
+		page.Acknowledged = time.Unix(a.acknowledged, 0)
+	}
+	return page
+}
+
+// The oldest wait until some are acknowledged.
+const maxAlarmsShown = 100
+
+func (p *Publisher) operatorAlarms(rw http.ResponseWriter, r *http.Request, u User) error {
+	all, err := p.storedAlarms(r.Context(), 0)
+	if err != nil {
+		return err
+	}
+	var drilled int64
+	if err := p.db.QueryRowContext(r.Context(), `SELECT drill_seen FROM alarm_state`).Scan(&drilled); err != nil {
+		return err
+	}
+	page := &console.OperatorAlarms{}
+	open := 0
+	for _, a := range all {
+		switch {
+		case a.acknowledged > 0:
+			page.Closed = append(page.Closed, alarmPage(a))
+			continue
+		case open < maxAlarmsShown:
+			page.Open = append(page.Open, alarmPage(a))
+		default:
+			page.More++
+		}
+		open++
+	}
+	say := &page.Say
+	say.Text = []console.Phrase{phrase("No open alarms.")}
+	if open > 0 {
+		say.Level = "bad"
+		say.Text = []console.Phrase{phrase(capital(counted(open, "alarm is", "alarms are")) + " open.")}
+		say.Help = []string{"Something in the VM did what nothing there should. Find out what it was before you acknowledge it."}
+	}
+	if drilled > 0 {
+		page.Drill = time.Unix(drilled, 0)
+		if time.Since(page.Drill) > drillEvery+2*drillRetry {
+			if say.Level == "" {
+				say.Level = "warn"
+			}
+			say.Text = append(say.Text, phrase("The daily drill raised none."))
+			say.Help = append(say.Help, "So the watch may not work, and an alarm may not get here.")
+		}
+	}
+	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: alarms", "alarms"); err != nil {
+		return err
+	}
+	p.show(rw, http.StatusOK, page)
+	return nil
+}
+
+func (p *Publisher) askAcknowledge(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
+	id, err := alarmNumber(r.PathValue("alarm"))
+	if err != nil {
+		return nil, err
+	}
+	all, err := p.storedAlarms(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if len(all) != 1 || all[0].acknowledged > 0 {
+		return nil, refuse("there is no open alarm %d", id)
+	}
+	alarm := alarmPage(all[0])
+	return &console.OperatorChange{OperatorFrame: console.OperatorFrame{Tab: "alarms"}, Alarm: &alarm, Heading: []console.Phrase{phrase("Acknowledge this alarm?")},
+		Lines:  [][]console.Phrase{{phrase("Do it once you know what it was. It stays on the list of those acknowledged lately.")}},
+		Button: []console.Phrase{phrase("Acknowledge")}, Back: "/operator/alarms", Facts: []console.OperatorFact{notified}}, nil
+}
+
+func (p *Publisher) askTestAlarm(context.Context, *http.Request) (*console.OperatorChange, error) {
+	return &console.OperatorChange{OperatorFrame: console.OperatorFrame{Tab: "alarms"}, Heading: []console.Phrase{phrase("Raise a test alarm?")},
+		Lines:  [][]console.Phrase{{phrase("A harmless program starts in the VM that must raise an alarm. It goes the whole way, as a true one would.")}},
+		Button: []console.Phrase{phrase("Raise it")}, Back: "/operator/alarms",
+		Facts: []console.OperatorFact{mind(phrase("The alarm stays open until you acknowledge it.")), fact(phrase("It can take a moment to show up here.")), notified}}, nil
 }

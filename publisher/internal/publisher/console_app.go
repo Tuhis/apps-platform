@@ -41,7 +41,7 @@ func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, vie
 	for _, g := range d.Shared.Guests {
 		pg.Guests = append(pg.Guests, g.Called())
 	}
-	pg.NotYet = d.Shared.notInForce()
+	pg.NotYet = d.Shared.notInForce(untilLooked)
 	switch pg.Secrets = d.Secrets; {
 	case d.State == workerAway:
 		pg.NoSecrets = "Not known while the app server doesn’t answer."

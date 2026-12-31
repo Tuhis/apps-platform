@@ -90,7 +90,7 @@ Most of these take one look or one tap, and many happen on a phone.
 | D17 | **Being the operator is a relation of its own in OpenFGA**, `operator`, with the question `can_operate`. `publisher admin operator <who> on` or `off` writes it, and so does the operator's page about a person (OD8). It isn't a role: the operator also is a creator or a viewer, or neither. | It is asked at each request like the others. The command makes the first operator, and can always take the right away from anyone. Like a role, it has no other record than OpenFGA and the audit log, where its changes are an event of their own: as `role.changed` they would hide the person's last role. If OpenFGA is restored from a backup, a removed operator is one again, so [R2's comparison](02-app-access.md) reports operators who differ from the audit log, as it does for roles. |
 | D18 | **The operator's pages load no script**, as those for secrets (D9). For everyone else, their addresses answer like ones that don't exist. For that, the console gets a route for every address that it doesn't know, which asks for the login and `can_open_apps`, and then says "not found". `/operator` asks `can_operate`, and after a no the same as that route. So someone without a role gets R1's refusal from both, which tells them what to do, and an operator without a role still gets in. | They show the most text from others, and can do the most. Today an unknown address gets the router's own 404 without either question, which would tell the two apart. |
 | D19 | **Every change on the operator's pages is recorded with the person who made it, and sent to the operator's phone** in the same transaction, as other notifications are. | With OD7, this is how someone else at work there is noticed. |
-| D20 | **The operator's pages show no more than the commands do, and in one case less**: no data, source, secrets' names or logs of other people's apps. `rebuild-all` prints the names of secrets that an author must set again. The page only says which apps lost some, and how many. | The operator can get at those in other ways, but one stolen session shouldn't. |
+| D20 | **The operator's pages show no more than the commands do, and in one case less**: no data, source, secrets' names or logs of other people's apps. `rebuild-all` prints the names of secrets that an author must set again. The page only says which apps lost some, and how many. *Revised 2026-12-31:* in one case more: who among an app's guests came through its invite link, as the operator's phone was told already. | The operator can get at those in other ways, but one stolen session shouldn't. |
 
 ## The look
 
@@ -248,7 +248,7 @@ it.
 | `/apps/<app>/versions/<n>/go-back` | Go back to a version | New |
 | `/apps/<app>/delete` | Delete an app | New |
 | `/connect` | Connect an agent | The same |
-| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/repairs`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
+| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/links`, `/operator/repairs`, `/operator/alarms`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
 | `/assets/<hash>/<file>` | D11 | New. `/console.css` is for the pages of an invite link only: they work without a login, so they load one file, whose address never changes and which names no fonts |
@@ -382,9 +382,11 @@ After each, the browser is sent to a page that shows how things are now, from th
 | Page | Shows | Can change |
 |---|---|---|
 | **Apps** | Every app with its owner, state and use, and those that only the app server knows. The sentence counts what is stopped | – |
-| **One app** | Its limits, which of them are its own and since when, and what it uses | Its limits; stop and release it; delete it, with the name typed. An app that only the app server knows can only be deleted |
+| **One app** | Its limits, which of them are its own and since when, what it uses, and who can open it | Its limits; who can open it, on a page of its own with the forms that its author has; stop and release it; delete it, with the name typed. An app that only the app server knows can only be deleted |
+| **Invite links** | The apps with an open one, since when and how many have joined, and who is joining now. Never a link itself: whoever has it can join | End one |
 | **People** | Name, ID, role, first visit, number of apps. Whoever has no role comes first, and is the sentence | Their role, the limits for all their apps together, and whether they are an operator. That has a page of its own, which says what an operator can do, and wants their name typed |
-| **Repairs** | What the record and the app server disagree on, and how far a rebuild is | `rebuild-all`. It goes on in the background. What it says about each app is stored with the run, also for one that was skipped or failed before it got a version, and the page shows the last run from there. It tells a run that was cut short from one that is under way, and then names those that it didn't reach. A version's number is stored with the run as soon as there is one, and how it ended comes from the record, as a deployment is seen through even if the run stops. "Interrupted" is only for an app that had no version yet. It also names the apps whose authors must set secrets again. R2's `access-compare` and R12's `secrets-adopt` get their places here |
+| **Repairs** | What the record and the app server disagree on, and how far a rebuild is | `rebuild-all`. It goes on in the background. What it says about each app is stored with the run, also for one that was skipped or failed before it got a version, and the page shows the last run from there. It tells a run that was cut short from one that is under way, and then names those that it didn't reach. A version's number is stored with the run as soon as there is one, and how it ended comes from the record, as a deployment is seen through even if the run stops. "Interrupted" is only for an app that had no version yet. It also names the apps whose authors must set secrets again. Where the record and OpenFGA disagree on who may do what stands here too, and who is left out is let in or taken out one by one. Two pages below it ask what the access check would answer about everyone, and make the apps invite-only that are from before their authors could choose. R12's `secrets-adopt` gets its place here |
+| **Alarms** | What the VM's watch has raised and nobody has acknowledged, the newest first, with what the VM says as its words. Then those acknowledged lately, and when the daily drill last raised one | Acknowledge one, unless more of its kind came since the page was loaded; raise a test alarm |
 | **Notes** | Agents' notes, the newest first, as someone else's words, with who, when and which app | Close and remove one |
 
 They do what the commands do, through the same functions: the limits that the worker
@@ -395,9 +397,13 @@ visited, **People** has a field for the ID of their login, as the command takes 
 to confirm says that nobody with this ID has been here yet. The commands all stay: the pages
 are no help while the console is down.
 
-[R2's commands](02-app-access.md) for one app's access get their place on **One app** once R2
-is there. `access-close-all` runs once, when R2 is turned on, and gets a page only if that is
-still to come when `NC8` is built.
+*Revised 2026-12-31, on the owner's word that no command should lack a page:* `access`,
+`access-compare`, `access-ask-all` and `access-close-all` of [R2](02-app-access.md), `invites`
+and `invite-end` of [R3](03-invite-links.md), and the alarms got theirs. What a
+restored backup has left out is settled one by one on **Repairs**; settling a whole app at once
+stays with the command. Without a page are
+`access-init` and making the first operator, as nobody can open these pages before both, and
+`secrets-adopt` until R12 brings it.
 
 ### The switch
 

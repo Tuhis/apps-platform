@@ -151,7 +151,7 @@ operator's pages come last.
 - **NC2** to **NC4**: the list of apps, an app's page, and entering a secret.
 - **NC5** and **NC6**: the script, and starting, going back and deleting.
 - **NC7**: the switch, and today's console goes away.
-- **NC8**: the operator's pages: apps, people, limits, repairs and agents' notes.
+- **NC8**: the operator's pages: apps, people, limits, repairs, alarms and agents' notes.
 
 **Order**: After R7's part of the console (`RL8`), its `start_app` (`RL3`) and its limits for
 one app or person (`RL6`). A setting is made on the private side. Before R5, so that the
@@ -169,8 +169,7 @@ way back is the release before. Left:
 - `NC3`: the owner's look at the charts, and a screen reader on them, as for `RL8`.
 - `NC4`: the whole flow on a real phone, from an agent's link, after signing in too.
 - `NC7`: a pass by hand on an iPhone, on an Android phone and with a screen reader.
-- `NC8`: someone new gets a role from the owner's phone, in production. R2's
-  `access-compare` doesn't have its place on **Repairs** yet, only its command.
+- `NC8`: someone new gets a role from the owner's phone, in production.
 
 ## R5 — The console for viewers
 
