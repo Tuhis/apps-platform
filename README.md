@@ -530,9 +530,10 @@ Settings are environment variables: see `main.go`.
 
 [release-please](https://github.com/googleapis/release-please) keeps a pull request open
 with the publisher's next version and its changelog, made from the titles of what was
-merged: `fix:` is a patch, `feat:` a minor and `!` a major version. Merging it tags
-`publisher/vX.Y.Z`, and the `release` workflow tests that commit and pushes
-`ghcr.io/tuhis/apps-publisher:X.Y.Z`. The private repo then deploys it by itself.
+merged: `fix:` is a patch, `feat:` a minor and `!` a major version. The `release` workflow
+merges it by itself once all its checks have passed, tags `publisher/vX.Y.Z`, tests that
+commit and pushes `ghcr.io/tuhis/apps-publisher:X.Y.Z`. The private repo then deploys it
+by itself. To hold a release back, make its pull request a draft, and later merge it by hand.
 
 The VM and the plugin have no releases, and are ahead of the publisher until then. So
 the worker must keep working with the publisher's last release, and the plugin's skill
