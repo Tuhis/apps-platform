@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -179,6 +180,35 @@ func TestAlarmStream(t *testing.T) {
 	for _, bad := range []string{"--file=/etc/shadow", "s=1 --file", strings.Repeat("1", 400)} {
 		if res := get(bad); res.StatusCode != 400 {
 			t.Errorf("%s: %s", bad, res.Status)
+		}
+	}
+}
+
+// What the worker starts at the same moment gets a copy of every file that is
+// open, until it runs. A program that somebody has open for writing can't start.
+func TestDrillWhileOtherProgramsStart(t *testing.T) {
+	w := &Worker{}
+	var others sync.WaitGroup
+	defer others.Wait()
+	done := make(chan struct{})
+	defer close(done)
+	for range 4 {
+		others.Go(func() {
+			for {
+				select {
+				case <-done:
+					return
+				default:
+					exec.Command("true").Run()
+				}
+			}
+		})
+	}
+	for i := range 100 {
+		r := httptest.NewRequest("POST", "/", nil)
+		r.SetPathValue("id", fmt.Sprintf("%016d", i))
+		if _, err := w.drill(nil, r); err != nil {
+			t.Fatalf("drill %d: %v", i, err)
 		}
 	}
 }

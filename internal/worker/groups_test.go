@@ -47,14 +47,21 @@ func TestChooseWhomToEnd(t *testing.T) {
 // Guard ends the app when its owner's group is full of memory that can't be
 // taken back, and not when files fill it.
 func TestGuard(t *testing.T) {
-	for _, test := range []struct{ name, files, full, want string }{
-		{"files", "900000000", "group", ""},
-		{"files at its own limit", "900000000", "app", ""},
-		{"the group", "0", "group", "owner_memory"},
-		{"its own limit", "0", "app", "memory"},
+	const (
+		files = "anon 100000000\nfile 900000000\nkernel 1\nsock 0\nactive_file 900000000\ninactive_file 0\n"
+		own   = "anon 990000000\nfile 5000000\nkernel 5000000\nsock 1\nactive_file 0\ninactive_file 0\n"
+		// Of a new group, for up to two seconds: only the total is right.
+		late = "anon 0\nfile 0\nkernel 0\nsock 0\nactive_file 0\ninactive_file 0\n"
+	)
+	for _, test := range []struct{ name, stat, full, want string }{
+		{"files", files, "group", ""},
+		{"files at its own limit", files, "app", ""},
+		{"the group", own, "group", "owner_memory"},
+		{"its own limit", own, "app", "memory"},
+		{"the group, not counted yet", late, "group", ""},
+		{"its own limit, not counted yet", late, "app", ""},
 	} {
 		t.Run(test.name, func(t *testing.T) {
-			files := test.files
 			sleep, _ := exec.LookPath("sleep")
 			w, _, _ := testWorker(t, func(a *App) { a.Owner = 7 })
 			app := exec.Command(sleep, "60")
@@ -66,10 +73,9 @@ func TestGuard(t *testing.T) {
 				app.Process.Kill()
 				<-ended
 			}()
-			stat := "active_file " + files + "\ninactive_file 0\n"
-			kernel(t, w, map[string]string{"memory.current": "1000000000\n", "memory.stat": stat})
+			kernel(t, w, map[string]string{"memory.current": "1000000000\n", "memory.stat": test.stat})
 			a := w.appStates()[0]
-			for file, body := range map[string]string{"memory.high": "1000000000\n", "memory.current": "1000000001\n", "memory.stat": stat} {
+			for file, body := range map[string]string{"memory.high": "1000000000\n", "memory.current": "1000000001\n", "memory.stat": test.stat} {
 				dir := w.groupDir(&a)
 				if test.full == "app" {
 					dir = w.sliceDir(&a)

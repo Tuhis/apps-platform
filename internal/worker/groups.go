@@ -138,9 +138,15 @@ func (w *Worker) Guard(ctx context.Context) {
 
 // nearlyFull says whether a group is above its mark with memory that the kernel
 // can't take back.
+//
+// The total is always right, but what it is made of can be missing for up to two
+// seconds, and is zero in a new group. Then a file that an app writes looks like
+// the app's own memory. So nobody is ended until nearly all is counted, and
+// meanwhile the group's ceiling holds.
 func nearlyFull(dir string) bool {
 	high := number64(filepath.Join(dir, "memory.high"))
-	return high > 0 && number64(filepath.Join(dir, "memory.current")) >= high && memoryOf(dir) >= high-high/64
+	total, used, uncounted := memoryIn(dir)
+	return high > 0 && total >= high && used >= high-high/64 && uncounted <= high/8
 }
 
 func (w *Worker) guard(ctx context.Context) {
