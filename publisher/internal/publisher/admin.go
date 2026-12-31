@@ -54,6 +54,8 @@ func (p *Publisher) AdminHandler() http.Handler {
 	mux.HandleFunc("POST /rebuild-all", p.adminRebuildAll)
 	mux.HandleFunc("/limits", p.adminLimits)
 	mux.HandleFunc("POST /secrets-adopt", p.adminSecretsAdopt)
+	mux.HandleFunc("POST /secrets-rekey", p.adminSecretsRekey)
+	mux.HandleFunc("POST /secrets-retire/{key}", p.adminSecretsRetire)
 	handle("POST /stop/{app}", p.AdminStop)
 	handle("POST /release/{app}", p.AdminRelease)
 	handle("POST /delete/{app}", p.AdminDelete)

@@ -1,6 +1,6 @@
 # The real publisher and the real worker together: secrets that creators type, on
-# their way to an app and through the loss of the VM's disks
-# (docs/12-durable-secrets.md, SK4). The client runs the publisher with its
+# their way to an app, through the loss of the VM's disks, and to another key
+# (docs/12-durable-secrets.md, SK4 and SK5). The client runs the publisher with its
 # database, and stands for the proxy in front of it: it sets the login's headers.
 { pkgs, lib, ... }:
 let
@@ -14,7 +14,7 @@ let
     vectors
     testKeys
     ;
-  inherit (import ../packages.nix { inherit pkgs; }) publisher;
+  inherit (import ../packages.nix { inherit pkgs; }) publisher worker;
 
   plain = source { };
   # It must not name the value, as the source is kept too.
@@ -306,6 +306,72 @@ in
           serves("needy", "v1")
           assert has("legacy", "typed-as-plaintext") and has("needy", "typed-while-away")
           assert files("typed-as-plaintext") == files("typed-while-away") == {"docker"}
+
+      with subtest("the key is replaced while the apps run, and nobody notices"):
+          old = "${vectors.key_id}"
+
+          def sealed_for():
+              """The keys that sealed values are for: in the database, and in the VM."""
+              there = [json.loads(vm.succeed(f"cat {f}"))["secrets"] for f in vm.succeed("ls /appdata/apps/*/sealed.json").split()]
+              return set(sql("SELECT DISTINCT key FROM secrets").split()), {s["key"] for secrets in there for s in secrets.values()}
+
+          def sql(query):
+              return client.succeed(f"runuser -u postgres -- psql -d publisher -v ON_ERROR_STOP=1 -Atqc {shlex.quote(query)}").strip()
+
+          tool("create_app", name="early")
+          assert "It gets the value when it starts." in type_secret("early", "API_KEY", "typed-for-the-old-key")
+          running = {app: container(app) for app in ["legacy", "needy"]}
+          assert sealed_for() == ({old}, {old})
+
+          # The worker reads its keys each time. The pair is made here, and is in no other place.
+          vm.succeed("${lib.getExe worker} new-key 2>/tmp/public | (umask 077; cat > /run/apps-secret-keys/next)")
+          public = vm.succeed("sed -n 's/^public key: //p' /tmp/public").strip()
+          new = vm.succeed("sed -n 's/^key ID: //p' /tmp/public").strip()
+          vm.succeed(f"apps-check-key {public}", "apps-check-key ${vectors.public_key}")
+          assert sorted(api("GET", "/apps")["secret_keys"]) == sorted([old, new])
+          client.succeed(f"echo 'SECRETS_PUBLIC_KEY={public}' > /run/publisher.env", "systemctl restart publisher")
+          client.wait_until_succeeds("curl -s http://127.0.0.1:9090/metrics | grep 'apps_publisher_secrets_differing 0'", timeout=60)
+          client.fail(f"publisher admin secrets-retire {old}")
+
+          # Cut short between the worker's part and the database's.
+          sql("CREATE FUNCTION cut() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE 'cut short'; END $$")
+          sql("CREATE TRIGGER cut BEFORE INSERT ON secrets FOR EACH ROW WHEN (NEW.app = 'needy') EXECUTE FUNCTION cut()")
+          out = admin("secrets-rekey")
+          assert "legacy: 1 secrets are sealed for the new key now\n" in out and "needy: nothing done: " in out, out
+          assert f"the key {old} can't be retired yet:\n  needy: " in out, out
+          why = client.fail(f"publisher admin secrets-retire {old} 2>&1")
+          assert "nothing was deleted" in why and "needy: " in why and "legacy: " not in why, why
+          sql("DROP TRIGGER cut ON secrets")
+
+          out = admin("secrets-rekey")
+          assert "legacy: nothing to do: " in out and "needy: 1 secrets are sealed for the new key now\n" in out, out
+          assert f"nothing needs the key {old} any more" in out, out
+          assert sealed_for() == ({old, new}, {new})
+          assert saved() == {"early": "2", "legacy": "2", "needy": "2"}
+
+          assert admin(f"secrets-retire {old}").startswith("deleted 3 sealed values.")
+          assert sealed_for() == ({new}, {new})
+          assert saved() == {"early": "1", "legacy": "1", "needy": "1"}
+          assert {app: container(app) for app in running} == running
+
+          # Without the old key, after a restart of the worker, everything opens.
+          vm.succeed("rm /run/apps-secret-keys/current", "systemctl restart apps-worker")
+          client.wait_until_succeeds("nc -z ${vm} 8444", timeout=60)
+          there = api("GET", "/apps")
+          assert there["secret_keys"] == [new], there
+          assert not [a for a in there["apps"] if a.get("secrets_error")], there
+          assert {app: container(app) for app in running} == running
+          # Each start opens them again.
+          for app, typed in [("legacy", "typed-as-plaintext"), ("needy", "typed-while-away")]:
+              api("POST", f"/apps/{app}/stop")
+              api("POST", f"/apps/{app}/start")
+              assert container(app) != running[app] and has(app, typed)
+          assert "Version 1 of early was deployed" in publish("early", "${needy}")
+          assert has("early", "typed-for-the-old-key")
+          assert "needy is running with it." in type_secret("needy", "API_KEY", "typed-for-the-new-key")
+          assert has("needy", "typed-for-the-new-key") and sealed_for() == ({new}, {new})
+          nowhere("typed-as-plaintext", "typed-while-away", "typed-for-the-old-key", "typed-for-the-new-key")
+          tool("delete_app", app="early")
 
       with subtest("a deleted app's secrets are neither in the VM nor in the database"):
           def sealed():

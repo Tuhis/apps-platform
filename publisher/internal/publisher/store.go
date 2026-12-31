@@ -318,6 +318,13 @@ BEGIN
 END $$;
 CREATE TRIGGER apps_invites AFTER UPDATE ON apps FOR EACH ROW
 	WHEN ((OLD.deleted IS NULL) <> (NEW.deleted IS NULL)) EXECUTE FUNCTION apps_invites();
+`, `
+-- Replacing the key that secrets are sealed for: see rekey.go. The worker was asked
+-- to seal the app's set again as this revision. It counts only while it is the
+-- app's, so a release that doesn't know the column can't leave it wrong.
+ALTER TABLE apps ADD COLUMN secrets_resealing bigint NOT NULL DEFAULT 0;
+-- Nothing may be sealed for these any more.
+CREATE TABLE retired_keys (id text PRIMARY KEY, retired bigint NOT NULL);
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those
