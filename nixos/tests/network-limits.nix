@@ -160,12 +160,12 @@ in
           for what, counter in [("take", "taken"), ("give", "given")]:
               transfer(what)
               before, begin = peer()[counter], time.monotonic()
-              time.sleep(5)
+              time.sleep(8)
               speed = (peer()[counter] - before) / (time.monotonic() - begin) / 1e6
               quieten()
               print(f"RESULT the peer {what}s {speed:.1f} MB/s")
               assert 4 < speed < 14, speed
-          speed = float(ask("loud", "/big?mb=50", "-o /dev/null -w '%{speed_download}'")) / 1e6
+          speed = float(ask("loud", "/big?mb=80", "-o /dev/null -w '%{speed_download}'")) / 1e6
           print(f"RESULT a visitor gets {speed:.1f} MB/s")
           assert 4 < speed < 15, speed
 
@@ -206,7 +206,13 @@ in
           assert ask("loud", "/headers?n=12288").strip() == "ok"
           assert vm.succeed("systemctl show -P MainPID apps-caddy") == pid
     ''
-  );
+  )
+  // {
+    # The test driver's own clock, not clock.nix's. With that one, TCP does worse
+    # below a limit that drops packets: a visitor got 1 to 17 MB/s and not 4 to 13,
+    # and this failed in more than half of the runs.
+    defaults.boot.kernelParams = lib.mkOrder 2000 [ "clocksource=acpi_pm" ];
+  };
 
   network-connections-output = test (
     { visited, worker }:

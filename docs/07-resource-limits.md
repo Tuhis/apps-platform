@@ -390,7 +390,9 @@ which CI runs on a runner each. The largest file is 200 MB instead of 900: that 
 which writes isn't ended depends on how many times its memory the file is, and its
 memory is 64 MB here, so it is still three times. The test VMs read their clock as the
 real VM does. NixOS's test driver sets a slower one, which made Docker look more
-expensive than it is.
+expensive than it is. Only `network-speed` keeps the slower one: with the real VM's
+clock, one download through the limit of D8 got anything from 1 to 17 MB/s, where
+12.5 are allowed.
 
 A comparison within one run, a minute apart, holds on a slow or busy runner where
 a fixed number of milliseconds doesn't. If a case still can't tell step 2 from
