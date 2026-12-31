@@ -1082,6 +1082,11 @@ func (p *Publisher) askSettle(ctx context.Context, r *http.Request) (*console.Op
 	page.Heading = []console.Phrase{phrase("Take"), whom, phrase("out of the record?")}
 	page.Lines = [][]console.Phrase{{phrase("They don’t get in now, and it stays that way. Choose this if they were removed, and the record came back from a backup.")}}
 	page.Button = []console.Phrase{phrase("Take out")}
+	if links, err := p.openLinks(ctx, nil, app); err != nil {
+		return nil, err
+	} else if user != "" && len(links) > 0 {
+		page.Facts = append([]console.OperatorFact{mind(phrase("It also ends the app’s invite link."))}, page.Facts...)
+	}
 	return page, nil
 }
 

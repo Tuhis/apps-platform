@@ -492,6 +492,9 @@ func (p *Publisher) closeAll(ctx context.Context, by User, w io.Writer) error {
 	}
 	if open == nil {
 		fmt.Fprintln(w, "nothing to close")
+	}
+	if !slices.ContainsFunc(open, func(a unset) bool { return !a.former }) {
+		// It only lists them.
 	} else if err := inTx(ctx, p.db, func(tx *sql.Tx) error { // first, as it can fail in the middle
 		return p.audit(ctx, tx, by, "", closingAll, "", news(by, "is making every app invite-only that nobody has set"))
 	}); err != nil {

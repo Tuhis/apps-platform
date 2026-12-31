@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -968,5 +969,77 @@ func TestTheOperatorsLinksPage(t *testing.T) {
 		if status, _, _ := e.send(olga, "/operator/apps/"+app+"/link/end", nil, nil); status < 400 {
 			t.Error(app, status)
 		}
+	}
+}
+
+// A deleted app isn't there to be shown, but OpenFGA may still have its grants.
+func TestRepairsCountsADeletedAppThatOpenFGAHas(t *testing.T) {
+	e, s := operated(t)
+	e.publish(anna, "todo")
+	e.publish(anna, "poll")
+	noWrites(s)
+	e.must(anna, "delete_app", args{"app": "todo"})
+	e.see("/operator/repairs", "A change of who can open one app isn’t in force yet.")
+	// As after a restore of the database from before the app.
+	e.exec(`DELETE FROM guests; DELETE FROM apps WHERE name = 'todo'`)
+	e.see("/operator/repairs", "A change of who can open one app isn’t in force yet.")
+	writes(s)
+}
+
+// Two clicks at once: the second finds nothing left, so it says nothing.
+func TestSettlingTwiceSaysItOnce(t *testing.T) {
+	e, _ := operated(t)
+	e.role(carl, access.Viewer)
+	e.publish(anna, "todo")
+	e.leftOut("todo", carl)
+	news := len(e.news())
+	// The guest goes after settle has looked and before it changes anything.
+	var racing, done atomic.Bool
+	var looked atomic.Int32
+	e.between(func(path string) bool {
+		if strings.HasSuffix(path, "/read") && racing.Load() && looked.Add(1) == 2 {
+			e.exec(`DELETE FROM guests WHERE user_id = 'id-carl'`)
+			done.Store(true)
+		}
+		return true
+	})
+	racing.Store(true)
+	status, _, text := e.send(olga, "/operator/repairs/access/todo/drop/id-carl", nil, nil)
+	if status != 400 || !strings.Contains(plainText(text), "no such difference") || !done.Load() {
+		t.Error(status, done.Load(), plainText(text))
+	}
+	if got := e.audited(accessChanged); len(got) != 0 || len(e.news()) != news {
+		t.Errorf("%q %q", got, e.news()[news:])
+	}
+}
+
+func TestNothingIsSaidAboutClosingNothing(t *testing.T) {
+	e, _ := operated(t)
+	e.role(bob, access.Creator)
+	e.publish(bob, "former")
+	e.asBefore("former")
+	e.role(bob, access.Viewer)
+	news := len(e.news())
+	if status, _, text := e.send(olga, "/operator/repairs/close", nil, nil); status != 303 {
+		t.Fatal(status, text)
+	}
+	if got := e.audited(closingAll); len(got) != 0 || len(e.news()) != news {
+		t.Errorf("%q %q", got, e.news()[news:])
+	}
+}
+
+func TestTakingOutSaysThatTheLinkEnds(t *testing.T) {
+	e, _ := operated(t)
+	e.role(carl, access.Viewer)
+	e.publish(anna, "todo")
+	e.leftOut("todo", carl)
+	const at, ends = "/operator/repairs/access/todo/", "It also ends the app’s invite link."
+	if text := e.see(at + "drop/id-carl"); strings.Contains(text, ends) {
+		t.Error("there is no link", text)
+	}
+	e.openLink("todo")
+	e.see(at+"drop/id-carl", ends)
+	if text := e.see(at + "give/id-carl"); strings.Contains(text, ends) {
+		t.Error(text)
 	}
 }

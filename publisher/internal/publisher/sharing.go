@@ -254,11 +254,14 @@ var errNotCopied = errors.New("the change is saved, but it isn't in force yet. T
 // the record as it is and the revision of the change, and returns what the audit
 // log is to say. The error is errNotCopied if only the copying failed.
 func (p *Publisher) changeSharing(ctx context.Context, u User, app string, do func(tx *sql.Tx, s *sharing, rev int64) (detail string, err error)) error {
-	return p.changeSharingAnd(ctx, u, app, "", do)
+	return p.changeSharingAnd(ctx, u, app, func(tx *sql.Tx, s *sharing, rev int64) (string, string, error) {
+		detail, err := do(tx, s, rev)
+		return detail, "", err
+	})
 }
 
-// changeSharingAnd also sends a message, or none if it is empty.
-func (p *Publisher) changeSharingAnd(ctx context.Context, u User, app, message string, do func(tx *sql.Tx, s *sharing, rev int64) (detail string, err error)) error {
+// changeSharingAnd also sends the message that do returns, or none if it is empty.
+func (p *Publisher) changeSharingAnd(ctx context.Context, u User, app string, do func(tx *sql.Tx, s *sharing, rev int64) (detail, message string, err error)) error {
 	have, err := p.access.App(ctx, app)
 	if err != nil {
 		return errors.Join(errCantAsk, err)
@@ -276,7 +279,7 @@ func (p *Publisher) changeSharingAnd(ctx context.Context, u User, app, message s
 		if err != nil {
 			return err
 		}
-		detail, err := do(tx, s, rev)
+		detail, message, err := do(tx, s, rev)
 		if err != nil {
 			return err
 		}
@@ -504,9 +507,22 @@ func (p *Publisher) leftToDecide(ctx context.Context) (f *found, waiting int, er
 	if err != nil {
 		return nil, 0, err
 	}
+	names := map[string]bool{}
+	for app := range records {
+		names[app] = true
+	}
+	for app := range have {
+		names[app] = true
+	}
 	f = &found{}
-	for _, app := range slices.Sorted(maps.Keys(records)) {
-		if records[app].Deleted {
+	for _, app := range slices.Sorted(maps.Keys(names)) {
+		if s := records[app]; s == nil || s.Deleted {
+			// What OpenFGA still has about it isn't the operator's to decide.
+			if h := have[app]; h != nil {
+				if d := compareAccess(app, s, h); !d.same() {
+					waiting++
+				}
+			}
 			continue
 		}
 		if h := have[app]; h != nil {
@@ -724,14 +740,16 @@ func (p *Publisher) setSharing(ctx context.Context, by User, app, what, user str
 		"add":      news(by, "made %s a guest of %s", who, app),
 		"remove":   news(by, "removed %s from the guests of %s", who, app),
 	}[what]
-	return p.changeSharingAnd(ctx, by, app, message, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
+	return p.changeSharingAnd(ctx, by, app, func(tx *sql.Tx, s *sharing, rev int64) (detail, _ string, err error) {
 		switch what {
 		case "add":
-			return addGuest(ctx, tx, s, user, rev, false)
+			detail, err = addGuest(ctx, tx, s, user, rev, false)
 		case "remove":
-			return removeGuest(ctx, tx, s, user)
+			detail, err = removeGuest(ctx, tx, s, user)
+		default:
+			detail, err = setEveryone(ctx, tx, app, what == "everyone", rev)
 		}
-		return setEveryone(ctx, tx, app, what == "everyone", rev)
+		return detail, message, err
 	})
 }
 
@@ -831,26 +849,16 @@ func (p *Publisher) settle(ctx context.Context, by User, app, what string, all b
 		return err
 	}
 	var settle []access.Grant
-	var whom []string
 	for _, d := range left {
-		if id := d.grant.User(); all || id == user {
+		if all || d.grant.User() == user {
 			settle = append(settle, d.grant)
-			text := kindOf(d.grant)
-			if id != "" {
-				text += called(names[id], id)
-			}
-			whom = append(whom, text)
 		}
 	}
 	if settle == nil {
 		return refuse("there is no such difference")
 	}
-	message := news(by, "let in again what the record of %s says: %s", app, strings.Join(whom, ", "))
-	if what == "drop" {
-		message = news(by, "took out of the record of %s: %s", app, strings.Join(whom, ", "))
-	}
-	return p.changeSharingAnd(ctx, by, app, message, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
-		var done []string
+	return p.changeSharingAnd(ctx, by, app, func(tx *sql.Tx, s *sharing, rev int64) (string, string, error) {
+		var done, whom []string
 		for _, g := range settle {
 			if _, there := s.grants()[g]; !there { // changed meanwhile
 				continue
@@ -858,7 +866,7 @@ func (p *Publisher) settle(ctx context.Context, by User, app, what string, all b
 			var err error
 			switch id := g.User(); {
 			case what == "drop" && g == access.Owner(id):
-				return "", refuse("%s is its author's. Give it back to them, or delete it", app)
+				return "", "", refuse("%s is its author's. Give it back to them, or delete it", app)
 			case what == "give" && g == access.Everyone:
 				// Not setEveryone: that somebody chose this isn't known.
 				_, err = tx.ExecContext(ctx, `UPDATE apps SET everyone_rev = $1 WHERE name = $2`, rev, app)
@@ -872,11 +880,23 @@ func (p *Publisher) settle(ctx context.Context, by User, app, what string, all b
 				_, err = removeGuest(ctx, tx, s, id)
 			}
 			if err != nil {
-				return "", err
+				return "", "", err
 			}
 			done = append(done, g.String())
+			text := kindOf(g)
+			if id := g.User(); id != "" {
+				text += called(names[id], id)
+			}
+			whom = append(whom, text)
 		}
-		return what + " " + strings.Join(done, ", "), nil
+		if done == nil {
+			return "", "", refuse("there is no such difference any more")
+		}
+		message := news(by, "let in again what the record of %s says: %s", app, strings.Join(whom, ", "))
+		if what == "drop" {
+			message = news(by, "took out of the record of %s: %s", app, strings.Join(whom, ", "))
+		}
+		return what + " " + strings.Join(done, ", "), message, nil
 	})
 }
 
