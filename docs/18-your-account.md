@@ -150,8 +150,22 @@ simulated authenticator:
 
 | Chunk | What | Done when |
 |---|---|---|
-| **YA1** | The page, the way there and back, and the setting | Tests against the real login, in the version in use: a passkey is added with a simulated authenticator and signs in. A password is changed, and the old one no longer works. Cancelling either changes nothing and says so. Each row of [Containment](#containment) that names a test has one, paired with the same request working as it should. Without the setting, the addresses don't exist and the menu is as before. A viewer gets the page without the words about agents, and someone without a role gets what they get everywhere. The code is in no log of ours. The pages are in the gallery and pass the console's browser tests, also with an awful name. In production: the owner adds a passkey on a phone and signs in with it, and changes a password with a test account. `README.md` names the setting and the client |
+| **YA1** | The page, the way there and back, and the setting | Tests against the real login, in the version in use: a passkey is added with a simulated authenticator and signs in. A password is changed, and the old one no longer works. Cancelling either changes nothing and says so. Each row of [Containment](#containment) that names a test has one, paired with the same request working as it should. Without the setting, the addresses don't exist and the menu is as before. A viewer gets the page without the words about agents, and someone without a role gets what they get everywhere. The code is in no log of the publisher's (*revised 2026-12-31*: [the proxy's has it](#in-production)). The pages are in the gallery and pass the console's browser tests, also with an awful name. In production: the owner adds a passkey on a phone and signs in with it, and changes a password with a test account. `README.md` names the setting and the client |
 | **YA2** | The login's look | Signing in, signing in again, the first password, a new password and a new passkey are looked at on a phone and a computer, in light and dark, and with a wrong password. Password managers still fill in the form. With the theme taken away, signing in works as today |
+
+## In production
+
+Checked on 2026-12-31 with release 1.1.0, a temporary account with the viewer role and a browser with a
+simulated authenticator. The account is deleted again.
+
+- From a one-time password to one's own, to the console and to its account page.
+- Cancelling the passkey changed nothing and said so. Then one was added, and signed in.
+- The password was changed. The old one was refused and the new one signed in.
+- The login refuses another address to return to, and a request without PKCE.
+- The code is not in the publisher's logs. The proxy's access log has it, as part of the address. It is
+  worth nothing there: nobody has the answer to its challenge (D3).
+
+The owner then tried it too, and it works.
 
 ## Out of scope
 
