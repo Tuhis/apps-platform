@@ -205,7 +205,28 @@ type OperatorLink struct {
 	Joined string // how many, in our words
 }
 
-// OperatorJoin is someone who is joining. The ID is empty until it is known.
+// OperatorCreatorLinks is where an operator makes links that make creators.
+type OperatorCreatorLinks struct {
+	OperatorFrame
+	Say   Say
+	Off   bool // none can be made
+	Max   int  // accounts for each
+	Links []OperatorCreatorLink
+	Joins []OperatorJoin // that aren't finished
+}
+
+func (*OperatorCreatorLinks) template() string { return "operator-creator-links" }
+
+type OperatorCreatorLink struct {
+	ID    int64
+	By    OperatorWho
+	Until Time
+	Used  string // how many places, in our words
+	URL   string // only for whoever made it, and while it works
+}
+
+// OperatorJoin is someone who is joining. The ID is empty until it is known, and
+// App if they become a creator.
 type OperatorJoin struct {
 	App, Name, ID string
 	Since         Time

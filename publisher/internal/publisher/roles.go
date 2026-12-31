@@ -225,13 +225,27 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	if err != nil {
 		return err
 	}
-	before, ended, err := p.setRole(ctx, operator, user, name, role)
-	if len(ended) > 0 {
-		fmt.Fprintf(rw, "The invite links of these apps have ended, as they are a guest there: %s\n", strings.Join(ended, " "))
-	}
+	linked, err := p.joinedByOpenLink(ctx, user)
 	if err != nil {
 		return err
 	}
+	before, ended, err := p.setRole(ctx, operator, user, name, role)
+	// The links end when the change is recorded, also if OpenFGA didn't get it then.
+	var half *halfDone
+	var said string
+	if linked && role != access.Creator && (err == nil || errors.As(err, &half)) {
+		said = "The link through which they became a creator has ended too.\n"
+	}
+	if len(ended) > 0 {
+		said += fmt.Sprintf("The invite links of these apps have ended, as they are a guest there: %s\n", strings.Join(ended, " "))
+	}
+	if err != nil {
+		if said != "" { // in the error, as writing it first would make this a success
+			err = fmt.Errorf("%w\n%s", err, said)
+		}
+		return err
+	}
+	fmt.Fprint(rw, said)
 	fmt.Fprintf(rw, "%s: %s, was %s\n", called(name, user), role, before)
 	if role == access.Creator {
 		if err := p.warnMadeByLink(ctx, rw, user); err != nil {

@@ -109,6 +109,7 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 	operate("GET /operator/links", p.operatorLinks)
 	operate("GET /operator/people", p.operatorPeople)
 	operate("GET /operator/people/{id}", p.operatorPerson)
+	operate("GET "+creatorLinksPage, p.operatorCreatorLinks)
 	operate("GET /operator/repairs", p.operatorRepairs)
 	operate("GET /operator/notes", p.operatorNotes)
 	operate("GET /operator/alarms", p.operatorAlarms)
@@ -166,6 +167,16 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 			return "/", nil
 		}
 		return operatorPerson(id), nil
+	})
+	form(creatorLinksPage, nil, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		places, err := strconv.Atoi(strings.TrimSpace(r.PostForm.Get("places")))
+		if err != nil {
+			places = 0
+		}
+		return creatorLinksPage, p.makeCreatorLink(ctx, u, places)
+	})
+	change(creatorLinksPage+"/{link}/end", p.askEndCreatorLink, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		return creatorLinksPage, p.endCreatorLink(ctx, u, r.PathValue("link"))
 	})
 	change("/operator/people/{id}/limits", p.askUserLimits, func(ctx context.Context, r *http.Request, u User) (string, error) {
 		set, err := limitsFrom(r, userAllowances)
@@ -322,6 +333,9 @@ func (p *Publisher) operatorFailed(rw http.ResponseWriter, r *http.Request, u Us
 			if parts[2] == tab {
 				back += "/" + tab
 			}
+		}
+		if parts[2] == "creator-links" {
+			back = creatorLinksPage
 		}
 	}
 	p.show(rw, status, &console.Refused{Frame: f.Frame, Heading: why.title, Reason: why.text,

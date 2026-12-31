@@ -14,12 +14,19 @@ func init() {
 	add("join-nobody-new", &console.Join{Frame: invites, App: app, From: "alex"})
 	known := invites
 	known.User = "robin"
-	add("joining", &console.Joining{Frame: known, App: app, From: "alex"})
+	add("joining", &console.Joining{Frame: known, App: app, For: app, From: "alex"})
 	add("joined", &console.Joined{Frame: f("You can open plant-diary"), App: app, Open: open})
 	add("join-new", &console.JoinNew{Frame: f("Choose a username"), App: app, To: to + "/new", Form: "ABC"})
 	add("join-new-again", &console.JoinNew{Frame: f("Choose a username"), App: app, To: to + "/new", Form: "ABC", Name: "robin", Wrong: "This username is in use. Choose another."})
 	add("joined-new", &console.JoinedNew{Frame: f("Your account"), App: app, Open: open, Name: "robin", Password: "not-a-real-password-1234", Soon: true})
 	add("join-failed", &console.JoinFailed{Frame: f("That didn’t work"), Reason: "This link doesn't work any more. Ask the person who sent it for a new one."})
+
+	makes := f("olga invites you to make apps here")
+	add("join-creator", &console.Join{Frame: makes, From: "olga", New: "/join/-/1.abc/new"})
+	makes.User = "robin"
+	add("joining-creator", &console.Joining{Frame: makes, From: "olga", For: "-"})
+	add("joined-creator", &console.Joined{Frame: f("You can publish apps"), Open: "https://apps.example.com/connect"})
+	add("joined-new-creator", &console.JoinedNew{Frame: f("Your account"), Open: "https://apps.example.com/connect", Name: "robin", Password: "not-a-real-password-1234", Soon: true})
 
 	awful := f(Awful)
 	awful.User = Awful

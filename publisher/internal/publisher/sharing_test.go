@@ -108,7 +108,7 @@ func writes(s *accesstest.Server) { s.Drop.Store(0) }
 // backupRecord returns a function that puts the database back as it is now.
 func (e *env) backupRecord() (restore func()) {
 	e.t.Helper()
-	tables := []string{"users", "apps", "guests", "audit", "versions", "uploads", "invites", "joins"}
+	tables := []string{"users", "apps", "guests", "audit", "versions", "uploads", "invites", "joins", "creator_links", "creator_joins"}
 	e.exec(`DROP SCHEMA IF EXISTS backup CASCADE`)
 	e.exec(`CREATE SCHEMA backup`)
 	for _, table := range tables {

@@ -11,6 +11,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"os"
@@ -304,6 +305,14 @@ func (p *Publisher) invitePages(handle func(pattern string, f func(rw http.Respo
 
 func (p *Publisher) inviteRoutes(handle func(pattern string, f func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error)) {
 	handle("GET /invites", p.adminInvites)
+	handle("GET /creator-links", p.adminCreatorLinks)
+	handle("POST /creator-link-end/{link}", func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
+		err := p.endCreatorLink(ctx, operator, r.PathValue("link"))
+		if err == nil {
+			fmt.Fprintln(rw, "done")
+		}
+		return err
+	})
 	handle("POST /invite-end/{app}", func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
 		err := p.endInviteOf(ctx, operator, r.PathValue("app"))
 		if err == nil {
@@ -371,19 +380,23 @@ func (p *Publisher) adminInvites(ctx context.Context, rw http.ResponseWriter, _ 
 		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%d%s\n", l.app, l.name, l.owner, l.made.UTC().Format(time.DateOnly), l.joined, note)
 	}
 	w.Flush()
-	open, err := p.openJoins(ctx)
+	return p.listOpenJoins(ctx, rw, guestJoins, key)
+}
+
+func (p *Publisher) listOpenJoins(ctx context.Context, rw io.Writer, k *joinKind, key inviteKey) error {
+	open, err := p.openJoins(ctx, k)
 	if err != nil || open == nil {
 		return err
 	}
 	fmt.Fprintln(rw, "\nNot finished:")
-	w = tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "APP\tUSERNAME\tID\tSINCE\tSTATE")
+	w := tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
+	fmt.Fprintln(w, "FOR\tUSERNAME\tID\tSINCE\tSTATE")
 	for _, j := range open {
 		state := map[string]string{joinOrdered: "an account is being made", joinRecorded: "waits for the role"}[j.state]
 		if key == nil || j.key != key.id() {
 			state += ", and stays so: its link belongs to another key. Give the person a role, or none"
 		}
-		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", j.app, j.name, j.user, time.Unix(j.taken, 0).UTC().Format(timeFormat), state)
+		fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", j.where, j.name, j.user, time.Unix(j.taken, 0).UTC().Format(timeFormat), state)
 	}
 	return w.Flush()
 }

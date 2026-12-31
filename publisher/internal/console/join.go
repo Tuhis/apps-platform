@@ -34,6 +34,9 @@ func ServeJoinStyles(rw http.ResponseWriter, _ *http.Request) {
 	rw.Write(joinStyles)
 }
 
+// Where App is empty, the link is one that makes creators
+// (docs/16-creator-links.md), and Open leads to how one connects an agent.
+
 // Join is the page of the link itself.
 type Join struct {
 	Frame
@@ -48,6 +51,7 @@ func (*Join) Scripts() bool    { return false }
 type Joining struct {
 	Frame
 	App, From string
+	For       string // sent back, to tell whether another link was opened since
 }
 
 func (*Joining) template() string { return "joining" }

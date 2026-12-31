@@ -15,6 +15,7 @@ not here. How things work today is in the main [`README.md`](../README.md).
 | [07-resource-limits](07-resource-limits.md) | R7: Resource limits that isolate apps |
 | [08-lightweight-vms](08-lightweight-vms.md) | R8: Explore lightweight VMs |
 | [12-durable-secrets](12-durable-secrets.md) | R12: Secrets that survive the VM |
+| [16-creator-links](16-creator-links.md) | R16: Operators invite creators |
 
 The first version was designed in the private repo.
 
