@@ -476,6 +476,9 @@ func (p *Publisher) operatorRepairs(rw http.ResponseWriter, r *http.Request, u U
 		case n == 0 && accessErr == nil && disagree == 0:
 			page.Say.Text = []console.Phrase{phrase("Nothing to repair.")}
 			page.Say.Help = []string{"The app server and OpenFGA have what the record says."}
+			if waiting > 0 {
+				page.Say.Help = []string{"The app server has what the record says."}
+			}
 		case n == 0:
 			page.Say.Help = []string{"The app server has what the record says."}
 		default:

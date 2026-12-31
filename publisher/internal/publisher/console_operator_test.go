@@ -736,7 +736,9 @@ func TestAnOperatorChangesWhoCanOpenAnApp(t *testing.T) {
 	send("remove", bob)
 	e.see(path, "The last change is saved, but not in force yet.")
 	e.see("/operator/apps/todo", "Only its author.", "not in force yet")
-	e.see("/operator/repairs", "A change of who can open one app isn’t in force yet.")
+	if text := e.see("/operator/repairs", "Nothing to repair. The app server has what the record says.", "A change of who can open one app isn’t in force yet."); strings.Contains(text, "and OpenFGA have") {
+		t.Error(text)
+	}
 	writes(s)
 }
 
