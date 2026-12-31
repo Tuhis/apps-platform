@@ -379,10 +379,11 @@ case has four steps:
    as in step 2,
 4. the limit back.
 
-*(Added 2026-12-31.)* For CPU and disk speed the test asks for 1.5 times as slow in
-step 3, not twice: on a runner the disk's cases come to about 1.6. For memory and
-CPU, step 3 raises the limit through the worker or is done within a minute, or the
-worker puts the limit back while the control runs.
+*(Added 2026-12-31.)* Two cases ask for less in step 3. For CPU, the quiet app must be
+1.5 times as slow as in step 2. For disk speed, the loud app must get 1.5 times the
+rate that it was held to, and the quiet app's times are only printed. For memory
+and CPU, step 3 raises the limit through the worker or is done within a minute, or
+the worker puts the limit back while the control runs.
 
 A comparison within one run, a minute apart, holds on a slow or busy runner where
 a fixed number of milliseconds doesn't. If a case still can't tell step 2 from
