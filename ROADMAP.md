@@ -33,7 +33,7 @@ change on the private side".
 | R14 | [Hear of shared apps, and leave them](#r14--hear-of-shared-apps-and-leave-them) | 💡 proposed 2026-12-31 |
 | R15 | [Ask for access](#r15--ask-for-access) | 💡 proposed 2026-12-31 |
 | R16 | [Operators invite creators](#r16--operators-invite-creators) | 🔧 built 2026-12-31, from [`docs/16`](docs/16-creator-links.md). Left: trying it in production |
-| R17 | [Faster builds](#r17--faster-builds) | 🔧 being built since 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md). The code of FA1, a prepared Go image, is done, and not checked in production yet. Open: OD1, a cache for each person |
+| R17 | [Faster builds](#r17--faster-builds) | 🔧 being built since 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md). The code of FA1, a prepared Go image, is done, and not checked in production yet. Open: OD1, a cache for each person, and OD2, preparing Node's and Python's images now |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -437,4 +437,4 @@ read-only. Builds still leave nothing for each other.
 **Acceptance**: [FA1](docs/17-faster-builds.md#chunks).
 
 **Status**: 🔧 being built since 2026-12-31. FA1's code is done. Left: its time in
-production, and the owner's answer to OD1.
+production, and the owner's answers to OD1 and OD2.

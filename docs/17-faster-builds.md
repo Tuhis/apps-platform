@@ -40,7 +40,8 @@ An image from `scratch` with one program also has nearly nothing to write out.
 
 | # | Question | Recommendation | Answer |
 |---|---|---|---|
-| OD1 | Should each person also get a build cache of their own, limited in size? | **Not now.** It would save a second deployment of the same app the download and `npm install` or `pip install`, but not the writing out of the image, which is the largest part for Node. For that, code that nobody has read would leave files that later builds read: a build that was taken over once, by a bad package for example, could stay in all of that person's later ones, also after the package is gone. It also needs a quota, a way to empty it, and disk for everyone who publishes. First prepare the Node and Python images as Go's is (`FA2`), which helps first deployments too and keeps nothing of anyone's. Decide again with the times from production | Open |
+| OD1 | Should each person also get a build cache of their own, limited in size? | **No, and do `FA2` now instead** *(updated 2026-12-31, after [measuring it](#a-cache-for-each-person-measured))*. With the base images prepared, a cache saves about 8 s more for Node and 4 s for Python, and only if no dependency changed. For that, a build that was taken over once, by a bad package for example, could leave files in that app's later builds, also after the package is gone. It also needs a limit, a way to empty it, and disk for every app. The first version of this row said that a cache doesn't shorten the writing out. It does, in part, but so does `FA2` | Open |
+| OD2 | May `FA2` begin before there are times from production? | **Yes** *(added 2026-12-31)*. It was to wait for them. Measured here, it takes 21 s off Node's builds and 12 s off Python's, first ones too, and keeps nothing of anyone's | Open |
 
 ## Decisions
 
@@ -63,6 +64,62 @@ An image from `scratch` with one program also has nearly nothing to write out.
 | A cache that all builds write to | See D1 |
 | Publishing the prepared image in a registry | Each build would still download and unpack it |
 | Making it when the VM's system is built | Nix would need every file by its hash, and a VM to run BuildKit in |
+
+## A cache for each person, measured
+
+Measured 2026-12-31 with prototypes in the builder's image, under gVisor with a build's usual
+arguments, on a shared machine and without the VM's disk limits. From the start of the build until Docker
+has the image, without the worker's checks. The app was deployed before, so Docker had the base
+image's layers. Each is the median of three runs, with the range. The machine was busier for those marked \*.
+
+| What a build finds | Node: code changed | Node: dependency changed | Python: code changed | Python: dependency changed | Kept |
+|---|---|---|---|---|---|
+| Nothing, as today | 45 s (45 to 46) | The same work | 27 s (23 to 30) | The same work | Nothing |
+| `FA2` as Go's image is made | 27 s (26 to 32) | | 18 s (17 to 18) | | Nothing of anyone's |
+| **`FA2` with uncompressed layers** | **24 s (22 to 25)** | **21 s (21 to 23)** | **15 s (14 to 16)** | **17 s (16 to 22)** | **Nothing of anyone's** |
+| The same, and a cache of downloads | | 20 s (18 to 25) | | 17 s (16 to 18) | 8 MB, 2 MB |
+| The same, and an exported cache (`type=local`) | 16 s (15 to 30) \* | 30 s (28 to 31) | 11 s (11 to 15) \* | 21 s (20 to 24) | 236 MB, 135 MB for each app |
+| BuildKit's whole state, on a shared directory | 30 s (25 to 31) | 37 s (36 to 45) | 26 s (21 to 29) | 33 s (30 to 34) | 568 MB, 324 MB, and 25 to 40 MB more with each deployment |
+| BuildKit's whole state, copied in and out as one file | 26 s (23 to 58) \* | | 17 s (16 to 21) \* | | 552 MB, 314 MB |
+
+In the busier series, `FA2` with uncompressed layers took 24 s (19 to 26) and 16 s (14 to 20).
+
+- **What a cache can still save is the install step**: about 11 s for `npm install` and 6 s for
+  `pip install`. If a dependency changed, that step runs again, and the exported cache made the
+  build slower, because writing it takes 3 to 6 s. That could be done after the deployment. Then a
+  cache would save about 14 s for Node and 7 s for Python, by estimate.
+- **Downloads are not what takes long**: `npm install` took as long with them there.
+- **Preparing uncompressed layers** spares each build the conversion: "exporting layers" went
+  from 7 s to 1 s for Node. With them, `FA2` takes about 1 GB of the disk that may be lost: 0.65 GB for
+  Node and 0.35 GB for Python.
+- **What is left** is 4 to 6 s in which BuildKit writes the whole image out, also if it goes to
+  `/dev/null`. The base image is nearly all of it. To leave it out, the worker would have to put
+  layers that it knows into the archive itself, before `imagetar.go` checks it. Not tried.
+
+### If the answer is yes
+
+| Question | Proposal |
+|---|---|
+| Which kind | The exported cache, on top of `FA2`. The whole state is larger, slower and grows |
+| Whose | One for each **app**. A person's apps would share little, and one bad build would reach them all |
+| Kept from others | The worker picks the file by the app it deploys, never by what a build says, and gives it to that build's sandbox alone. No build shares a directory with another |
+| Handling | One file that the worker never unpacks or reads, only copies in and out of the sandbox. Its content is as hostile as the build |
+| Limit | The worker counts while it copies out, and beyond the limit deletes the cache and keeps none. That holds against any build, and needs no quota on a disk that has none. Nothing is evicted inside the file: each build writes it anew, with only what that build used |
+| Disk | Counted as the app's, like its images (D7 of [`docs/07`](07-resource-limits.md)). When the person's space or the disk runs short, caches go first, and no deployment is refused for one |
+| Emptying | With the app, after 7 days, when the builder or the prepared image changes, after a failed build, and by a button or tool: "build without the cache" |
+
+What stays is that **a taken-over build can reach the same app's later ones**. Tried with the
+prototype: a file was added to the layer of `pip install` in the exported cache, with all hashes
+made right again. The next build, of other source, said `CACHED` and had the file in its image,
+and so did the one after it. BuildKit checks that a layer has its hash, not that the step made it.
+A signature by the worker wouldn't help, as it would sign what the sandbox gave it. Even without an
+attack, `npm install` without a lock file would keep the version that it once got, also a bad one
+that is gone from the registry.
+
+Before it could be merged, `worker.nix` would need: an app's second build finds what its first left,
+another app's build, of the same person and of another, doesn't, a cache over the limit is gone and
+the deployment works, and nothing is left after emptying. The limit, the emptying and the separation
+are designed here, not tried.
 
 ## Containment
 
@@ -95,9 +152,9 @@ BuildKit runs as before in gVisor, and nothing changes for an app that runs.
 | Chunk | What | Accepted when |
 |---|---|---|
 | `FA1` | The prepared Go image, and the Go template | The tests above pass. In production, after the log says "prepared the builder", the template deploys within 15 s, also with a package that it didn't have |
-| `FA2` | Node's and Python's images, unpacked as Go's | Not before the times in production say that it is worth the disk. Both templates build at least 10 s faster |
+| `FA2` | Node's and Python's images, unpacked as Go's, with uncompressed layers. `apps-build` prepares one image today and has to learn several | OD2 is answered. Both templates build at least 10 s faster, and `worker-toolchain` covers each image |
 
 ## Out of scope
 
-- Writing out images faster, which is what Node's builds would gain most from.
+- Leaving the base image out of what a build writes, see [above](#a-cache-for-each-person-measured).
 - More than one build at a time.
