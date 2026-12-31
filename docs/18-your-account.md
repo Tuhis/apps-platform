@@ -165,7 +165,7 @@ simulated authenticator. The account is deleted again.
 - The code is not in the publisher's logs. The proxy's access log has it, as part of the address. It is
   worth nothing there: nobody has the answer to its challenge (D3).
 
-Left: the owner adds a passkey on a real phone and signs in with it.
+The owner then tried it too, and it works.
 
 ## Out of scope
 
