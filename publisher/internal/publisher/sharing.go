@@ -254,6 +254,11 @@ var errNotCopied = errors.New("the change is saved, but it isn't in force yet. T
 // the record as it is and the revision of the change, and returns what the audit
 // log is to say. The error is errNotCopied if only the copying failed.
 func (p *Publisher) changeSharing(ctx context.Context, u User, app string, do func(tx *sql.Tx, s *sharing, rev int64) (detail string, err error)) error {
+	return p.changeSharingAnd(ctx, u, app, "", do)
+}
+
+// changeSharingAnd also sends a message, or none if it is empty.
+func (p *Publisher) changeSharingAnd(ctx context.Context, u User, app, message string, do func(tx *sql.Tx, s *sharing, rev int64) (detail string, err error)) error {
 	have, err := p.access.App(ctx, app)
 	if err != nil {
 		return errors.Join(errCantAsk, err)
@@ -278,7 +283,7 @@ func (p *Publisher) changeSharing(ctx context.Context, u User, app string, do fu
 		if _, err := tx.ExecContext(ctx, `UPDATE apps SET access_rev = $1 WHERE name = $2`, rev, app); err != nil {
 			return err
 		}
-		return p.audit(ctx, tx, u, app, accessChanged, detail, "")
+		return p.audit(ctx, tx, u, app, accessChanged, detail, message)
 	}); err != nil {
 		return err
 	}
@@ -480,6 +485,44 @@ func (p *Publisher) compareAll(ctx context.Context, copied map[string]int64) (*f
 	return f, failed
 }
 
+// leftToDecide is what a comparison leaves for the operator, without copying
+// anything. waiting are the apps that the leader still has to copy.
+func (p *Publisher) leftToDecide(ctx context.Context) (f *found, waiting int, err error) {
+	records, err := getSharing(ctx, p.db, "")
+	if err != nil {
+		return nil, 0, err
+	}
+	people, have, err := p.access.All(ctx)
+	if err != nil {
+		return nil, 0, err
+	}
+	f = &found{}
+	for _, app := range slices.Sorted(maps.Keys(records)) {
+		if records[app].Deleted {
+			continue
+		}
+		if h := have[app]; h != nil {
+			if d := compareAccess(app, records[app], h); d.same() && d.left == nil {
+				continue
+			}
+		}
+		// The two were read one after the other, so this looks again.
+		s, h, haveErr, err := p.readBoth(ctx, app)
+		if told := (*userError)(nil); errors.As(err, &told) {
+			continue // deleted meanwhile
+		} else if err := errors.Join(err, haveErr); err != nil {
+			return nil, 0, err
+		}
+		d := compareAccess(app, s, h)
+		if !d.same() {
+			waiting++
+		}
+		f.apps = append(f.apps, d.left...)
+	}
+	f.roles, f.operators, err = p.comparePeople(ctx, people)
+	return f, waiting, err
+}
+
 // lastChanges are the newest ones of this kind in the audit log, by person.
 func (p *Publisher) lastChanges(ctx context.Context, event string) (map[string]string, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT DISTINCT ON (split_part(detail, ' ', 1)) split_part(detail, ' ', 1), split_part(detail, ' ', 2)
@@ -653,7 +696,27 @@ func (p *Publisher) adminShare(ctx context.Context, rw http.ResponseWriter, r *h
 	default:
 		return refuse("it must be everyone, invited, add or remove")
 	}
-	err := p.changeSharing(ctx, operator, app, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
+	if err := p.setSharing(ctx, operator, app, what, user); err != nil {
+		return err
+	}
+	return p.adminAccess(ctx, rw, r)
+}
+
+// setSharing is an operator's change: everyone, invited, or to add or remove a
+// user. It doesn't ask whether they have a role.
+func (p *Publisher) setSharing(ctx context.Context, by User, app, what, user string) error {
+	names, err := p.names(ctx)
+	if err != nil {
+		return err
+	}
+	who := called(names[user], user)
+	message := map[string]string{
+		"everyone": news(by, "opened %s to everyone here", app),
+		"invited":  news(by, "made %s invite-only", app),
+		"add":      news(by, "made %s a guest of %s", who, app),
+		"remove":   news(by, "removed %s from the guests of %s", who, app),
+	}[what]
+	return p.changeSharingAnd(ctx, by, app, message, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
 		switch what {
 		case "add":
 			return addGuest(ctx, tx, s, user, rev)
@@ -662,10 +725,6 @@ func (p *Publisher) adminShare(ctx context.Context, rw http.ResponseWriter, r *h
 		}
 		return setEveryone(ctx, tx, app, what == "everyone", rev)
 	})
-	if err != nil {
-		return err
-	}
-	return p.adminAccess(ctx, rw, r)
 }
 
 func (p *Publisher) adminCompare(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
@@ -746,20 +805,43 @@ func (p *Publisher) adminSettle(ctx context.Context, rw http.ResponseWriter, r *
 			return err
 		}
 	}
+	if err := p.settle(ctx, operator, app, what, who == "", user); err != nil {
+		return err
+	}
+	return p.adminAccess(ctx, rw, r)
+}
+
+// settle does so for all differences about an app, or for those about one user,
+// who is "" for everyone.
+func (p *Publisher) settle(ctx context.Context, by User, app, what string, all bool, user string) error {
 	left, _, err := p.copyAccess(ctx, app)
 	if err != nil {
 		return err
 	}
+	names, err := p.names(ctx)
+	if err != nil {
+		return err
+	}
 	var settle []access.Grant
+	var whom []string
 	for _, d := range left {
-		if who == "" || d.grant.User() == user {
+		if id := d.grant.User(); all || id == user {
 			settle = append(settle, d.grant)
+			text := kindOf(d.grant)
+			if id != "" {
+				text += called(names[id], id)
+			}
+			whom = append(whom, text)
 		}
 	}
 	if settle == nil {
 		return refuse("there is no such difference")
 	}
-	if err := p.changeSharing(ctx, operator, app, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
+	message := news(by, "let in again what the record of %s says: %s", app, strings.Join(whom, ", "))
+	if what == "drop" {
+		message = news(by, "took out of the record of %s: %s", app, strings.Join(whom, ", "))
+	}
+	return p.changeSharingAnd(ctx, by, app, message, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
 		var done []string
 		for _, g := range settle {
 			if _, there := s.grants()[g]; !there { // changed meanwhile
@@ -787,48 +869,66 @@ func (p *Publisher) adminSettle(ctx context.Context, rw http.ResponseWriter, r *
 			done = append(done, g.String())
 		}
 		return what + " " + strings.Join(done, ", "), nil
-	}); err != nil {
-		return err
-	}
-	return p.adminAccess(ctx, rw, r)
+	})
 }
 
 // adminAskAll asks what the access check would, about everyone with a role and
 // every app. It is for before the check asks it (docs/02-app-access.md,
 // "Turning it on"), and changes nothing.
 func (p *Publisher) adminAskAll(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
-	roles, err := p.access.Roles(ctx)
+	let, all, names, err := p.askAll(ctx)
+	refused := 0
+	for _, a := range all {
+		for _, user := range a.refused {
+			refused++
+			fmt.Fprintf(rw, "%s: not %s\n", a.app, called(names[user], user))
+		}
+	}
 	if err != nil {
 		return err
+	}
+	fmt.Fprintf(rw, "%d times yes, %d times no\n", let, refused)
+	return nil
+}
+
+// asked is who with a role doesn't get into an app.
+type asked struct {
+	app     string
+	refused []string // IDs
+}
+
+// askAll returns with an error what it has until then.
+func (p *Publisher) askAll(ctx context.Context) (let int, asks []asked, names map[string]string, err error) {
+	roles, err := p.access.Roles(ctx)
+	if err != nil {
+		return 0, nil, nil, err
 	}
 	all, err := getSharing(ctx, p.db, "")
 	if err != nil {
-		return err
+		return 0, nil, nil, err
 	}
-	names, err := p.names(ctx)
-	if err != nil {
-		return err
+	if names, err = p.names(ctx); err != nil {
+		return 0, nil, nil, err
 	}
-	let, refused := 0, 0
 	for _, app := range slices.Sorted(maps.Keys(all)) {
 		if all[app].Deleted {
 			continue
 		}
+		asks = append(asks, asked{app: app})
+		a := &asks[len(asks)-1]
 		for _, user := range slices.Sorted(maps.Keys(roles)) {
 			_, ok, err := p.access.MayOpen(ctx, user, app)
 			if err != nil {
-				return fmt.Errorf("no answer about %s and %s: %w", app, called(names[user], user), err)
+				return let, asks, names, fmt.Errorf("no answer about %s and %s: %w", app, called(names[user], user), err)
 			}
 			if ok {
 				let++
 				continue
 			}
-			refused++
-			fmt.Fprintf(rw, "%s: not %s\n", app, called(names[user], user))
+			a.refused = append(a.refused, user)
 		}
 	}
-	fmt.Fprintf(rw, "%d times yes, %d times no\n", let, refused)
-	return nil
+	return let, asks, names, nil
 }
 
 // guestOf are the apps on whose lists someone is.

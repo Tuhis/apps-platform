@@ -105,8 +105,10 @@ func TestOperatorsPagesAnswerAnOperator(t *testing.T) {
 	e, _ := operated(t)
 	e.publish(anna, "todo")
 	e.must(anna, "send_feedback", note("It failed."))
+	e.leftOut("todo", bob)
+	e.raise("killed")
 	patterns := operatorPatterns(e)
-	if len(patterns) != 24 {
+	if len(patterns) != 38 {
 		t.Fatal(len(patterns), patterns)
 	}
 	for _, pattern := range patterns {
@@ -270,6 +272,16 @@ func TestEveryChangeIsRecordedAndTold(t *testing.T) {
 	e.worker.Lock()
 	e.worker.apps["orphan"] = &fakeApp{}
 	e.worker.Unlock()
+	e.role(carl, access.Viewer)
+	e.leftOut("todo", carl)
+	e.share("poll/everyone")
+	e.leftOut("poll", as{})
+	e.asBefore("quiet")
+	e.raise("killed")
+	stream := &alarmStream{drills: make(chan string, 10)}
+	e.worker.Lock()
+	e.worker.alarms = stream
+	e.worker.Unlock()
 	never := "0b0b0b0b-0000-4000-8000-00000000000b"
 	memory := func(app string) (n int64) {
 		o, err := e.p.orders(t.Context(), app)
@@ -301,6 +313,12 @@ func TestEveryChangeIsRecordedAndTold(t *testing.T) {
 		{"/operator/people/id-anna/operator", url.Values{"on": {"on"}, "typed": {" anna"}}, "operator.changed", "id-anna on", "made anna (id-anna) an operator", func() bool { return e.operates(anna) }},
 		{"/operator/people/id-anna/operator", url.Values{"on": {"off"}, "typed": {"id-anna"}}, "operator.changed", "id-anna off", "took the operator's rights from anna (id-anna)", func() bool { return !e.operates(anna) }},
 		{"/operator/notes/1/close", nil, "feedback.deleted", "note 1", "closed note 1", func() bool { return e.notes() == 0 }},
+		{"/operator/repairs/access/todo/give/id-carl", nil, accessChanged, "give guest id-carl", "let in again what the record of todo says: guest carl (id-carl)", func() bool { return e.getsIn(carl, "todo") }},
+		{"/operator/repairs/access/poll/drop/everyone", nil, accessChanged, "drop everyone", "took out of the record of poll: everyone", func() bool { return !e.getsIn(carl, "poll") }},
+		{"/operator/apps/poll/access/everyone", nil, accessChanged, "everyone", "opened poll to everyone here", func() bool { return e.getsIn(carl, "poll") }},
+		{"/operator/alarms/1/acknowledge", url.Values{"seen": {"0"}}, "alarm.acknowledged", "alarm 1", "acknowledged alarm 1", func() bool { return e.count(`SELECT count(*) FROM alarms WHERE acknowledged IS NULL`) == 0 }},
+		{"/operator/alarms/test", nil, "alarm.tested", "", "is raising an alarm as a test", func() bool { return strings.HasPrefix(<-stream.drills, "test") }},
+		{"/operator/repairs/close", nil, closingAll, "", "is making every app invite-only that nobody has set", func() bool { return !e.getsIn(carl, "quiet") }},
 		{"/operator/repairs/rebuild", nil, "rebuild.started", "run 1", "started a rebuild of all apps", none},
 		{"/operator/apps/poll/delete", url.Values{"typed": {"poll "}}, "app.deleted", "", "deleted poll as an operator", gone("poll")},
 		{"/operator/apps/quiet/delete", url.Values{"typed": {"quiet"}}, "app.deleted", "", "deleted quiet as an operator", gone("quiet")},
@@ -613,4 +631,251 @@ func TestWhatNothingAndARebuildDont(t *testing.T) {
 	delete(e.worker.apps, "poll")
 	e.worker.Unlock()
 	e.see("/operator/repairs", "A rebuild brings back")
+}
+
+// leftOut makes a guest, or everyone if they are nobody, one whom only the record
+// lets in.
+func (e *env) leftOut(app string, who as) {
+	e.t.Helper()
+	if who.id == "" { // the copy has the revision, but not the grant
+		have := e.openfga(app)
+		if err := e.p.access.ChangeApp(e.t.Context(), app, have, have.Revision+1, nil, []access.Grant{access.Everyone}); err != nil {
+			e.t.Fatal(err)
+		}
+		e.exec(`UPDATE apps SET access_rev = $1 WHERE name = $2`, have.Revision+1, app)
+		return
+	}
+	e.exec(`INSERT INTO guests (app, user_id, rev, added) VALUES ($1, $2, 1, 0)`, app, who.id)
+}
+
+func (e *env) raise(kind string) {
+	e.t.Helper()
+	if err := e.p.alarm(e.t.Context(), alarmLine{Kind: kind, Program: "/bin/<b>evil</b>", Detail: "uid=1"}); err != nil {
+		e.t.Fatal(err)
+	}
+}
+
+func (e *env) getsIn(who as, app string) bool {
+	e.t.Helper()
+	_, ok, err := e.p.access.MayOpen(e.t.Context(), who.id, app)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return ok
+}
+
+func TestAnOperatorChangesWhoCanOpenAnApp(t *testing.T) {
+	e, s := operated(t)
+	e.role(carl, access.Viewer)
+	e.publish(anna, "todo")
+	const path = "/operator/apps/todo/access"
+	e.see("/operator/apps/todo", "Who can open it Only its author.")
+	if text := e.see(path, "anna made it and always gets in.", "None yet.", "carl (id-carl)"); strings.Contains(text, "dave") {
+		t.Error("someone without a role can be added", text)
+	}
+	send := func(change string, who as) {
+		t.Helper()
+		if status, to, text := e.send(olga, path, url.Values{"change": {change}, "who": {who.id}}, nil); status != 303 || to != path {
+			t.Fatal(change, status, to, plainText(text))
+		}
+	}
+	news := len(e.news())
+	send("add", carl)
+	send("add", bob)
+	e.wantIn("todo", anna, bob, carl)
+	e.see("/operator/apps/todo", "Its author and two guests.")
+	e.see(path, "bob id-bob", "carl id-carl")
+	e.role(carl, access.None)
+	e.see(path, "carl id-carl No role, so they can’t open it")
+	e.role(carl, access.Viewer)
+	send("remove", carl)
+	if status, _, _ := e.send(olga, path+"/everyone", nil, nil); status != 303 {
+		t.Fatal(status)
+	}
+	e.see(path, "Everyone who has access here")
+	send("invited", as{})
+	e.wantIn("todo", anna, bob)
+	want := []string{"made carl (id-carl) a guest of todo", "made bob (id-bob) a guest of todo", "removed carl (id-carl) from the guests of todo", "opened todo to everyone here", "made todo invite-only"}
+	got := e.news()[news:]
+	got = slices.DeleteFunc(got, func(s string) bool { return !strings.HasPrefix(s, "olga") })
+	for i := range want {
+		want[i] = "olga (id-olga) " + want[i]
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("%q", got)
+	}
+	log := e.audited(accessChanged)
+	if !reflect.DeepEqual(log, []string{"id-olga: add id-carl", "id-olga: add id-bob", "id-olga: remove id-carl", "id-olga: everyone", "id-olga: invited"}) {
+		t.Fatalf("%q", log)
+	}
+	for _, form := range []url.Values{{}, {"change": {"everyone"}}, {"change": {"add"}, "who": {"id-dave"}}, {"change": {"add"}, "who": {"id-anna"}}, {"change": {"add"}, "who": {"*"}}, {"change": {"remove"}, "who": {"id-carl"}}} {
+		if status, _, _ := e.send(olga, path, form, nil); status != 400 {
+			t.Errorf("%v: %d", form, status)
+		}
+	}
+	if status, _, _ := e.send(olga, path, url.Values{"change": {"invited"}}, map[string]string{"Sec-Fetch-Site": "same-site"}); status != 403 {
+		t.Error("a form from an app", status)
+	}
+	if got := e.audited(accessChanged); len(got) != len(log) {
+		t.Fatalf("%q", got)
+	}
+	// The author sees it like any other change.
+	if text := e.page("/apps/todo"); !strings.Contains(text, `<bdi class="name">bob</bdi>`) {
+		t.Error(text)
+	}
+	// One that isn't in force yet is saved, and said to be so.
+	noWrites(s)
+	send("remove", bob)
+	e.see(path, "The last change is saved, but not in force yet.")
+	e.see("/operator/apps/todo", "Only its author.", "not in force yet")
+	e.see("/operator/repairs", "A change of who can open one app isn’t in force yet.")
+	writes(s)
+}
+
+func TestRepairsShowsWhoIsLeftOut(t *testing.T) {
+	e, _ := operated(t)
+	e.role(carl, access.Viewer)
+	e.publish(anna, "todo")
+	e.see("/operator/repairs", "Nothing to repair.")
+	e.leftOut("todo", carl)
+	if e.getsIn(carl, "todo") {
+		t.Fatal("the fixture lets them in")
+	}
+	const at = "/operator/repairs/access/todo/"
+	e.see("/operator/repairs", "Who may do what differs from the record in one place.", "todo Guest carl id-carl", "Let in", "Take out")
+	e.see("/operator/apps/todo/access", "Not let in until you decide on Repairs who is right: carl.")
+	e.see(at+"give/id-carl", "Let carl in again?")
+	e.see(at+"drop/id-carl", "Take carl out of the record?")
+	if e.getsIn(carl, "todo") || len(e.audited(accessChanged)) != 0 {
+		t.Fatal("looking changed something")
+	}
+	for _, path := range []string{"give/id-bob", "give/everyone", "drop/id-anna", "keep/id-carl", "give/a:b"} {
+		if status, _ := e.browse(olga, "GET", at+path, nil, nil); status != 400 {
+			t.Errorf("%s: %d", path, status)
+		}
+		if status, _, _ := e.send(olga, at+path, nil, nil); status != 400 {
+			t.Errorf("a form to %s: %d", path, status)
+		}
+	}
+	if status, _, _ := e.send(olga, at+"drop/id-carl", nil, nil); status != 303 || e.getsIn(carl, "todo") {
+		t.Fatal(status)
+	}
+	e.see("/operator/repairs", "Nothing to repair.")
+	e.see("/operator/apps/todo/access", "None yet.")
+
+	// The author can only be let in.
+	have := e.openfga("todo")
+	if err := e.p.access.ChangeApp(t.Context(), "todo", have, have.Revision+1, nil, []access.Grant{access.Owner(anna.id)}); err != nil {
+		t.Fatal(err)
+	}
+	e.exec(`UPDATE apps SET access_rev = $1`, have.Revision+1)
+	if text := e.see("/operator/repairs", "todo Author anna id-anna"); strings.Contains(text, "Take out") {
+		t.Error(text)
+	}
+	for _, method := range []string{"GET", "POST"} {
+		if status, text := e.browse(olga, method, at+"drop/id-anna", nil, nil); status != 400 || !strings.Contains(plainText(text), "is its author's") {
+			t.Error(method, status, plainText(text))
+		}
+	}
+	if status, _, _ := e.send(olga, at+"give/id-anna", nil, nil); status != 303 || !e.getsIn(anna, "todo") {
+		t.Fatal(status)
+	}
+
+	// Roles and operators that aren't as they were set last.
+	e.exec(`UPDATE audit SET detail = 'id-carl creator' WHERE event = $1 AND detail LIKE 'id-carl %'`, roleChanged)
+	e.exec(`UPDATE audit SET detail = 'id-olga off' WHERE event = $1`, operatorChanged)
+	e.see("/operator/repairs", "in two places.", "carl id-carl Role in OpenFGA: viewer. Set last: creator.", "olga id-olga An operator in OpenFGA, but not as it was set last.")
+}
+
+func TestRepairsWithoutAComparison(t *testing.T) {
+	e, _ := operated(t)
+	e.publish(anna, "todo")
+	e.between(func(path string) bool { return !strings.HasSuffix(path, "/read") })
+	if text := e.see("/operator/repairs", "Who may do what couldn’t be compared."); strings.Contains(text, "Nothing to repair") {
+		t.Error(text)
+	}
+}
+
+func TestAskingWhoGetsIn(t *testing.T) {
+	e, _ := operated(t)
+	e.see("/operator/repairs/ask", "No apps yet.")
+	e.role(carl, access.Viewer)
+	e.publish(anna, "todo")
+	e.share("todo/add/bob")
+	e.publish(anna, "poll")
+	e.share("poll/everyone")
+	if text := e.see("/operator/repairs/ask", "poll Everyone with a role gets in", "todo Not let in: carl id-carl"); strings.Contains(text, "bob") || strings.Contains(text, "dave") {
+		t.Error(text)
+	}
+}
+
+func TestClosingAppsOnThePage(t *testing.T) {
+	e, _ := operated(t)
+	e.role(erin, access.Creator)
+	e.role(bob, access.Creator)
+	e.see("/operator/repairs/close", "Nothing to close.")
+	e.publish(anna, "plain")
+	e.publish(anna, "chosen")
+	e.publish(bob, "former")
+	e.publish(erin, "later")
+	e.asBefore("plain", "chosen", "former", "later")
+	e.share("chosen/everyone")
+	e.role(bob, access.Viewer)
+	text := e.see("/operator/repairs/close", "Three apps are open to everyone here, and nobody chose that.", "former by bob Its author can’t publish any more", "plain by anna", "Make them invite-only")
+	if strings.Contains(text, "chosen by") {
+		t.Error(text)
+	}
+	if status, to, text := e.send(olga, "/operator/repairs/close", nil, nil); status != 303 || to != "/operator/repairs/close" {
+		t.Fatal(status, to, plainText(text))
+	}
+	e.wantIn("plain", anna)
+	e.wantIn("later", erin)
+	e.wantIn("chosen", anna, bob, erin)
+	e.wantIn("former", anna, bob, erin)
+	e.must(erin, "share_app", args{"app": "later", "everyone": true})
+	text = e.see("/operator/repairs/close", "One app is open to everyone here", "former by bob", "Closed this way later by erin Set by somebody since.", "plain by anna")
+	if strings.Contains(text, "Make them invite-only") { // it would do nothing
+		t.Error(text)
+	}
+}
+
+func TestAlarmsOnThePage(t *testing.T) {
+	e, _ := operated(t)
+	e.see("/operator/alarms", "No open alarms.", "No drill has raised its alarm yet.")
+	e.exec(`UPDATE alarm_state SET drill_seen = unixepoch() - 3600`)
+	if text := e.see("/operator/alarms", "The last one raised its alarm"); strings.Contains(text, "raised none") {
+		t.Error(text)
+	}
+	e.exec(`UPDATE alarm_state SET drill_seen = unixepoch() - 100000`)
+	e.see("/operator/alarms", "The daily drill raised none.", "the watch may not work")
+	e.raise("killed")
+	_, text := e.browse(olga, "GET", "/operator/alarms", nil, nil)
+	if strings.Contains(text, "<b>evil") || !strings.Contains(text, "/bin/&lt;b&gt;evil&lt;/b&gt;") || !strings.Contains(text, "A process made a forbidden system call") || !strings.Contains(text, "One alarm is open.") {
+		t.Fatal(text)
+	}
+	// Another one that is only counted keeps it open, until that was seen too.
+	const path = "/operator/alarms/1/acknowledge"
+	e.see(path, "Acknowledge this alarm?")
+	e.raise("killed")
+	if status, _, text := e.send(olga, path, url.Values{"seen": {"0"}}, nil); status != 400 || !strings.Contains(plainText(text), "More of this kind came meanwhile") || !strings.Contains(text, `name="seen" value="1"`) {
+		t.Fatal(status, plainText(text))
+	}
+	if status, _, _ := e.send(olga, path, url.Values{}, nil); status != 400 || len(e.audited("alarm.acknowledged")) != 0 {
+		t.Fatal(status)
+	}
+	if status, _, text := e.send(olga, path, url.Values{"seen": {"1"}}, nil); status != 303 {
+		t.Fatal(status, plainText(text))
+	}
+	e.see("/operator/alarms", "No open alarms.", "Acknowledged lately", "and 1 more of this kind since.")
+	for _, n := range []string{"1", "7", "0", "x"} {
+		if status, _ := e.browse(olga, "GET", "/operator/alarms/"+n+"/acknowledge", nil, nil); status != 400 {
+			t.Errorf("%s: %d", n, status)
+		}
+	}
+	e.worker.Lock()
+	e.worker.down = true
+	e.worker.Unlock()
+	if status, _, text := e.send(olga, "/operator/alarms/test", nil, nil); status != 400 || !strings.Contains(plainText(text), "The app server doesn't answer") {
+		t.Fatal(status, plainText(text))
+	}
 }

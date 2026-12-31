@@ -29,7 +29,7 @@ func (e *env) open(who http.RoundTripper, method, path string, h map[string]stri
 const newPage = `href="/assets/`
 
 // fillIn makes an address from a route's pattern.
-var fillIn = strings.NewReplacer("{$}", "", "{app}", "todo", "{version}", "1", "{name}", "KEY", "{id}", "id-anna", "{note}", "1")
+var fillIn = strings.NewReplacer("{$}", "", "{app}", "todo", "{version}", "1", "{name}", "KEY", "{id}", "id-anna", "{note}", "1", "{alarm}", "1", "{what}", "give", "{who}", "id-bob")
 
 func TestEveryRouteNeedsALogin(t *testing.T) {
 	e := setup(t)

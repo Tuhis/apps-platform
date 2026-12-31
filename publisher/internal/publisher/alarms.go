@@ -214,7 +214,7 @@ func (p *Publisher) alarmRoutes(mux *http.ServeMux) {
 		fmt.Fprint(rw, text)
 	})
 	mux.HandleFunc("POST /alarm-ack/{id}", func(rw http.ResponseWriter, r *http.Request) {
-		more, err := p.acknowledge(context.WithoutCancel(r.Context()), r.PathValue("id"))
+		more, err := p.acknowledge(context.WithoutCancel(r.Context()), operator, r.PathValue("id"), nil)
 		if err != nil {
 			http.Error(rw, err.Error(), http.StatusBadRequest)
 			return
@@ -225,9 +225,8 @@ func (p *Publisher) alarmRoutes(mux *http.ServeMux) {
 		}
 		fmt.Fprintln(rw, "done")
 	})
-	// Like the drill, but nobody expects it. So it goes all the way.
 	mux.HandleFunc("POST /alarm-test", func(rw http.ResponseWriter, r *http.Request) {
-		if err := p.worker.drill(r.Context(), "test"+drillName()); err != nil {
+		if err := p.testAlarm(r.Context(), operator); err != nil {
 			http.Error(rw, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -235,46 +234,82 @@ func (p *Publisher) alarmRoutes(mux *http.ServeMux) {
 	})
 }
 
-// alarms is what is open, and what was acknowledged lately, the newest first.
-func (p *Publisher) alarms(ctx context.Context) (string, error) {
+// testAlarm is like the drill, but nobody expects it. So it goes all the way.
+func (p *Publisher) testAlarm(ctx context.Context, by User) error {
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		return p.audit(ctx, tx, by, "", "alarm.tested", "", news(by, "is raising an alarm as a test"))
+	}); err != nil {
+		return err
+	}
+	return p.worker.drill(ctx, "test"+drillName())
+}
+
+type storedAlarm struct {
+	id, time, more, acknowledged int64 // the last is 0 if it is open
+	kind, detail                 string
+}
+
+// storedAlarms is what is open, and what was acknowledged lately, the newest
+// first. Or one of them, whichever it is.
+func (p *Publisher) storedAlarms(ctx context.Context, id int64) (all []storedAlarm, err error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT id, time, kind, detail, more, coalesce(acknowledged, 0) FROM alarms
-		WHERE acknowledged IS NULL OR id IN (SELECT id FROM alarms WHERE acknowledged IS NOT NULL ORDER BY id DESC LIMIT 20)
-		ORDER BY acknowledged IS NOT NULL, id DESC`)
+		WHERE id = $1 OR $1 = 0 AND (acknowledged IS NULL OR id IN (SELECT id FROM alarms WHERE acknowledged IS NOT NULL ORDER BY id DESC LIMIT 20))
+		ORDER BY acknowledged IS NOT NULL, id DESC`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var a storedAlarm
+		if err := rows.Scan(&a.id, &a.time, &a.kind, &a.detail, &a.more, &a.acknowledged); err != nil {
+			return nil, err
+		}
+		all = append(all, a)
+	}
+	return all, rows.Err()
+}
+
+func (p *Publisher) alarms(ctx context.Context) (string, error) {
+	all, err := p.storedAlarms(ctx, 0)
 	if err != nil {
 		return "", err
 	}
-	defer rows.Close()
 	at := func(unix int64) string { return time.Unix(unix, 0).UTC().Format("2006-01-02 15:04:05") + " UTC" }
 	var b strings.Builder
-	for rows.Next() {
-		var id, when, more, acknowledged int64
-		var kind, detail string
-		if err := rows.Scan(&id, &when, &kind, &detail, &more, &acknowledged); err != nil {
-			return "", err
-		}
+	for _, a := range all {
 		if b.Len() > 0 {
 			b.WriteString("\n\n")
 		}
-		fmt.Fprintf(&b, "%d  %s  %s", id, at(when), kind)
-		if more > 0 {
-			fmt.Fprintf(&b, "  and %d more", more)
+		fmt.Fprintf(&b, "%d  %s  %s", a.id, at(a.time), a.kind)
+		if a.more > 0 {
+			fmt.Fprintf(&b, "  and %d more", a.more)
 		}
-		if acknowledged > 0 {
-			fmt.Fprintf(&b, "  acknowledged %s", at(acknowledged))
+		if a.acknowledged > 0 {
+			fmt.Fprintf(&b, "  acknowledged %s", at(a.acknowledged))
 		}
-		b.WriteString(untrusted("What the VM says", detail))
+		b.WriteString(untrusted("What the VM says", a.detail))
 	}
 	if b.Len() == 0 {
 		b.WriteString("No alarms.")
 	}
 	b.WriteString("\n")
-	return b.String(), rows.Err()
+	return b.String(), nil
 }
 
-func (p *Publisher) acknowledge(ctx context.Context, id string) (more int64, err error) {
+func alarmNumber(id string) (int64, error) {
 	n, err := strconv.ParseInt(id, 10, 64)
-	if err != nil {
+	if err != nil || n < 1 {
 		return 0, refuse("an alarm's number is needed, as `admin alarms` shows it")
+	}
+	return n, nil
+}
+
+// acknowledge closes an alarm. With seen, it does so only if no more than that
+// were counted with it.
+func (p *Publisher) acknowledge(ctx context.Context, by User, id string, seen *int64) (more int64, err error) {
+	n, err := alarmNumber(id)
+	if err != nil {
+		return 0, err
 	}
 	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `UPDATE alarms SET acknowledged = unixepoch() WHERE id = $1 AND acknowledged IS NULL RETURNING more`, n).Scan(&more)
@@ -283,7 +318,10 @@ func (p *Publisher) acknowledge(ctx context.Context, id string) (more int64, err
 		} else if err != nil {
 			return err
 		}
-		return p.audit(ctx, tx, operator, "", "alarm.acknowledged", fmt.Sprintf("alarm %d", n), "")
+		if seen != nil && more != *seen {
+			return retry("More of this kind came meanwhile, so it is still open. Look again.")
+		}
+		return p.audit(ctx, tx, by, "", "alarm.acknowledged", fmt.Sprintf("alarm %d", n), news(by, "acknowledged alarm %d", n))
 	})
 	return more, err
 }
