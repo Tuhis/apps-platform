@@ -20,7 +20,7 @@
 {{if .Operator}}<a href="/operator"{{if eq .Current "operator"}} aria-current="page"{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z"/></svg>Operator</a>{{end}}
 </nav>{{end}}
 <details class="account"><summary aria-label="Your account">{{.Initial}}</summary>
-<div><p>Signed in as<br><b>{{template "name" .User}}</b></p><a class="button quiet" href="/oauth2/logout">Sign out</a></div></details>
+<div><p>Signed in as<br><b>{{template "name" .User}}</b></p>{{if .Account}}<a class="button" href="/account">Your account</a>{{end}}<a class="button quiet" href="/oauth2/logout">Sign out</a></div></details>
 </header>
 <main id="main" tabindex="-1"{{if .Scripts}}{{with .Follow}}{{if .Address}} data-follow="{{.Address}}" data-state="{{.State}}"{{if .Busy}} data-busy{{end}}{{end}}{{end}}{{end}}>
 {{end}}

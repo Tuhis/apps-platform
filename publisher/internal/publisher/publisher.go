@@ -40,6 +40,8 @@ type Config struct {
 
 	LogsURL string // an OTLP collector for apps' logs, or empty
 
+	AccountClient string // the login's client for changing passkeys and passwords, or empty: then the console has no page for it
+
 	Access access.Config // where people's roles are
 
 	SecretsPublicKey string // what apps' secrets are sealed for, or empty: then only the worker keeps them

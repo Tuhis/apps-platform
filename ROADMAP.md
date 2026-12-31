@@ -34,6 +34,7 @@ change on the private side".
 | R15 | [Ask for access](#r15--ask-for-access) | 💡 proposed 2026-12-31 |
 | R16 | [Operators invite creators](#r16--operators-invite-creators) | 🔧 built 2026-12-31, from [`docs/16`](docs/16-creator-links.md). Left: trying it in production |
 | R17 | [Faster builds](#r17--faster-builds) | 🔧 being built since 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md). FA1, a prepared Go image, is done. Open: OD1, a cache for each person, and whether to build FA2 |
+| R18 | [Your account](#r18--your-account) | 🔧 built 2026-12-31, from [`docs/18`](docs/18-your-account.md). Left: the login's settings, and trying it in production |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -42,13 +43,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R18 — Title
+## R19 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/18-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/19-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -440,3 +441,27 @@ read-only. Builds still leave nothing for each other.
 8.7 s after a change, and 9.7 s after one that added a package
 ([the times](docs/17-faster-builds.md#in-production)). Left: the owner's answer to OD1, and
 whether FA2, the same for Node and Python, is worth it.
+
+## R18 — Your account
+
+**Goal**: a person adds a passkey or changes their password, starting from the console and
+ending up back in it.
+
+**Why**: both were possible only on the login's account page, which nothing in the console
+leads to.
+
+**Design**: [`docs/18-your-account.md`](docs/18-your-account.md). The console has a page with a
+button for each. The login does the work on its own pages and sends the person back, so the
+publisher gets no right over accounts and sees no password. The login's pages get the console's
+look.
+
+- **YA1**: the page, and the way there and back.
+- **YA2**: the login's look.
+
+**Order**: Needs R4. The private side needs a client and the theme in the login.
+
+**Acceptance**: [YA1 and YA2](docs/18-your-account.md#chunks).
+
+**Status**: 🔧 both are built, 2026-12-31. A test goes the whole way in a real browser, with the
+real login and the same proxy as in production, from a one-time password to a passkey and a new
+password. Left: the login's settings on the private side, and the checks in production.

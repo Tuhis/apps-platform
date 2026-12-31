@@ -19,7 +19,7 @@ import (
 // frame is what the page has around it. current is the menu's entry for it.
 func (p *Publisher) frame(ctx context.Context, u User, title, current string) (console.Frame, error) {
 	viewer, err := p.isViewer(ctx, u)
-	f := console.Frame{Brand: p.cfg.Name, Title: title, User: u.Name, Current: current, Viewer: viewer}
+	f := console.Frame{Brand: p.cfg.Name, Title: title, User: u.Name, Current: current, Viewer: viewer, Account: err == nil && p.cfg.AccountClient != ""}
 	noRole := false
 	if told := (*userError)(nil); errors.As(err, &told) {
 		noRole = told.status == http.StatusForbidden

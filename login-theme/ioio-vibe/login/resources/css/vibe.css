@@ -1,0 +1,108 @@
+/* The console's look (publisher/internal/console/styles) for Keycloak's pages,
+   which are made of PatternFly's parts. */
+@font-face { font-family: Gabarito; src: url(../fonts/gabarito.woff2) format("woff2"); font-weight: 400 900; font-display: swap; }
+@font-face { font-family: Figtree; src: url(../fonts/figtree.woff2) format("woff2"); font-weight: 300 900; font-display: swap; }
+
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#f1f2f4, #141416);
+  --card: light-dark(#ffffff, #202024);
+  --ink: light-dark(#17171a, #f4f4f5);
+  --on-ink: light-dark(#ffffff, #141416);
+  --soft: light-dark(#5f6068, #a5a6ae);
+  --line: light-dark(#e2e3e7, #33343a);
+  --edge: light-dark(#80818a, #7d7e88);
+  --warn: light-dark(#5c3b00, #ffd978);
+  --warn-bg: light-dark(#ffe7a8, #4a3608);
+  --bad: light-dark(#8a1c10, #ffb4a8);
+  --bad-bg: light-dark(#ffd9d3, #54201a);
+  --focus: light-dark(#2563eb, #8ab4ff);
+  --head: Gabarito, system-ui, sans-serif;
+  --text: Figtree, system-ui, sans-serif;
+
+  --pf-v5-global--FontFamily--text: var(--text);
+  --pf-v5-global--FontFamily--heading: var(--head);
+  --pf-v5-global--Color--100: var(--ink);
+  --pf-v5-global--Color--200: var(--soft);
+  --pf-v5-global--BackgroundColor--100: var(--card);
+  --pf-v5-global--BorderColor--100: var(--line);
+  --pf-v5-global--link--Color: var(--ink);
+  --pf-v5-global--link--Color--hover: var(--ink);
+  --pf-v5-global--danger-color--100: var(--bad);
+}
+
+.login-pf body { background: var(--bg); color: var(--ink); font: 1rem/1.45 var(--text); min-height: 100%; height: auto; }
+:focus-visible { outline: 3px solid var(--focus) !important; outline-offset: 3px; }
+
+/* The frame: the name, then one column. */
+.pf-v5-c-login { display: block; min-height: 100vh; padding: 1rem 1rem 3rem; background: none; }
+.pf-v5-c-login__container { display: block; width: 100%; max-width: 35rem; margin: 0 auto; padding: 0; }
+.pf-v5-c-login__header { padding: 0; margin: 0 0 1rem; }
+#kc-header-wrapper { display: flex; align-items: center; min-height: 2.75rem; font: 700 1.19rem var(--head); letter-spacing: 0; text-transform: none; text-align: left; color: var(--ink) !important; }
+.pf-v5-c-login__main { margin: 0; background: none; box-shadow: none; }
+.pf-v5-c-login__main-header { display: block; padding: 0; margin: 0 0 1.1rem; border: 0; }
+#kc-page-title { font: 700 2.125rem/1.08 var(--head); letter-spacing: -.015em; color: var(--ink); text-wrap: balance; overflow-wrap: anywhere; }
+.pf-v5-c-login__main-body { padding: 1.25rem; background: var(--card); border-radius: 1.625rem; }
+.pf-v5-c-login__main-footer:not(:has(*)) { display: none; }
+.pf-v5-c-login__main-footer, .pf-v5-c-login__main-footer-band { background: none; padding: 0; }
+
+/* Fields. */
+.pf-v5-c-form { --pf-v5-c-form--GridGap: 1.1rem; }
+.pf-v5-c-form__group-label { padding-bottom: .5rem !important; }
+.pf-v5-c-form__label, .pf-v5-c-form__label-text { font-size: 1rem; font-weight: 700; color: var(--ink); }
+.pf-v5-c-form__label-required { color: var(--bad); }
+.pf-v5-c-form-control { --pf-v5-c-form-control--before--BorderWidth: 0; --pf-v5-c-form-control--after--BorderBottomWidth: 0; min-height: 3.25rem; border: 2px solid var(--edge); border-radius: 1.1rem; background: var(--bg); color: var(--ink); overflow: hidden; }
+.pf-v5-c-form-control::before, .pf-v5-c-form-control::after { display: none; }
+.pf-v5-c-form-control > :is(input, select, textarea) { min-height: 3rem; padding: .7rem 1rem; font: 1rem/1.4 var(--text); color: var(--ink); background: none; outline: none !important; }
+.pf-v5-c-form-control:focus-within { outline: 3px solid var(--focus); outline-offset: 3px; }
+.pf-v5-c-form-control.pf-m-readonly { background: none; border-color: var(--line); }
+.pf-v5-c-form-control.pf-m-error { border-color: var(--bad); }
+.pf-v5-c-form-control__utilities { display: none; } /* the words below say it */
+.pf-v5-c-input-group { gap: .5rem; }
+.pf-v5-c-button.pf-m-control { width: 3.25rem; min-height: 3.25rem; padding: 0; border-radius: 1.1rem; background: var(--line); color: var(--ink); }
+.pf-v5-c-button.pf-m-control::after { display: none; }
+.pf-v5-c-form__helper-text:not(:has(input, a, li, .pf-v5-c-helper-text__item-text)) { display: none; }
+.pf-v5-c-helper-text__item-text, .pf-v5-c-helper-text__item-text.pf-m-error { font-size: 1rem; }
+.pf-v5-c-helper-text__item-text.pf-m-error { color: var(--bad); font-weight: 600; }
+
+/* Beside the button it would be off a phone's screen. */
+.kc-login-tooltip .kc-tooltip-text { inset: auto 0 calc(100% + .5rem) auto; padding: .4rem .8rem; border-radius: .75rem; background: var(--ink); color: var(--on-ink); box-shadow: none; }
+.kc-login-tooltip .kc-tooltip-text::after { display: none; }
+.kc-login-tooltip:is(:hover, :focus-visible) .kc-tooltip-text { visibility: visible; opacity: 1; }
+
+/* The whole line of a box to tick can be touched. */
+.pf-v5-c-check { display: block; }
+.pf-v5-c-check > label.pf-v5-c-check { display: flex; align-items: center; gap: .75rem; min-height: 2.75rem; cursor: pointer; }
+.pf-v5-c-check__input { flex: none; width: 1.4rem; height: 1.4rem; margin: 0; align-self: center; translate: none; accent-color: var(--ink); }
+.pf-v5-c-check__label { font-size: 1rem; color: var(--ink); }
+
+/* Buttons are below each other, and the first is the one that is meant. */
+.pf-v5-c-form__actions { display: grid; gap: .6rem; margin: 0; padding: 0 !important; }
+.pf-v5-c-form__actions > * { margin: 0; }
+.pf-v5-c-button.pf-m-primary, .pf-v5-c-button.pf-m-secondary, .pf-v5-c-button.pf-m-tertiary, input.pf-v5-c-button { display: flex; align-items: center; justify-content: center; width: 100%; min-height: 3.25rem; margin: 0; padding: .5rem 1.6rem; border: 0; border-radius: 6rem; font: 700 1.0625rem/1.2 var(--text); text-align: center; text-decoration: none; white-space: normal; cursor: pointer; }
+.pf-v5-c-button::after { display: none; }
+.pf-v5-c-button.pf-m-primary, .pf-v5-c-button.pf-m-primary:is(:hover, :focus, :active) { background: var(--ink); color: var(--on-ink); }
+.pf-v5-c-button:is(.pf-m-secondary, .pf-m-tertiary), .pf-v5-c-button:is(.pf-m-secondary, .pf-m-tertiary):is(:hover, :focus, :active) { background: var(--line); color: var(--ink); }
+.pf-v5-c-button:disabled { opacity: .55; }
+#authenticateWebAuthnButton { margin-top: .6rem !important; }
+
+/* What the login has to say. */
+.pf-v5-c-alert { display: block; margin: 0 0 1.1rem !important; padding: .8rem 1rem; border: 0; border-radius: 1.1rem; background: var(--bg); box-shadow: none; }
+.pf-v5-c-alert::before { display: none; }
+.pf-v5-c-alert__icon { display: none; }
+.pf-v5-c-alert__title { font: 600 1rem/1.4 var(--text); color: var(--ink); }
+.pf-v5-c-alert.pf-m-warning { background: var(--warn-bg); }
+.pf-v5-c-alert.pf-m-warning .pf-v5-c-alert__title { color: var(--warn); }
+.pf-v5-c-alert.pf-m-danger { background: var(--bad-bg); }
+.pf-v5-c-alert.pf-m-danger .pf-v5-c-alert__title { color: var(--bad); }
+
+@media (min-width: 47.5em) {
+  .pf-v5-c-login { padding: 1.4rem 2rem 3.5rem; }
+  .pf-v5-c-login__header { margin-bottom: 3.5rem; }
+  #kc-page-title { font-size: 2.75rem; }
+  .pf-v5-c-login__main-body { padding: 1.6rem; }
+}
+
+@media (forced-colors: active) {
+  .pf-v5-c-login__main-body, .pf-v5-c-button, .pf-v5-c-alert { border: 1px solid; }
+}

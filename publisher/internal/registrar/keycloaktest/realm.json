@@ -3,6 +3,11 @@
   "enabled": true,
   "sslRequired": "none",
   "registrationAllowed": false,
+  "rememberMe": true,
+  "loginTheme": "ioio-vibe",
+  "webAuthnPolicyPasswordlessPasskeysEnabled": true,
+  "webAuthnPolicyPasswordlessUserVerificationRequirement": "required",
+  "webAuthnPolicyPasswordlessRequireResidentKey": "Yes",
   "adminPermissionsEnabled": true,
   "passwordPolicy": "length(14) and notUsername(undefined)",
   "groups": [{"name": "joined"}, {"name": "other"}],
@@ -13,6 +18,38 @@
       "publicClient": true,
       "standardFlowEnabled": true,
       "redirectUris": ["http://app.invalid/callback"]
+    },
+    {
+      "clientId": "account-actions",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8199/account/done"],
+      "attributes": {"pkce.code.challenge.method": "S256"},
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
+      "clientId": "console",
+      "enabled": true,
+      "publicClient": false,
+      "secret": "test-console-secret",
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:8199/oauth2/callback"],
+      "attributes": {"pkce.code.challenge.method": "S256", "post.logout.redirect.uris": "http://localhost:8199/"}
+    },
+    {
+      "clientId": "agent",
+      "name": "Claude Code",
+      "enabled": true,
+      "publicClient": true,
+      "consentRequired": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "redirectUris": ["http://localhost:8199/account"]
     },
     {
       "clientId": "registrar",
