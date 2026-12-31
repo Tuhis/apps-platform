@@ -124,7 +124,7 @@ in
       vm = nodes.vm.networking.primaryIPAddress;
     in
     ''
-      import base64, re, urllib.parse
+      import base64, html, re
 
       def worker_is_up():
           # wait_for_unit gives up between two starts of Docker, if the first failed.
@@ -165,18 +165,18 @@ in
           return text
 
       def type_secret(app, name, value):
-          """Opens the link from request_secret, types the value, and returns what the console says."""
+          """Opens the link from request_secret, types the value, and returns what the page after it says."""
           link = re.search(r"open (\S+) and", tool("request_secret", app=app, name=name))
           assert link
-          client.succeed(f"curl -sS --fail-with-body -m 10 {ALICE} {link[1]} | grep '<form method=\"post\"'")
+          client.succeed(f"curl -sS --fail-with-body -m 10 {ALICE} {link[1]} | grep 'name=\"value\"'")
           out = client.succeed(
               f"curl -sS -m 150 {ALICE} -H 'Origin: {PUBLISHER}' -H 'Sec-Fetch-Site: same-origin' --data-urlencode {shlex.quote('value=' + value)}"
-              f" -o /tmp/page -w '%{{http_code}} %header{{set-cookie}}' {link[1]}")
-          assert out.startswith("303 "), out + client.succeed("cat /tmp/page")
-          # What the next page says is in a cookie, after the app's name.
-          of, said = urllib.parse.unquote_plus(out.split("=", 1)[1].split(";")[0]).split(" ", 1)
-          assert of == app, out
-          return said
+              f" -o /tmp/page -w '%{{http_code}} %{{redirect_url}}' {link[1]}")
+          assert out == f"303 {link[1]}/saved", out + client.succeed("cat /tmp/page")
+          page = client.succeed(f"curl -sS --fail-with-body -m 10 {ALICE} {link[1]}/saved")
+          says = re.search('<section class="say">(.*?)</section>', page, re.S)
+          assert says, page
+          return " ".join(html.unescape(re.sub("<[^>]*>", " ", says[1])).split())
 
       def admin(command):
           return client.succeed(f"publisher admin {command}")
@@ -237,7 +237,7 @@ in
           tool("create_app", name="legacy")
           assert "deploy legacy once first" in tool("request_secret", refused=True, app="legacy", name="API_KEY")
           assert "Version 1 of legacy was deployed" in publish("legacy", "${plain}")
-          assert type_secret("legacy", "API_KEY", "typed-as-plaintext") == "API_KEY is set."
+          assert "legacy is running with it." in type_secret("legacy", "API_KEY", "typed-as-plaintext")
           assert has("legacy", "typed-as-plaintext")
           assert files("typed-as-plaintext") == {"docker", "/appdata/apps/legacy/secrets.json"}
           assert saved() == {}
@@ -265,7 +265,7 @@ in
 
       with subtest("a secret set before the first deploy is there at the first attempt"):
           tool("create_app", name="needy")
-          assert type_secret("needy", "API_KEY", "typed-before-deploy") == "API_KEY is saved. The app gets it when it is deployed."
+          assert "It gets the value when it starts." in type_secret("needy", "API_KEY", "typed-before-deploy")
           assert [a["name"] for a in api("GET", "/apps")["apps"]] == ["legacy"]
           assert "Version 1 of needy was deployed" in publish("needy", "${needy}")
           assert has("needy", "typed-before-deploy")
@@ -273,7 +273,7 @@ in
       with subtest("a secret set while the worker is away arrives by itself"):
           first = container("needy")
           vm.succeed("systemctl stop apps-worker")
-          assert type_secret("needy", "API_KEY", "typed-while-away") == "API_KEY is saved. The app gets it when the app server answers again."
+          assert "it gets it by itself." in type_secret("needy", "API_KEY", "typed-while-away")
           assert has("needy", "typed-before-deploy") and container("needy") == first
           vm.succeed("systemctl start apps-worker")
           client.wait_until_succeeds(
