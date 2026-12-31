@@ -386,7 +386,7 @@ After each, the browser is sent to a page that shows how things are now, from th
 | **One app** | Its limits, which of them are its own and since when, what it uses, and who can open it | Its limits; who can open it, on a page of its own with the forms that its author has; stop and release it; delete it, with the name typed. An app that only the app server knows can only be deleted |
 | **Invite links** | The apps with an open one, since when and how many have joined, and who is joining now. Never a link itself: whoever has it can join | End one |
 | **People** | Name, ID, role, first visit, number of apps. Whoever has no role comes first, and is the sentence | Their role, the limits for all their apps together, and whether they are an operator. That has a page of its own, which says what an operator can do, and wants their name typed |
-| **Repairs** | What the record and the app server disagree on, and how far a rebuild is | `rebuild-all`. It goes on in the background. What it says about each app is stored with the run, also for one that was skipped or failed before it got a version, and the page shows the last run from there. It tells a run that was cut short from one that is under way, and then names those that it didn't reach. A version's number is stored with the run as soon as there is one, and how it ended comes from the record, as a deployment is seen through even if the run stops. "Interrupted" is only for an app that had no version yet. It also names the apps whose authors must set secrets again. Where the record and OpenFGA disagree on who may do what stands here too, and who is left out is let in or taken out one by one. Two pages below it ask what the access check would answer about everyone, and make the apps invite-only that are from before their authors could choose. R12's `secrets-adopt` gets its place here |
+| **Repairs** | What the record and the app server disagree on, and how far a rebuild is | `rebuild-all`. It goes on in the background. What it says about each app is stored with the run, also for one that was skipped or failed before it got a version, and the page shows the last run from there. It tells a run that was cut short from one that is under way, and then names those that it didn't reach. A version's number is stored with the run as soon as there is one, and how it ended comes from the record, as a deployment is seen through even if the run stops. "Interrupted" is only for an app that had no version yet. It also names the apps whose authors must set secrets again. Where the record and OpenFGA disagree on who may do what stands here too, and who is left out is let in or taken out one by one. Two pages below it ask what the access check would answer about everyone, and make the apps invite-only that are from before their authors could choose. A page below it is about the key that apps' secrets are sealed for: which is in use, by its ID, how many apps are sealed for which, and which apps differ from the app server or can't be settled. From there, `secrets-adopt`, `secrets-rekey` and `secrets-retire` |
 | **Alarms** | What the VM's watch has raised and nobody has acknowledged, the newest first, with what the VM says as its words. Then those acknowledged lately, and when the daily drill last raised one | Acknowledge one, unless more of its kind came since the page was loaded; raise a test alarm |
 | **Notes** | Agents' notes, the newest first, as someone else's words, with who, when and which app | Close and remove one |
 
@@ -405,7 +405,20 @@ restored backup has left out is settled one by one on **Repairs**; settling a wh
 stays with the command. Without a page are
 `access-init` and making the first operator, as nobody can open these pages before both, and
 `secrets-adopt` until R12 brings it. *Added 2026-12-31:* the same goes for R12's `secrets-rekey`
-and `secrets-retire`.
+and `secrets-retire`. *Revised 2026-12-31, on the owner's word that these need pages too:* all three
+have one now, below **Repairs**.
+
+- The page tells what each step would do, and offers only what can work. Without
+  `SECRETS_PUBLIC_KEY` it says so, and offers nothing.
+- `secrets-adopt` and `secrets-rekey` go on in the background, as a rebuild does. What was said about
+  each app is stored with the run, also with a command's, and a run that was cut short is told from
+  one under way. For that, the run notes which connection holds the lock: a retirement, and the
+  release before this one, take the same lock without a run.
+- `secrets-retire` deletes for good, so its page wants the key's ID typed. If an app may still need the
+  key, it names the app and the reason instead. A key that only the app server holds has no link to
+  that page, as it may be the next one.
+- The commands name the secrets that were replaced or given up. By D20 the page only says how many,
+  and the log has the names. It doesn't quote why the app server refused either, as that can name one.
 
 ### The switch
 

@@ -266,7 +266,8 @@ only what the database doesn't have. It then sends them back, and only when that
 worked does the VM delete its plaintext. Until then the app's secrets can't be changed,
 and the publisher tries again every half a minute. An app is restarted only if the
 database had secrets, or newer values, that the VM lacked. It says for each app what it
-did, and can be repeated. No secret is ever shown. For what it can't settle, see
+did, and can be repeated. No secret is ever shown. It is also on a page below **Repairs** in the console,
+as are `secrets-rekey` and `secrets-retire`. For what it can't settle, see
 [`docs/12`](docs/12-durable-secrets.md).
 
 #### Replacing the key for secrets
@@ -292,8 +293,8 @@ nothing. In this order:
 6. Only now remove the old private key from the share. An hour later `apps-check-key` with the old
    public key fails in the VM, and `admin list` shows no app whose secrets can't be opened.
 
-A backup of the database from before step 4 opens only with the old private key. Keep that, but not
-in the VM, until those backups have expired.
+A backup of the database from before step 4 opens only with the old private key. Keep that, encrypted
+and outside the VM, until those backups have expired. After a leak, don't.
 
 **After a leak of the private key** the same steps come first, without waiting for the hour:
 `systemctl start apps-secret-keys` in the VM copies the share at once. But they protect only what
@@ -374,8 +375,8 @@ every page with the run.
 
 Operators have pages of their own there, below `/operator`: every app, people with their roles
 and limits, who can open an app, invite links, repairs, alarms and agents' notes. They do what the
-commands above do, except `access-init` and the three for secrets. For anyone else these addresses don't
-exist. The first operator is made with `admin operator`.
+commands above do, except `access-init`. For anyone else these addresses don't exist. The first
+operator is made with `admin operator`.
 
 The Apps page also lists the apps of others that one can open
 ([docs/05](docs/05-shared-with-you.md)), by name and author. The database says which apps to ask

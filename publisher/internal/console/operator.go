@@ -233,13 +233,14 @@ type OperatorAlarm struct {
 	Words        Words
 }
 
-// OperatorRebuild is one run of rebuild-all.
+// OperatorRebuild is one run of rebuild-all, or over the secrets of all apps.
 type OperatorRebuild struct {
 	Heading        string
 	By             string // empty for the command
 	Started, Ended Time   // Ended may be zero
 	UnderWay       bool
 	Apps           []OperatorRebuilt
+	None           string // what to say if it had no app
 }
 
 // OperatorRebuilt is what became of an app in it.
@@ -271,6 +272,45 @@ type OperatorNote struct {
 	Time  Time
 	Words Words
 }
+
+// OperatorKeys is which keys apps' secrets are sealed for, and what to do about it.
+type OperatorKeys struct {
+	OperatorFrame
+	Say    Say
+	Keys   []OperatorKey
+	Unlike []OperatorBlock // apps whose secrets differ from the app server's
+	Run    *OperatorRebuild
+	Steps  []OperatorStep // none if none can work now
+}
+
+func (*OperatorKeys) template() string { return "operator-keys" }
+
+// OperatorKey is a public key by its ID.
+type OperatorKey struct {
+	ID, Name string // Name is what it is to us
+	Text     []string
+	Link, Do string // the page to retire it, if that makes sense
+}
+
+// OperatorBlock is an app that stands in the way.
+type OperatorBlock struct {
+	App   string // may be made up by the app server
+	Known bool   // it has a page
+	Text  string
+}
+
+// OperatorStep leads to a page that asks.
+type OperatorStep struct{ Text, Now, Link, Do string }
+
+// OperatorCant is why something can't be done now, in place of the page that asks.
+type OperatorCant struct {
+	OperatorFrame
+	Say  Say
+	Apps []OperatorBlock
+	Back string
+}
+
+func (*OperatorCant) template() string { return "operator-cant" }
 
 // OperatorChange is the page below another one that asks before it changes
 // something (D15). Its form is sent to its own address.
