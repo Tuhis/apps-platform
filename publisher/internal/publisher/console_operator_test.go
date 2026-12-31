@@ -320,7 +320,7 @@ func TestEveryChangeIsRecordedAndTold(t *testing.T) {
 		{"/operator/apps/poll/access/everyone", nil, accessChanged, "everyone", "opened poll to everyone here", func() bool { return e.getsIn(carl, "poll") }},
 		{"/operator/apps/todo/link/end", nil, inviteEnded, "by the operator", "ended the invite link of todo", func() bool { return e.count(`SELECT count(*) FROM invites WHERE ended IS NULL`) == 0 }},
 		{"/operator/alarms/1/acknowledge", url.Values{"seen": {"0"}}, "alarm.acknowledged", "alarm 1", "acknowledged alarm 1", func() bool { return e.count(`SELECT count(*) FROM alarms WHERE acknowledged IS NULL`) == 0 }},
-		{"/operator/alarms/test", nil, "alarm.tested", "", "is raising an alarm as a test", func() bool { return strings.HasPrefix(<-stream.drills, "test") }},
+		{"/operator/alarms/test", nil, "alarm.tested", "", "is raising an alarm as a test", func() bool { return len(stream.drills) > 0 && strings.HasPrefix(<-stream.drills, "test") }},
 		{"/operator/repairs/close", nil, closingAll, "", "is making every app invite-only that nobody has set", func() bool { return !e.getsIn(carl, "quiet") }},
 		{"/operator/repairs/rebuild", nil, "rebuild.started", "run 1", "started a rebuild of all apps", none},
 		{"/operator/apps/poll/delete", url.Values{"typed": {"poll "}}, "app.deleted", "", "deleted poll as an operator", gone("poll")},
