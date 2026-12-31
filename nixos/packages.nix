@@ -56,6 +56,7 @@ let
     # In the name of what the hash is for, so that a copy from before a change of
     # go.sum isn't taken for the new one.
     goSum = ../publisher/go.sum;
+    subPackages = [ "." ];
     env.CGO_ENABLED = 0;
     doCheck = false;
     meta.mainProgram = "publisher";
