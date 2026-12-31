@@ -44,7 +44,7 @@ If a tool fails and the app isn't the cause, if these instructions are wrong, or
 - Listen for HTTP on 0.0.0.0:$PORT, always 8080, and answer within 30 seconds of starting.
 - Keep its state in /data, such as an SQLite database, and save at once: it can be restarted at any time. The rest is read-only or gone after a restart; /tmp is small and in memory. Don't write to /data at build time.
 - Run without privileges: set USER in the Dockerfile. Even root has no capabilities, so chown, su and gosu fail at start.
-- Know who is calling from the X-Apps-User-Id header, which is on every request and can be trusted. X-Apps-User is their name, only for showing: it can change. Don't build a login.
+- Key users and their data by the X-Apps-User-Id header: on every request, trusted, never changes. X-Apps-User is their name, only for showing: it can change. Don't build a login.
 - Print errors to stdout or stderr, with the stack trace, also those it handles. Never print secrets or what users enter.
 - Reload the page when a fetch() gets a 401: the login has expired.
 - Open a WebSocket or event stream again when it closes, after an hour at the latest. If that or a fetch() gets a 403 that isn't the app's own, reload the page, which says why.
