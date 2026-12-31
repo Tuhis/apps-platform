@@ -40,9 +40,12 @@ func TestAdminCommands(t *testing.T) {
 		"admin access-ask-all":                "GET /access-ask-all",
 		"admin access-close-all":              "POST /access-close-all",
 
-		"admin creator-links":      "GET /creator-links",
-		"admin creator-link-end 7": "POST /creator-link-end/7",
-		"admin creator-link-end":   "",
+		"admin creator-links":          "GET /creator-links",
+		"admin creator-link-end 7":     "POST /creator-link-end/7",
+		"admin creator-link-end":       "",
+		"admin creator-invites":        "GET /creator-invites",
+		"admin creator-invites anna 3": "POST /creator-invites/anna/3",
+		"admin creator-invites anna":   "",
 
 		"admin access":              "",
 		"admin access-compare give": "",

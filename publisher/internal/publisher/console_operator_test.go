@@ -111,7 +111,7 @@ func TestOperatorsPagesAnswerAnOperator(t *testing.T) {
 	e.openLink("todo")
 	e.openCreatorLink()
 	patterns := operatorPatterns(e)
-	if len(patterns) != 52 {
+	if len(patterns) != 54 {
 		t.Fatal(len(patterns), patterns)
 	}
 	for _, pattern := range patterns {
@@ -310,6 +310,7 @@ func TestEveryChangeIsRecordedAndTold(t *testing.T) {
 		{"/operator/apps/todo/limits", url.Values{"memory": {"700"}, "default": {"1"}}, "limits.changed", "default", "changed the limits of todo: default", func() bool { return memory("todo") == 0 }},
 		{"/operator/people/id-anna/limits", url.Values{"memory": {"3000"}}, "limits.changed", "id-anna: memory=3000", "changed the limits of anna (id-anna): memory=3000", func() bool { return e.worker.owners[e.number(anna)].MemoryMB == 3000 }},
 		{"/operator/people/id-anna/limits", url.Values{"default": {"1"}}, "limits.changed", "id-anna: default", "changed the limits of anna (id-anna): default", func() bool { return e.worker.owners[e.number(anna)].MemoryMB == 0 }},
+		{"/operator/people/id-anna/invites", url.Values{"invites": {" 3 "}}, invitesSet, "id-anna 3", "let anna (id-anna) invite 3 more to be creators, was 0", func() bool { return e.count(`SELECT invites FROM users WHERE id = 'id-anna'`) == 3 }},
 		{"/operator/apps/todo/stop", nil, "app.stopped", "", "stopped todo", func() bool { return e.worker.apps["todo"].stopped }},
 		{"/operator/apps/todo/release", nil, "app.released", "", "released todo", func() bool { return !e.worker.apps["todo"].stopped }},
 		{"/operator/people/id-dave/role", url.Values{"role": {"viewer"}}, "role.changed", "id-dave viewer", "made dave (id-dave) a viewer, was none", func() bool { return e.roles()["id-dave"] == access.Viewer }},

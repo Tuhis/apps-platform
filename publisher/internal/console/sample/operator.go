@@ -66,6 +66,13 @@ func init() {
 	add("operator-people-nobody-waits", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: text("One person.", "Nobody is waiting for a role.")}, People: []console.OperatorWho{alex}})
 	together := []console.OperatorLimit{{Name: "Memory", Value: "4096 MB", Own: true, Since: morning, Notes: []string{"They use 271 MB."}}, {Name: "Disk space", Value: "30720 MB", Notes: []string{"They use 700 MB."}}}
 	add("operator-person", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: robin, Limits: together, Apps: []console.OperatorApp{{Name: "pizza-poll", State: stopped, By: "", Use: "Memory 0 of 512 MB"}, {Name: "song-swap", State: live, By: "", Use: "Memory 210 of 1024 MB"}}})
+	inviter := robin
+	inviter.Invites = 3
+	add("operator-person-invites", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: inviter, Limits: together, By: &alex,
+		Invites: &console.OperatorInvites{Left: 3, Open: "1 link is open", Change: true, Came: []console.Phrase{{Name: "toni", Link: "/operator/people/toni"}, {Name: Awful, Link: "/operator/people/mika"}}}})
+	invited := toni
+	invited.Role, invited.InvitedBy = "Creator", "robin"
+	add("operator-people-invited", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: text("Two people.", "Nobody is waiting for a role.")}, People: []console.OperatorWho{inviter, invited}})
 	never.Role = "No role"
 	add("operator-person-never-here", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: never})
 
@@ -77,6 +84,19 @@ func init() {
 	roles.Choices = []console.OperatorChoice{{Value: "viewer", Name: "Viewer", Text: "Open apps", Chosen: true}, {Value: "creator", Name: "Creator", Text: "Also run code here", Chosen: false}, {Value: "none", Name: "Nothing", Text: "Sign in only", Chosen: false}}
 	roles.Facts = append([]console.OperatorFact{{Text: text("With nothing, they can’t download copies of their apps’ data and source either."), Mind: true}}, facts("It counts from the next request.", notified)...)
 	add("operator-role", &roles)
+
+	given := change("people", "/operator/people/robin")
+	given.Who, given.Heading, given.Button = &robin, []console.Phrase{{Text: "How many friends may"}, {Name: "robin", Text: " still invite?"}}, text("Save")
+	given.Lines = [][]console.Phrase{text("Each one can make an account and publish apps here.")}
+	given.Fields = []console.OperatorField{{Name: "invites", Label: "Invites left, 0 to 10", Now: "Now 3, and 1 has an open link", Value: "3"}}
+	given.Facts = append(facts("An invite is used up when someone joins, and not before."), console.OperatorFact{Text: text("Below 1, all their open links end."), Mind: true})
+	given.Facts = append(given.Facts, facts("They aren’t told, so tell them. They find it under Apps.", notified)...)
+	add("operator-invites", &given)
+	taken := roles
+	taken.Who = &invited
+	taken.Heading = []console.Phrase{{Text: "What may"}, {Name: "toni", Text: " do?"}}
+	taken.Lines = [][]console.Phrase{{{Name: "robin", Link: "/operator/people/robin", Text: " invited them, and can still invite 3. With another link, they could come back with a new account."}}}
+	add("operator-role-invited", &taken)
 
 	op := change("people", "/operator/people/sam")
 	op.Who, op.Heading, op.On, op.Danger, op.Button = &sam, []console.Phrase{{Text: "Make"}, {Name: "sam", Text: " an operator?"}}, "on", true, text("Make them an operator")

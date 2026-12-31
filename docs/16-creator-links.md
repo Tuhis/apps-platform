@@ -96,4 +96,5 @@ of D6, so that it holds for the commands, the pages and the release before alike
 - **Links that make operators.**
 - **Taking the account out of the group by itself.** The registrar's credential
   [can't do that](03-invite-links.md#the-registrar), on purpose.
-- **Links by creators for creators.**
+- **Links by creators for creators.** *2026-12-31: designed since, as
+  [R19](19-creators-invites.md), for as many people as an operator allows.*

@@ -242,6 +242,8 @@ The operator's commands run in the publisher's container:
 /publisher admin invite-end <app>         # ends an app's link
 /publisher admin creator-links            # the open links that make creators, and joins that aren't finished
 /publisher admin creator-link-end <link>  # ends one, by the number that creator-links shows
+/publisher admin creator-invites          # how many creators each creator may still invite, and did
+/publisher admin creator-invites <who> 3  # sets how many they may still invite, 0 to 10
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
@@ -460,6 +462,12 @@ People in the console, for one account or up to ten. Whoever joins through one c
 once. Their address is `/join/-/…`, and the key, the registrar and the pages are the same. One
 ends after 7 days, when it is used up, when an operator ends it, when its maker is no operator
 any more, and when someone who joined through it is made a viewer or gets `none`.
+
+**Creators can invite creators too** ([`docs/19`](docs/19-creators-invites.md)), as many as an
+operator allows: from 0, for everyone at first, to 10. An operator sets it on the person's page.
+The creator then finds "Invite a friend" on the Apps page, and makes links that work like those
+above, each for one person. An invite is used up when someone joins. Whoever stops being a
+creator loses their invites and open links, and whom they invited stays a creator.
 
 **What the operator does:**
 

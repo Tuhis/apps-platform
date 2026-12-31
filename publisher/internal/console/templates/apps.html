@@ -6,6 +6,7 @@
 {{range .Tiles}}<li>{{template "tile" .}}</li>
 {{end}}{{if .More}}<li><a class="more" href="/connect"><span class="ghost" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><b>One more</b><span>Ask your agent</span></a></li>{{end}}
 </ul>{{end}}
+{{with .Invites}}{{template "invites-row" .}}{{end}}
 {{with .Shared}}{{template "shared-with-you" .}}{{end}}
 {{if .Together}}<section class="section" id="together"><h2>All your apps together</h2>
 <div class="cards">{{range .Together}}{{template "shared" .}}{{end}}</div></section>{{end}}

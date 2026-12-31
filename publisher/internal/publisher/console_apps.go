@@ -26,8 +26,14 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 	if f.Follow, err = p.following(r.Context(), "/state", apps, shared); err != nil {
 		return err
 	}
+	var invites *console.InvitesRow
+	if !f.Viewer {
+		if invites, err = p.invitesRow(r.Context(), u); err != nil {
+			return err
+		}
+	}
 	if len(apps) == 0 && !f.Viewer {
-		pg := &console.Connect{Frame: f, Shared: p.section(shared, false)}
+		pg := &console.Connect{Frame: f, Shared: p.section(shared, false), Invites: invites}
 		if pg.Shared != nil && shared.away {
 			pg.Shared.Note = "The app server doesn’t answer right now. " + appsAwayToo
 		}
@@ -40,7 +46,7 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 			return err
 		}
 	}
-	pg := &console.Apps{Frame: f, More: !f.Viewer && len(apps) < maxApps, Shared: p.section(shared, len(apps) == 0)}
+	pg := &console.Apps{Frame: f, More: !f.Viewer && len(apps) < maxApps, Shared: p.section(shared, len(apps) == 0), Invites: invites}
 	if f.Viewer {
 		pg.Facts = []string{mayAsk, isSeen}
 	}

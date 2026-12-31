@@ -291,7 +291,7 @@ var roleTexts = map[access.Role]string{access.Creator: "Creator", access.Viewer:
 
 func whoIs(u person, now *access.Standing) console.OperatorWho {
 	return console.OperatorWho{Name: u.name, ID: u.id, Role: roleTexts[now.Roles[u.id]], Operator: now.Operators[u.id], First: u.firstSeen,
-		Apps: capital(counted(u.apps, "app", "apps")) + "."}
+		Apps: capital(counted(u.apps, "app", "apps")) + ".", Invites: u.invites, InvitedBy: u.invitedBy}
 }
 
 func (p *Publisher) operatorPeople(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -406,6 +406,14 @@ func (p *Publisher) operatorPerson(rw http.ResponseWriter, r *http.Request, u Us
 		}
 		for i := range all {
 			page.Apps = append(page.Apps, operatorRow(&all[i], ""))
+		}
+		if page.Invites, err = p.invitesCard(r.Context(), who); err != nil {
+			return err
+		}
+		if by, _, err := p.inviterOf(r.Context(), who.ID); err != nil {
+			return err
+		} else if by != nil {
+			page.By = &console.OperatorWho{ID: by.ID, Name: by.Name}
 		}
 	}
 	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: a person", "people"); err != nil {
@@ -749,6 +757,14 @@ func (p *Publisher) askRole(ctx context.Context, r *http.Request) (*console.Oper
 	}
 	page.Button = []console.Phrase{phrase("Give this role")}
 	if now == "Creator" {
+		if line, err := p.aboutInviter(ctx, who.ID); err != nil {
+			return nil, err
+		} else if line != nil {
+			page.Lines = append(page.Lines, line)
+		}
+		if who.Invites > 0 {
+			page.Facts = append(page.Facts, mind(phrase("As a viewer or with nothing, they also lose their invites, and their open links end. Whom they invited stays a creator.")))
+		}
 		page.Facts = append(page.Facts, mind(phrase("As a viewer they can’t change their apps any more, but still download copies. Their apps go on running until you stop them.")))
 	}
 	page.Facts = append(page.Facts, mind(phrase("With nothing, they can’t download copies of their apps’ data and source either.")),

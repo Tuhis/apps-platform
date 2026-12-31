@@ -18,6 +18,7 @@ not here. How things work today is in the main [`README.md`](../README.md).
 | [16-creator-links](16-creator-links.md) | R16: Operators invite creators |
 | [17-faster-builds](17-faster-builds.md) | R17: Faster builds |
 | [18-your-account](18-your-account.md) | R18: Your account |
+| [19-creators-invites](19-creators-invites.md) | R19: Creators invite creators |
 
 The first version was designed in the private repo.
 

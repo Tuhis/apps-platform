@@ -35,6 +35,7 @@ change on the private side".
 | R16 | [Operators invite creators](#r16--operators-invite-creators) | 🔧 built 2026-12-31, from [`docs/16`](docs/16-creator-links.md). Left: trying it in production |
 | R17 | [Faster builds](#r17--faster-builds) | 🔧 being built since 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md). FA1, a prepared Go image, is done. Open: OD1, a cache for each person, and whether to build FA2 |
 | R18 | [Your account](#r18--your-account) | 🔧 built 2026-12-31, from [`docs/18`](docs/18-your-account.md). Left: the login's settings, and trying it in production |
+| R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -43,13 +44,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R19 — Title
+## R20 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/19-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/20-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -465,3 +466,22 @@ look.
 **Status**: 🔧 both are built, 2026-12-31. A test goes the whole way in a real browser, with the
 real login and the same proxy as in production, from a one-time password to a passkey and a new
 password. Left: the login's settings on the private side, and the checks in production.
+
+## R19 — Creators invite creators
+
+**Goal**: a creator can invite a few friends to make apps here too, as many as an operator
+allows.
+
+**Why**: only operators can invite creators, so a creator has to ask one for each friend.
+
+**Design**: [`docs/19-creators-invites.md`](docs/19-creators-invites.md). An operator sets for
+each creator how many people they may still invite, ten at most. The creator makes links in the
+console, each for one friend, who becomes a creator at once. They work like
+[R16](#r16--operators-invite-creators)'s. An invite is used up only when someone joins, and
+whoever joins has none to hand out.
+
+**Order**: Needs R16. The private side doesn't have to change.
+
+**Acceptance**: [GI1](docs/19-creators-invites.md#chunks).
+
+**Status**: 🔧 `GI1` is built and its tests pass, 2026-12-31. Left: the check in production.

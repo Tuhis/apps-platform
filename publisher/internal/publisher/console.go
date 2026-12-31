@@ -118,6 +118,7 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 	})
 	p.sharingPages(handle)
 	p.invitePages(handle)
+	p.creatorInvitePages(handle)
 	p.joiningRoutes(mux)
 	if p.cfg.AccountClient != "" {
 		p.accountPages(needs)

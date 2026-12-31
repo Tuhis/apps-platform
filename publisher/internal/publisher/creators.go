@@ -43,6 +43,8 @@ type creatorLink struct {
 	number, key  string
 	maker        User // the operator
 	places, used int
+	byInvite     bool // of a creator, for one person: creator_invites.go
+	joined       bool // by someone, and not only held for them
 	made, until  time.Time
 }
 
@@ -53,7 +55,8 @@ func getCreatorLinks(ctx context.Context, q interface {
 	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 }, id int64) (all []creatorLink, err error) {
 	now := time.Now()
-	rows, err := q.QueryContext(ctx, `SELECT l.id, l.number, l.key, maker, users.name, places, made, until,
+	rows, err := q.QueryContext(ctx, `SELECT l.id, l.number, l.key, maker, users.name, places, made, until, by_invite,
+			EXISTS (SELECT 1 FROM creator_joins WHERE link = l.id AND state IN ('recorded', 'done', 'closed')),
 			(SELECT count(*) FROM creator_joins WHERE link = l.id AND (state IN ('recorded', 'done', 'closed') OR state = 'ordered' AND taken > $3))
 		FROM creator_links l JOIN users ON users.id = maker WHERE ended IS NULL AND until > $1 AND $2::bigint IN (0, l.id) ORDER BY l.id`,
 		now.Unix(), id, now.Add(-holdPlace).Unix())
@@ -64,7 +67,7 @@ func getCreatorLinks(ctx context.Context, q interface {
 	for rows.Next() {
 		var l creatorLink
 		var made, until int64
-		if err := rows.Scan(&l.id, &l.number, &l.key, &l.maker.ID, &l.maker.Name, &l.places, &made, &until, &l.used); err != nil {
+		if err := rows.Scan(&l.id, &l.number, &l.key, &l.maker.ID, &l.maker.Name, &l.places, &made, &until, &l.byInvite, &l.joined, &l.used); err != nil {
 			return nil, err
 		}
 		l.made, l.until = time.Unix(made, 0), time.Unix(until, 0)
@@ -89,7 +92,7 @@ func creatorLinkID(secret string) int64 {
 }
 
 // findCreatorLink returns errLink unless the link is open and whoever made it is
-// still an operator. It may have no place left.
+// still an operator, or a creator if it is from an invite. It may have no place left.
 func (p *Publisher) findCreatorLink(ctx context.Context, secret string) (inviteKey, *creatorLink, error) {
 	key, err := p.inviteKey()
 	if err != nil {
@@ -107,7 +110,11 @@ func (p *Publisher) findCreatorLink(ctx context.Context, secret string) (inviteK
 	if len(all) == 0 || all[0].key != key.id() || !sameSecret(secret, key.creatorSecret(&all[0])) {
 		return nil, nil, errLink
 	}
-	if ok, err := p.access.May(ctx, all[0].maker.ID, access.Operate); err != nil {
+	needs := access.Operate
+	if all[0].byInvite {
+		needs = access.Publish
+	}
+	if ok, err := p.access.May(ctx, all[0].maker.ID, needs); err != nil {
 		return nil, nil, errNoJoins // the access package logs why
 	} else if !ok {
 		return nil, nil, errLink
@@ -116,7 +123,7 @@ func (p *Publisher) findCreatorLink(ctx context.Context, secret string) (inviteK
 }
 
 // still returns errLink if the link has ended since it was found, which it also
-// has if its maker is no operator any more: see the trigger creator_links_end.
+// has if its maker isn't what they were any more: see the trigger creator_links_end.
 func (l *creatorLink) still(ctx context.Context, tx *sql.Tx, needsPlace bool) error {
 	all, err := getCreatorLinks(ctx, tx, l.id)
 	if err != nil {
@@ -124,6 +131,13 @@ func (l *creatorLink) still(ctx context.Context, tx *sql.Tx, needsPlace bool) er
 	}
 	if len(all) == 0 || needsPlace && !all[0].room() {
 		return errLink
+	}
+	if l.byInvite { // or an account would be made for nothing
+		if left, _, err := invitesOf(ctx, tx, l.maker.ID, ""); err != nil {
+			return err
+		} else if left == 0 {
+			return errLink
+		}
 	}
 	return nil
 }
@@ -180,8 +194,9 @@ func (p *Publisher) becomeCreator(ctx context.Context, l *creatorLink, u User, s
 		how, byRegistrar = "with a new account", true
 	}
 	message := fmt.Sprintf("%s became a creator through %s's link, %s. ID %s", u.Name, l.maker.Name, how, u.ID)
+	group := ""
 	if byRegistrar {
-		message += ". Take the account out of the group for such accounts in the login's administration: until then, the registrar's credential can take it over"
+		group = ". Take the account out of the group for such accounts in the login's administration: until then, the registrar's credential can take it over"
 	}
 	id := place
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
@@ -195,6 +210,13 @@ func (p *Publisher) becomeCreator(ctx context.Context, l *creatorLink, u User, s
 		}
 		if err := l.still(ctx, tx, place == 0); err != nil {
 			return err
+		}
+		if l.byInvite {
+			left, err := useInvite(ctx, tx, l)
+			if err != nil {
+				return err
+			}
+			message = fmt.Sprintf("%s became a creator through an invite of %s, who can invite %d more, %s. ID %s", u.Name, l.maker.Name, left, how, u.ID)
 		}
 		now := time.Now()
 		if place == 0 {
@@ -223,7 +245,7 @@ func (p *Publisher) becomeCreator(ctx context.Context, l *creatorLink, u User, s
 			u.ID, now.Unix(), role, id); err != nil {
 			return err
 		}
-		return p.audit(ctx, tx, u, "", creatorJoined, l.name()+", "+how, message)
+		return p.audit(ctx, tx, u, "", creatorJoined, l.name()+", "+how, message+group)
 	}); err != nil {
 		return joinError(err)
 	}
@@ -326,15 +348,20 @@ func (p *Publisher) makeCreatorLink(ctx context.Context, u User, places int) err
 		if err := maxCreatorLinks.allow(ctx, tx, u); err != nil {
 			return err
 		}
-		now := time.Now()
-		var id int64
-		if err := tx.QueryRowContext(ctx, `INSERT INTO creator_links (number, key, maker, places, made, until) VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-			rand.Text(), key.id(), u.ID, places, now.Unix(), now.AddDate(0, 0, creatorLinkDays).Unix()).Scan(&id); err != nil {
+		id, err := addCreatorLink(ctx, tx, key, u, places, false)
+		if err != nil {
 			return err
 		}
 		return p.audit(ctx, tx, u, "", creatorLinkMade, fmt.Sprintf("%s for %d", creatorLinkName(id), places),
 			news(u, "made a link for %s. It is creator link %d", counted(places, "creator", "creators"), id))
 	}))
+}
+
+func addCreatorLink(ctx context.Context, tx *sql.Tx, key inviteKey, maker User, places int, byInvite bool) (id int64, err error) {
+	now := time.Now()
+	err = tx.QueryRowContext(ctx, `INSERT INTO creator_links (number, key, maker, places, made, until, by_invite) VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+		rand.Text(), key.id(), maker.ID, places, now.Unix(), now.AddDate(0, 0, creatorLinkDays).Unix(), byInvite).Scan(&id)
+	return id, err
 }
 
 // endCreatorLink is for every operator, whoever made the link. It also works while
@@ -355,11 +382,11 @@ func (p *Publisher) endCreatorLink(ctx context.Context, by User, link string) er
 
 var errNoSuchLink = refuse("there is no such link, or it has ended already")
 
-// joinedByOpenLink says whether someone became a creator through a link that is
-// still open. It ends with their role.
+// joinedByOpenLink says whether someone became a creator through an operator's link
+// that is still open. It ends with their role.
 func (p *Publisher) joinedByOpenLink(ctx context.Context, user string) (open bool, err error) {
 	err = p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM creator_joins JOIN creator_links l ON l.id = link
-		WHERE user_id = $1 AND ended IS NULL AND until > $2)`, user, time.Now().Unix()).Scan(&open)
+		WHERE user_id = $1 AND NOT by_invite AND ended IS NULL AND until > $2)`, user, time.Now().Unix()).Scan(&open)
 	return open, err
 }
 
@@ -374,11 +401,14 @@ func (p *Publisher) adminCreatorLinks(ctx context.Context, rw http.ResponseWrite
 		return err
 	}
 	w := tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(w, "LINK\tOPERATOR\tID\tMADE\tUNTIL\tUSED")
+	fmt.Fprintln(w, "LINK\tMADE BY\tID\tMADE\tUNTIL\tUSED")
 	for _, l := range links {
 		note := ""
+		if l.byInvite {
+			note = " (from an invite)"
+		}
 		if key != nil && l.key != key.id() {
-			note = " (of another key, so it lets nobody in)"
+			note += " (of another key, so it lets nobody in)"
 		}
 		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%d of %d%s\n", l.id, l.maker.Name, l.maker.ID, l.made.UTC().Format(time.DateOnly), l.until.UTC().Format(timeFormat), l.used, l.places, note)
 	}
@@ -406,9 +436,18 @@ func (p *Publisher) operatorCreatorLinks(rw http.ResponseWriter, r *http.Request
 	if off {
 		page.Say = console.Say{Level: "warn", Text: []console.Phrase{phrase("Invite links are switched off.")}, Help: []string{"There is no key for them that works, so nobody can join, and links that were open let nobody in."}}
 	}
+	var out int
+	if err := p.db.QueryRowContext(r.Context(), `SELECT coalesce(sum(invites), 0) FROM users`).Scan(&out); err != nil {
+		return err
+	} else if out > 0 {
+		page.Say.Help = append(page.Say.Help, "Creators can invite "+counted(out, "more person", "more people")+" by themselves. You set how many on each one’s page.")
+	}
 	for _, l := range links {
 		one := console.OperatorCreatorLink{ID: l.id, By: console.OperatorWho{ID: l.maker.ID, Name: l.maker.Name}, Until: l.until,
 			Used: fmt.Sprintf("%d of %d used", l.used, l.places)}
+		if l.byInvite {
+			one.Used += ", from a creator’s invite"
+		}
 		switch {
 		case off:
 		case l.key != key.id():

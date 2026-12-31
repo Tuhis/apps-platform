@@ -1,0 +1,26 @@
+{{define "invites-row"}}<section class="section"><div class="card"><ul class="rows"><li><span>{{.Title}}<small>{{.Text}}</small></span><a class="link" href="/invites" aria-label="{{if eq .Do "See"}}See your invites{{else}}Invite a friend{{end}}">{{.Do}}</a></li></ul></div></section>{{end}}
+
+{{define "invites"}}{{template "top" .}}
+<div class="ask">
+{{if .Off}}<section class="say warn"><h1>Invite links are switched off.</h1><p>Nobody can join right now. Your invites aren’t lost.</p></section>
+{{else if .Free}}<section class="say"><h1>You can invite {{.Free}} {{if .Links}}more {{end}}{{if eq .Free 1}}friend{{else}}friends{{end}}.</h1><p>With an invite link, a friend can make an account and publish apps here.</p></section>
+<form method="post" action="/invites"><button class="button{{if .Links}} quiet{{end}}">Make an invite link</button></form>
+{{else if .Links}}<section class="say"><h1>{{if eq (len .Links) 1}}Your last invite is waiting.{{else}}All your invites are waiting.{{end}}</h1><p>End a link to use its invite for someone else.</p></section>
+{{else}}<section class="say"><h1>You have no invites{{if .Joined}} left{{end}}.</h1><p>With one, a friend can publish apps here too. An operator can give you {{if .Joined}}more{{else}}some{{end}}.</p></section>{{end}}
+{{if .Links}}<section class="section"><h2>Waiting for a friend</h2><div class="cards">{{range .Links}}<section class="card share"><h3>Invite link</h3><p>For one person, until {{template "time" .Until}}.{{if .Joining}} Someone is joining with it now.{{end}}</p>
+{{template "copy" .URL}}<a class="link" href="/invites/{{.ID}}/end" aria-label="End the link, invite link {{.ID}}">End the link</a></section>{{end}}</div></section>{{end}}
+{{if .Joined}}<section class="section"><h2>Joined with your invite</h2><div class="card"><ul class="entries">{{range .Joined}}<li>{{template "face" .Face}}<div><b>{{template "name" .Name}}</b><small>{{template "time" .At}}</small></div></li>{{end}}</ul></div></section>{{end}}
+{{if or .Free .Links}}<ul class="facts"><li>Send each link to one person you know. It works for whoever uses it first.</li>
+<li>An invite is used up only when someone joins. If a link ends unused, you have the invite back.</li>
+<li>The operator hears of everyone who joins, and that you invited them.</li></ul>{{end}}
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "invite-end"}}{{template "top" .}}
+<div class="ask">
+<section class="say"><h1>End this invite link?</h1><p>If you have sent it to someone, it won’t work for them any more.</p></section>
+<form class="card" method="post" action="/invites/{{.ID}}/end"><button class="button">End the link</button></form>
+<p class="cancel"><a class="link" href="/invites">Keep it</a></p>
+<ul class="facts"><li>You have the invite back, and can make a new link.</li></ul>
+</div>
+{{template "bottom" .}}{{end}}
