@@ -106,8 +106,8 @@
       checks.${system} = {
         system = apps.config.system.build.toplevel;
         isolation = test "isolation" ./tests/isolation.nix;
-        secrets = test "secrets" ./tests/secrets.nix;
       }
+      // tests ./tests/secrets.nix
       // tests ./tests/worker.nix
       // tests ./tests/limits.nix
       // tests ./tests/network-limits.nix;

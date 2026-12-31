@@ -1,0 +1,75 @@
+# Keeps the store that .github/actions/nix mounts for the VM's tests, in GitHub's
+# cache. Without it they pass too, but each starts about half a minute later.
+#
+# Only for main: what another branch saves, only that branch sees. The key says
+# which files decide what is in it, and must be the one in the action. GitHub
+# deletes what nobody has read for a week, so this looks each day.
+name: store
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *"
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/store.yml
+      - nixos/flake.lock
+      - nixos/packages.nix
+      - nixos/tests/docker-disk.nix
+      - nixos/modules/disks.nix
+      - publisher/go.sum
+
+permissions:
+  contents: read
+
+concurrency:
+  group: store-${{ github.ref }}
+
+jobs:
+  store:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - id: key
+        env:
+          LOCK: ${{ hashFiles('nixos/flake.lock') }}
+          REST: ${{ hashFiles('.github/workflows/store.yml', 'nixos/packages.nix', 'nixos/tests/docker-disk.nix', 'nixos/modules/disks.nix', 'publisher/go.sum') }}
+        run: echo "key=nix-store-$LOCK-$REST" >> "$GITHUB_OUTPUT"
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        id: there
+        with:
+          path: /tmp/nix-store
+          key: ${{ steps.key.outputs.key }}
+          lookup-only: true
+      - if: steps.there.outputs.cache-hit != 'true'
+        uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
+        with:
+          enable_kvm: true
+      # The tests' drivers, which are all of a test but its run.
+      - name: Build
+        if: steps.there.outputs.cache-hit != 'true'
+        working-directory: nixos
+        env:
+          GC_INITIAL_HEAP_SIZE: 4G
+        run: |
+          checks=$(nix eval --no-update-lock-file --raw .#checks.x86_64-linux \
+            --apply 'c: toString (map (n: ".#checks.x86_64-linux.${n}.driver") (builtins.filter (n: n != "system") (builtins.attrNames c)))')
+          # shellcheck disable=SC2086
+          nix build -L --no-link --no-update-lock-file $checks .#quickSystem
+      - name: Pack
+        if: steps.there.outputs.cache-hit != 'true'
+        run: |
+          mkdir /tmp/nix-store
+          readlink -f "$(command -v nix)" > /tmp/nix-store/nix
+          sudo "$(command -v nix-store)" --dump-db > /tmp/nix-store/registration
+          sudo mksquashfs /nix/store /tmp/nix-store/store.squashfs -comp zstd -Xcompression-level 6 -no-progress -wildcards -e .links
+          ls -l /tmp/nix-store
+      - if: steps.there.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/nix-store
+          key: ${{ steps.key.outputs.key }}

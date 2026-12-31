@@ -133,7 +133,12 @@ let
           raise Exception(f"{app} still has connections: {last}")
 
       def leave():
+          """Ends the visits. Caddy forgets each one a little later."""
           quieten()
+          vm.wait_until_succeeds(
+              "curl -sf -m 20 --unix-socket /run/apps-caddy/admin.sock http://127.0.0.1/reverse_proxy/upstreams | jq -e 'length > 0 and all(.num_requests == 0)'",
+              timeout=60,
+          )
           back("loud")
 
       def stay(n, kind="plain", app="loud"):
@@ -157,16 +162,19 @@ in
     { visited, worker }:
     ''
       with case("an app sends, receives and answers at its speed"):
+          # Not shorter: over 4 seconds TCP gets 12 to 13.7 MB/s, over 30 it is 12.8.
           for what, counter in [("take", "taken"), ("give", "given")]:
               transfer(what)
               before, begin = peer()[counter], time.monotonic()
-              time.sleep(8)
+              time.sleep(16)
               speed = (peer()[counter] - before) / (time.monotonic() - begin) / 1e6
               quieten()
               print(f"RESULT the peer {what}s {speed:.1f} MB/s")
               assert 4 < speed < 14, speed
-          speed = float(ask("loud", "/big?mb=80", "-o /dev/null -w '%{speed_download}'")) / 1e6
-          print(f"RESULT a visitor gets {speed:.1f} MB/s")
+          # Eight at once: a single one may get far less than the limit, which drops packets.
+          many = "seq 8 | xargs -P 8 -I{} curl -s -m 16 -o /dev/null -w '%{size_download}\\n' -H 'Host: loud.apps.tuhis.fi' 'http://${visited}/big?mb=200'"
+          speed = sum(int(n) for n in client.succeed(many + " || true", timeout=60).split()) / 16 / 1e6
+          print(f"RESULT visitors get {speed:.1f} MB/s")
           assert 4 < speed < 15, speed
 
       # The uplink is finite and has a queue, as a real one.
@@ -328,7 +336,6 @@ in
               assert "ok" in ask("quiet", "/")
               print(f"RESULT five apps' headers held: Caddy has {caddy('MemoryCurrent') >> 20} MB, its peak is {caddy('MemoryPeak') >> 20} of {caddy('MemoryMax') >> 20} MB")
               leave()
-              time.sleep(2)  # the other four have no request left either
           assert caddy("MainPID") == pid
           assert caddy("MemoryPeak") < caddy("MemoryMax")
           for app in five[1:]:

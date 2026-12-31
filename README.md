@@ -113,7 +113,7 @@ apps-check-key <public key>           # in the VM: whether what is sealed for th
 go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker-deploys   # publishes apps in a booted VM
 cd nixos && nix build -L .#checks.x86_64-linux.limits-cpu       # runs a quiet app beside busy ones
-cd nixos && nix build -L .#checks.x86_64-linux.secrets          # the publisher and the worker together: secrets outlive the VM's disks
+cd nixos && nix build -L .#checks.x86_64-linux.secrets-loss     # the publisher and the worker together: secrets outlive the VM's disks
 cd nixos && nix flake show                                      # lists the others: worker-*, limits-* and network-*
 ```
 

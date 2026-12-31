@@ -187,6 +187,7 @@ in
     ''
       import contextlib, json, shlex, time, traceback
 
+      ${(import ./docker-disk.nix { inherit pkgs lib; }).use}
       start_all()
       client.wait_for_open_port(80, timeout=120)
       vm.wait_for_unit("apps-worker.service", timeout=300)
