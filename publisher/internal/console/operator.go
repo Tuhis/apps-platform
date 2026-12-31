@@ -1,21 +1,19 @@
 package console
 
 import (
+	"cmp"
 	"strings"
 	"unicode"
 )
 
 // The operator's pages (docs/04-new-console.md, "The operator's pages"). They
-// show the most text from others and can do the most, so they load no script
-// (D18). They have no field for a secret's name, a log or a link to data (D20).
+// show the most text from others and can do the most. They have no field for a secret's name, a log or a link to data (D20).
 
 // OperatorFrame is around each of them.
 type OperatorFrame struct {
 	Frame
 	Tab string // "apps", "people", "repairs", "alarms" or "notes"
 }
-
-func (*OperatorFrame) Scripts() bool { return false }
 
 // OperatorApp is a row about an app.
 type OperatorApp struct {
@@ -79,13 +77,16 @@ type OperatorWho struct {
 }
 
 // Initial is for the round picture.
-func (w OperatorWho) Initial() string {
-	for _, r := range w.Name {
+func (w OperatorWho) Initial() string { return cmp.Or(initial(w.Name), "·") }
+
+// initial is the first letter or digit of a name, or empty.
+func initial(name string) string {
+	for _, r := range name {
 		if unicode.IsLetter(r) || unicode.IsDigit(r) {
 			return strings.ToUpper(string(r))
 		}
 	}
-	return "·"
+	return ""
 }
 
 // Tint is one of five colours.

@@ -384,8 +384,8 @@ The Apps page also lists the apps of others that one can open
 about, and OpenFGA answers for each as it does for the access check.
 
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one
-types a secret don't load it, and neither do refusals, the operator's pages and those of an
-invite link, except `/joining`.
+types a secret don't load it, and neither do refusals and those of an invite link, except
+`/joining`.
 
 ```bash
 cd publisher/browser

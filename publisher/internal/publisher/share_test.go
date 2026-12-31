@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
 func (e *env) sharingForm(who as, app string, form ...string) (int, string) {
@@ -65,7 +66,9 @@ func TestANewAppIsItsAuthorsOnly(t *testing.T) {
 
 // canAdd is how the page offers someone whose full name isn't known.
 func canAdd(id, name string) string {
-	return `<label><input type="radio" name="who" value="` + id + `" required><span><bdi class="name">` + name + `</bdi></span></label>`
+	g := console.Guest{ID: id, Name: name}
+	face := fmt.Sprintf(`<span class="face tint%d" aria-hidden="true">%s</span>`, g.Tint(), g.Initial())
+	return `<button name="who" value="` + id + `">` + face + `<span><bdi class="name">` + name + `</bdi></span><span class="go">Add</span></button>`
 }
 
 func TestSharingInTheConsole(t *testing.T) {
@@ -717,8 +720,8 @@ func TestGuestsAreShownByTheirFullName(t *testing.T) {
 	found := func(find string) string { return e.page(page + "?find=" + url.QueryEscape(find)) }
 	text = found("mak bo")
 	wantText(t, text, `<bdi class="name">Päivi <mark>Mäk</mark>inen</bdi> (<bdi class="name"><mark>bo</mark>b</bdi>)`, `value="mak bo"`, "1 person matches.",
-		`<label hidden><input type="radio" name="who" value="id-carl"`, `<label hidden><input type="radio" name="who" value="id-erin"`)
-	wantText(t, found(`"><script>`), "Nobody matches.", "<fieldset hidden>", `value="&#34;&gt;&lt;script&gt;"`)
+		`<button name="who" value="id-carl" hidden>`, `<button name="who" value="id-erin" hidden>`)
+	wantText(t, found(`"><script>`), "Nobody matches.", `<div class="people" hidden>`, `value="&#34;&gt;&lt;script&gt;"`)
 	if text := found(strings.Repeat("x", 500)); strings.Contains(text, "xxx") || strings.Contains(text, "Nobody matches") {
 		t.Fatal(text)
 	}
