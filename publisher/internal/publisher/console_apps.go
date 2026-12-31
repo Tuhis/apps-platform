@@ -12,9 +12,9 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
-// The new console's list of apps, and Your agent.
+// The list of apps, and Your agent.
 
-func (p *Publisher) newApps(rw http.ResponseWriter, r *http.Request, u User) error {
+func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) error {
 	f, err := p.frame(r.Context(), u, "Your apps", "apps")
 	if err != nil {
 		return err
@@ -58,7 +58,7 @@ func (p *Publisher) newApps(rw http.ResponseWriter, r *http.Request, u User) err
 	return nil
 }
 
-func (p *Publisher) newConnect(rw http.ResponseWriter, r *http.Request, u User) error {
+func (p *Publisher) connectPage(rw http.ResponseWriter, r *http.Request, u User) error {
 	f, err := p.frame(r.Context(), u, "Your agent", "agent")
 	if err != nil {
 		return err

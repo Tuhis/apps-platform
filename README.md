@@ -281,13 +281,9 @@ harmless program in the VM that must raise an alarm.
 | `apps_alarm_stream_last_heartbeat_timestamp_seconds` | When the stream last gave a sign of life. It should every 5 seconds. From the leader only |
 | `apps_alarm_last_drill_timestamp_seconds` | When a drill last raised its alarm, or 0 |
 
-### The new console
+### The console
 
-It replaces the one from before ([docs/04](docs/04-new-console.md)), whose pages stay for a
-while as the way back. `NEW_CONSOLE` says who gets it: IDs of logins with commas between, or
-`everyone`. Without it nobody does.
-
-Its pages are in `internal/console`, which knows neither the database nor the worker. Each
+Designed in [docs/04](docs/04-new-console.md). Its pages are in `internal/console`, which knows neither the database nor the worker. Each
 is a struct with a template, and has samples with invented data in
 `internal/console/sample`. The gallery shows them, without anything else running:
 

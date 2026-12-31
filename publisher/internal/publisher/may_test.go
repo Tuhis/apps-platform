@@ -133,9 +133,8 @@ func TestOnlyCreatorsUseMCP(t *testing.T) {
 
 func justEnforced(t *testing.T) *env { e, _ := enforced(t); return e }
 
-func TestConsoleByRole(t *testing.T) { eachConsoleWith(t, justEnforced, testConsoleByRole) }
-
-func testConsoleByRole(t *testing.T, e *env) {
+func TestConsoleByRole(t *testing.T) {
+	e := justEnforced(t)
 	e.role(bob, access.Creator)
 	e.role(dave, access.Creator)
 	apps := map[as]string{anna: "annas", bob: "bobs", dave: "daves"}
@@ -214,10 +213,7 @@ func testConsoleByRole(t *testing.T, e *env) {
 
 // Use, limits and events go with the app: a viewer still sees those of their own.
 func TestUseInTheConsoleByRole(t *testing.T) {
-	eachConsoleWith(t, justEnforced, testUseInTheConsoleByRole)
-}
-
-func testUseInTheConsoleByRole(t *testing.T, e *env) {
+	e := justEnforced(t)
 	e.role(bob, access.Creator)
 	e.role(dave, access.Creator)
 	apps := map[as]string{anna: "annas", bob: "bobs", dave: "daves"}
@@ -232,11 +228,8 @@ func testUseInTheConsoleByRole(t *testing.T, e *env) {
 	e.measured()
 	e.role(bob, access.Viewer)
 	e.role(dave, access.None)
-	list, memory := []string{"31 of 512 MB", "Hit a limit in the last day: memory", "All your apps together"}, "31 of 512 MB"
-	if e.p.cfg.NewConsole != "" {
-		list = []string{"31 MB", "ran out of memory in the last day", "All your apps together"}
-		memory = "<b>31</b> <small>of 512 MB"
-	}
+	list := []string{"31 MB", "ran out of memory in the last day", "All your apps together"}
+	memory := "<b>31</b> <small>of 512 MB"
 	for path, shows := range map[string][]string{
 		"/":                 list,
 		"/apps/APP":         {memory, "Ran out of memory (512 MB)", "<figure", "Over time"},
@@ -392,16 +385,13 @@ func TestFailuresOfOpenFGARefuse(t *testing.T) {
 		if took := time.Since(start); took > 9*time.Second {
 			t.Fatalf("%s took %v for three", how, took)
 		}
-		for _, setting := range []string{"", "everyone"} {
-			e.p.cfg.NewConsole = setting
-			for _, page := range []string{"/", "/apps/todo", "/apps/todo/secrets/KEY"} {
-				start := time.Now()
-				if status, text := e.browse(anna, "GET", page, nil, nil); status != 503 || !strings.Contains(strings.ReplaceAll(text, "&#39;", "'"), "Access can't be checked right now") {
-					t.Fatalf("%s: %s: %d %s", how, page, status, text)
-				}
-				if took := time.Since(start); took > 3*time.Second {
-					t.Fatalf("%s took %v, new console: %q", how, took, setting)
-				}
+		for _, page := range []string{"/", "/apps/todo", "/apps/todo/secrets/KEY"} {
+			start := time.Now()
+			if status, text := e.browse(anna, "GET", page, nil, nil); status != 503 || !strings.Contains(strings.ReplaceAll(text, "&#39;", "'"), "Access can't be checked right now") {
+				t.Fatalf("%s: %s: %d %s", how, page, status, text)
+			}
+			if took := time.Since(start); took > 3*time.Second {
+				t.Fatalf("%s took %v", how, took)
 			}
 		}
 		if status, _ := e.request("PUT", path, token, nil); status != 503 {

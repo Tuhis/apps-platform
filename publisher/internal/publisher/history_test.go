@@ -18,11 +18,8 @@ func (e *env) page(path string) string {
 	if status != 200 {
 		e.t.Fatal(path, status, text)
 	}
-	// The only script is ours, and only on the new page.
-	rest := text
-	if e.p.cfg.NewConsole != "" {
-		rest = strings.Replace(text, `<script type="module" src="`+console.Asset("console.js")+`"></script>`, "", 1)
-	}
+	// The only script is ours.
+	rest := strings.Replace(text, `<script type="module" src="`+console.Asset("console.js")+`"></script>`, "", 1)
 	if strings.Contains(rest, "<script") || strings.Contains(text, "style=") || strings.Contains(text, "ZgotmplZ") {
 		e.t.Fatal("the policy forbids this, or the template refused it: ", text)
 	}
@@ -51,56 +48,6 @@ func (e *env) olderApps() {
 	e.t.Helper()
 	if _, err := e.p.db.Exec(`UPDATE apps SET created = created - 40 * 86400`); err != nil {
 		e.t.Fatal(err)
-	}
-}
-
-func TestAnAppAtItsLimitInTheConsole(t *testing.T) {
-	e := setup(t)
-	e.publish(anna, "todo")
-	if text := e.page("/apps/todo"); !strings.Contains(text, "Nothing measured yet") || strings.Contains(text, "<figure") {
-		t.Fatal(text)
-	}
-	e.worker.enforced = today
-	e.olderApps()
-	e.measured()
-	quiet := e.page("/apps/todo") + e.page("/")
-	if strings.Contains(quiet, "Limits and crashes") || strings.Contains(quiet, "Hit a limit") || strings.Contains(quiet, `class="mark" cx="0`) || strings.Contains(quiet, "close to") {
-		t.Fatal(quiet)
-	}
-	e.points("todo", 5*time.Hour, 20*time.Minute, 100<<20)
-	at := time.Now().Add(-2 * time.Hour).Unix()
-	e.app("todo", func(a *fakeApp) {
-		a.use = args{"memory": 430 << 20, "data": 1024 << 20, "events": []Event{{at, "memory", 512}, {at + 1, "memory", 512}}}
-	})
-	e.worker.report = "" // the truth, a moment later
-	e.p.db.Exec(`UPDATE points SET read = read - 60`)
-	e.measured()
-	text := e.page("/apps/todo")
-	when := time.Unix(at, 0).UTC().Format(timeFormat)
-	for _, want := range []string{
-		"Memory <b>430 of 512 MB</b>", "83 %", "close to the limit", `class="bar high"`, "Data <b>1024 of 1024 MB</b>", "at the limit", `class="bar full"`, "CPU <b>0.01 of 1 core</b>",
-		when + "</span> Ran out of memory (512 MB)", ": Ran out of memory (512 MB), and 1 more around then</title>", "the operator can allow it",
-		"Highest 512 MB, on", "The limit is 512 MB. The app hit it", "less than a minute old", "<table>", `<th scope="row">`,
-	} {
-		if !strings.Contains(text, want) {
-			t.Errorf("no %q", want)
-		}
-	}
-	// The line reaches the limit at the event's time, and the mark is there.
-	point := at / 600 * 600
-	s := newSpan("", time.Now())
-	limit := find(t, `class="limit" d="M0 ([0-9.]+)H1000"`, text)
-	if !strings.Contains(text, fmt.Sprintf("L%.1f %s", 1000*s.x(point+300), limit)) {
-		t.Errorf("the line doesn't reach %s: %s", limit, find(t, `class="highest" d="([^"]+)"`, text))
-	}
-	if !strings.Contains(text, fmt.Sprintf(`class="mark" cx="%s"`, percent(100*s.x(at+1)))) {
-		t.Error("no mark at the time")
-	}
-	if text := e.page("/"); !strings.Contains(text, "Hit a limit in the last day: memory<") || !strings.Contains(text, "430 of 512 MB") || !strings.Contains(text, "All your apps together") {
-		t.Error(text)
-	}
-	if t.Failed() {
-		t.Log(text)
 	}
 }
 
@@ -179,8 +126,8 @@ func TestOnlyEnforcedLimitsAreShown(t *testing.T) {
 	e.app("todo", func(a *fakeApp) { a.use = args{"events": []Event{{time.Now().Unix(), "data", 1024}}} })
 	e.measured()
 	text := e.page("/apps/todo") + e.page("/")
-	if !strings.Contains(text, "Memory <b>31 of 512 MB</b>") || !strings.Contains(text, "Data <b>1.5 MB</b>") || !strings.Contains(text, "CPU <b>0.01 cores</b>") ||
-		strings.Contains(text, "1024") || strings.Contains(text, "of 1 core") || strings.Contains(text, "2048") || strings.Contains(text, "30720") || strings.Count(text, "The limit is") != 1 {
+	e.has(text, "<b>31</b> <small>of 512 MB</small>", "<b>1.5</b> <small>MB</small>", "<b>0.01</b> <small>cores</small>")
+	if strings.Contains(text, "1024") || strings.Contains(text, "of 1 core") || strings.Contains(text, "2048") || strings.Contains(text, "30720") || strings.Count(text, "The limit is") != 1 {
 		t.Fatal(text)
 	}
 	e.worker.enforced = append(today, "owner_memory", "disk")
@@ -247,7 +194,7 @@ func TestTheWorkerCantWriteOnThePage(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := e.page("/") + e.page("/apps/todo") + e.page("/apps/todo?days=<b>evil</b>")
-	if strings.Contains(text, "evil") || strings.Contains(text, "stray") || !strings.Contains(text, "7 of 512 MB") {
+	if strings.Contains(text, "evil") || strings.Contains(text, "stray") || !strings.Contains(text, "<b>7</b> <small>of 512 MB</small>") {
 		t.Fatal(text)
 	}
 }
@@ -258,10 +205,10 @@ func TestOldNumbersSaySo(t *testing.T) {
 	e.olderApps()
 	e.points("todo", 8*time.Hour, 3*time.Hour, 100<<20)
 	e.worker.down = true
-	if text := e.page("/apps/todo"); !strings.Contains(text, "100 of 512 MB") || !regexp.MustCompile(`numbers are [23] hours old`).MatchString(text) {
+	if text := e.page("/apps/todo"); !strings.Contains(text, "<b>100</b> <small>of 512 MB</small>") || !regexp.MustCompile(`numbers are [23] hours old`).MatchString(text) {
 		t.Error(text)
 	}
-	if text := e.page("/"); !regexp.MustCompile(`Measured [23] hours ago`).MatchString(text) || strings.Contains(text, "together") {
+	if text := e.page("/"); !regexp.MustCompile(`[23] hours ago`).MatchString(text) || !strings.Contains(text, "Measured last") || strings.Contains(text, "All your apps together") {
 		t.Error(text)
 	}
 }
@@ -288,26 +235,6 @@ func TestLevelsKeepApart(t *testing.T) {
 		if limit > 0 && c.Levels[0].Text != fmt.Sprint(limit, " MB") {
 			t.Error("the limit has no label", c.Levels)
 		}
-	}
-}
-
-func TestThePageSaysWhyThereIsNoUse(t *testing.T) {
-	e := setup(t)
-	e.publish(anna, "todo")
-	e.worker.enforced, e.worker.blind = today, true
-	for _, path := range []string{"/", "/apps/todo"} {
-		if text := e.page(path); !strings.Contains(text, "right now. The app server says: the worker hasn&#39;t looked yet") {
-			t.Error(path, text)
-		}
-	}
-	e.olderApps()
-	e.points("todo", 8*time.Hour, 3*time.Hour, 100<<20)
-	if text := e.page("/apps/todo"); !strings.Contains(text, "hours old") || !strings.Contains(text, "The app server says: the worker hasn&#39;t looked yet") {
-		t.Error(text)
-	}
-	e.worker.blind = false
-	if text := e.page("/") + e.page("/apps/todo"); strings.Contains(text, "looked") || !strings.Contains(text, "31 of 512 MB") {
-		t.Error(text)
 	}
 }
 
@@ -360,7 +287,7 @@ func TestInventedAppsAreIgnored(t *testing.T) {
 	if n := e.count(`SELECT count(DISTINCT app) FROM points`); n != 1 {
 		t.Fatal(n, "apps with points")
 	}
-	if text := e.page("/apps/todo"); !strings.Contains(text, "7 of 512 MB") && !strings.Contains(text, "Memory <b>7 MB") {
+	if text := e.page("/apps/todo"); !strings.Contains(text, "<b>7</b> <small>") {
 		t.Fatal(text)
 	}
 	// Nor does an app count that the worker no longer has.

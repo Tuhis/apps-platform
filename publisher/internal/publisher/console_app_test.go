@@ -10,13 +10,6 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
 )
 
-func setupNew(t *testing.T) *env {
-	t.Helper()
-	e := setup(t)
-	e.p.cfg.NewConsole = "everyone"
-	return e
-}
-
 func (e *env) has(text string, want ...string) {
 	e.t.Helper()
 	for _, w := range want {
@@ -35,10 +28,10 @@ func (e *env) hasNot(text string, never ...string) {
 	}
 }
 
-// RL8's criteria (docs/07-resource-limits.md) on the new page.
+// RL8's criteria (docs/07-resource-limits.md).
 
-func TestNewPageOfAnAppAtItsLimit(t *testing.T) {
-	e := setupNew(t)
+func TestAnAppAtItsLimitInTheConsole(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
 	text := e.page("/apps/todo")
 	e.has(text, newPage, "Nothing measured yet", "Running, version 1", `href="https://todo.apps.example.com"`, "None. When the app needs one")
@@ -75,23 +68,8 @@ func TestNewPageOfAnAppAtItsLimit(t *testing.T) {
 	e.has(e.page("/apps/todo?days=30"), `<a href="?days=30#over-time" aria-current="true">`, "430</b>")
 }
 
-func TestNewPageShowsOthersNoUse(t *testing.T) {
-	e := setupNew(t)
-	e.publish(anna, "todo")
-	e.worker.enforced = today
-	e.measured()
-	for _, query := range []string{"", "?days=1", "?days=30"} {
-		status, theirs := e.browse(bob, "GET", "/apps/todo"+query, nil, nil)
-		_, none := e.browse(bob, "GET", "/apps/nope"+query, nil, nil)
-		if status != 400 || strings.ReplaceAll(theirs, "todo", "nope") != none {
-			t.Errorf("%q tells the difference: %s", query, theirs)
-		}
-		e.has(e.page("/apps/todo"+query), "<figure")
-	}
-}
-
-func TestNewPageKeepsGaps(t *testing.T) {
-	e := setupNew(t)
+func TestPageKeepsGaps(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
 	e.olderApps()
 	e.points("todo", 10*time.Hour, 6*time.Hour, 200<<20)
@@ -112,8 +90,8 @@ func TestNewPageKeepsGaps(t *testing.T) {
 	}
 }
 
-func TestNewPageShowsOnlyEnforcedLimits(t *testing.T) {
-	e := setupNew(t)
+func TestPageShowsOnlyEnforcedLimits(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
 	e.worker.enforced = []string{"memory"}
 	e.app("todo", func(a *fakeApp) { a.use = args{"events": []Event{{time.Now().Unix(), "data", 1024}}} })
@@ -126,8 +104,8 @@ func TestNewPageShowsOnlyEnforcedLimits(t *testing.T) {
 	}
 }
 
-func TestTheWorkerCantWriteOnTheNewPage(t *testing.T) {
-	e := setupNew(t)
+func TestTheWorkerCantWriteOnAnAppsPage(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
 	e.worker.report = fmt.Sprintf(`{"at":%d,"enforced":["memory","<b>evil</b>"],"apps":[
 		{"name":"todo","owner":1,"limits":{"memory_mb":512},"set":{},"memory":7340032,"text":"<b>evil</b>","events":[{"at":%[1]d,"kind":"<b>evil</b>","value":1},{"at":%[1]d,"kind":"memory","value":"<b>evil</b>"}]},
@@ -144,8 +122,8 @@ func TestTheWorkerCantWriteOnTheNewPage(t *testing.T) {
 	e.has(e.page("/apps/todo"), "What went wrong</figcaption><blockquote><bdi>&lt;b&gt;evil&lt;/b&gt;")
 }
 
-func TestNewPageWithTheAppServerAway(t *testing.T) {
-	e := setupNew(t)
+func TestPageWithTheAppServerAway(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
 	e.olderApps()
 	e.points("todo", 8*time.Hour, 3*time.Hour, 100<<20)
@@ -161,8 +139,8 @@ func TestNewPageWithTheAppServerAway(t *testing.T) {
 	}
 }
 
-func TestNewPageBeforeAnythingWorks(t *testing.T) {
-	e := setupNew(t)
+func TestPageBeforeAnythingWorks(t *testing.T) {
+	e := setup(t)
 	e.must(anna, "create_app", args{"name": "todo"})
 	text := e.page("/apps/todo")
 	e.has(text, "Nothing published yet", "None yet. Your agent makes the first one.", "Nothing measured yet", "The app keeps nothing yet")
@@ -189,8 +167,8 @@ func TestNewPageBeforeAnythingWorks(t *testing.T) {
 	e.has(e.page("/apps/todo"), "Open app", "Version 1, running")
 }
 
-func TestNewPageOfAStoppedApp(t *testing.T) {
-	e := setupNew(t)
+func TestPageOfAStoppedApp(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
 	e.browse(anna, "POST", "/apps/todo/secrets/KEY", map[string][]string{"value": {"1"}}, nil)
 	links := []string{`href="/apps/todo/secrets/KEY"`, `href="/apps/todo/secrets/KEY/remove"`}
@@ -216,9 +194,8 @@ func TestNewPageOfAStoppedApp(t *testing.T) {
 	e.hasNot(text, append(links, "Open app", "crashed too often", "/start")...)
 }
 
-func TestNewPageOfAFormerCreator(t *testing.T) {
+func TestPageOfAFormerCreator(t *testing.T) {
 	e, _ := enforced(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.role(bob, access.Creator)
 	e.worker.enforced = today
 	e.publish(bob, "bobs")

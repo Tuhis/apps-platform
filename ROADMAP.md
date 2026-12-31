@@ -20,7 +20,7 @@ change on the private side".
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA4` are built. Left: closing today's apps, and checks in production |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). Its questions are answered, not started |
-| R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` and `NC8` are built, and everyone has them. Taking out the old pages (`NC7`) is left |
+| R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` and `NC8` are built, everyone has them, and the old pages are gone (`NC7`). Checks by hand are left |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | ✅ done 2026-12-31: [`docs/07-resource-limits.md`](docs/07-resource-limits.md) |
@@ -158,14 +158,13 @@ wait.
 
 **Status**: 🔧 under way. Everyone has had the new console since 2026-12-31, after the owner
 tried it and said yes. `NC1` to `NC6` are built, and so is `NC8`, the operator's pages. The
-way back is the setting. Left:
+old pages and the setting went on 2026-12-31, a week early, as the owner asked for it. So the
+way back is the release before. Left:
 
 - `NC2`: following its steps for Claude Code, Claude Desktop and claude.ai with a real account.
 - `NC3`: the owner's look at the charts, and a screen reader on them, as for `RL8`.
 - `NC4`: the whole flow on a real phone, from an agent's link, after signing in too.
-- `NC7`: a pass by hand on an iPhone, on an Android phone and with a screen reader, and from
-  2027-01-07 on, taking out today's pages and the setting. Before that, the pages where one
-  chooses who can open an app (`OA4`) need the new look: they still have the old one.
+- `NC7`: a pass by hand on an iPhone, on an Android phone and with a screen reader.
 - `NC8`: someone new gets a role from the owner's phone, in production. R2's
   `access-compare` doesn't have its place on **Repairs** yet, only its command.
 

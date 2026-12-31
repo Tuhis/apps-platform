@@ -11,9 +11,9 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
-// An app's page in the new console. What it shows is computed for today's.
+// An app's page.
 
-func (p *Publisher) newAppPage(rw http.ResponseWriter, r *http.Request, u User, viewer bool, d *appPageData) error {
+func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, viewer bool, d *appPageData) error {
 	f, err := p.frame(r.Context(), u, d.Name, "apps")
 	if err != nil {
 		return err
@@ -41,14 +41,7 @@ func (p *Publisher) newAppPage(rw http.ResponseWriter, r *http.Request, u User, 
 	for _, g := range d.Shared.Guests {
 		pg.Guests = append(pg.Guests, g.Called())
 	}
-	switch {
-	case d.Shared.Unknown:
-		pg.NotYet = "Whether the last change is in force can’t be told right now."
-	case !d.Shared.InForce:
-		pg.NotYet = "The last change is saved, but not in force yet. Someone you removed may still get in. This is tried again every few seconds."
-	case d.Shared.Left != nil:
-		pg.NotYet = "Not let in until the operator has looked at it: " + strings.Join(d.Shared.Left, ", ") + "."
-	}
+	pg.NotYet = d.Shared.notInForce()
 	switch pg.Secrets = d.Secrets; {
 	case d.State == workerAway:
 		pg.NoSecrets = "Not known while the app server doesn’t answer."

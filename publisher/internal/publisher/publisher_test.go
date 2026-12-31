@@ -819,9 +819,8 @@ func TestDownloadData(t *testing.T) {
 	}
 }
 
-func TestDownloadDataInTheConsole(t *testing.T) { eachConsole(t, testDownloadDataInTheConsole) }
-
-func testDownloadDataInTheConsole(t *testing.T, e *env) {
+func TestDownloadDataInTheConsole(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
 	e.worker.apps["todo"].data = []byte("a tar")
 	if _, text := e.browse(anna, "GET", "/apps/todo", nil, nil); !strings.Contains(text, `href="/apps/todo/data"`) {
@@ -851,10 +850,7 @@ func testDownloadDataInTheConsole(t *testing.T, e *env) {
 	}
 	// So the agent's link, which is clicked on another site, goes to the page.
 	link := find(t, `https://console\.example\.com(/apps/\S*)`, e.must(anna, "download_data", args{"app": "todo"}))
-	button := "Download a copy"
-	if e.p.cfg.NewConsole != "" {
-		button = `href="/apps/todo/data">Download data`
-	}
+	button := `href="/apps/todo/data">Download data`
 	if status, text := e.browse(anna, "GET", link, nil, map[string]string{"Sec-Fetch-Site": "cross-site"}); status != 200 || !strings.Contains(text, button) {
 		t.Error(link, status, text)
 	}

@@ -11,7 +11,7 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
-// What a creator can do to an app in the new console. It is what the agents'
+// What a creator can do to an app in the console. It is what the agents'
 // tools do, by the same functions (D16). Afterwards the browser goes to a page
 // that shows how things are, so that loading it again repeats nothing.
 

@@ -198,9 +198,8 @@ const theSteps = "claude plugin marketplace add Tuhis/apps-platform\nclaude plug
 
 func opens(app string) string { return `class="open" href="https://` + app + `.apps.example.com"` }
 
-func TestNewListOfApps(t *testing.T) {
+func TestListOfApps(t *testing.T) {
 	e := setup(t)
-	e.p.cfg.NewConsole = "everyone"
 	_, text := e.browse(anna, "GET", "/", nil, nil)
 	has(t, text, theSteps, "Connect your agent,", `<a href="/" aria-current="page"`, `-class="tile`)
 
@@ -230,9 +229,9 @@ func TestNewListOfApps(t *testing.T) {
 }
 
 // The worker first hears of an app when it gets its first version.
-func TestNewListBeforeTheAppServerKnowsAnApp(t *testing.T) {
+func TestListBeforeTheAppServerKnowsAnApp(t *testing.T) {
 	e := setup(t)
-	e.p.cfg.NewConsole, e.p.wait, e.worker.byTurns = "everyone", 0, true
+	e.p.wait, e.worker.byTurns = 0, true
 	for _, app := range []string{"first", "second"} {
 		e.must(anna, "create_app", args{"name": app})
 		e.ask(anna, app)
@@ -246,9 +245,8 @@ func TestNewListBeforeTheAppServerKnowsAnApp(t *testing.T) {
 	has(t, text, "has no version that works yet", "No version has worked yet", "-and it should be")
 }
 
-func TestNewListWithoutTheAppServer(t *testing.T) {
+func TestListWithoutTheAppServer(t *testing.T) {
 	e := setup(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.worker.enforced = today
 	e.publish(anna, "todo")
 	e.publish(anna, "poll")
@@ -268,9 +266,8 @@ func TestNewListWithoutTheAppServer(t *testing.T) {
 	has(t, text, "The app server doesn’t answer right now.", `class="tile gray"`, "Not known", "Measured last", "Memory 31 of 512 MB", " ago", `href="/apps/todo"`, `-class="open"`, "-are running", "-All your apps together")
 }
 
-func TestNewListByRole(t *testing.T) {
+func TestListByRole(t *testing.T) {
 	e, _ := enforced(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.publish(anna, "todo")
 	const isViewer, may, seen = "You can open the apps that people here share with you", "ask the operator to make you a creator", "Whoever publishes here can see your username"
 	for _, path := range []string{"/", "/connect"} {

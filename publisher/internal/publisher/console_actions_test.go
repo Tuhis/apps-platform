@@ -1,7 +1,6 @@
 package publisher
 
 import (
-	"fmt"
 	"net/url"
 	"strings"
 	"testing"
@@ -56,7 +55,6 @@ func (e *env) twoVersions(who as, app string) {
 
 func (e *env) newConsoleWith(roles map[as]access.Role) {
 	e.t.Helper()
-	e.p.cfg.NewConsole = "everyone"
 	e.worker.enforced = append(today, "crashes")
 	for who, r := range roles {
 		e.role(who, r)
@@ -225,7 +223,7 @@ func TestActionsShareTheLimits(t *testing.T) {
 }
 
 func TestDeletingNeedsTheName(t *testing.T) {
-	e := setupNew(t)
+	e := setup(t)
 	e.worker.enforced = today
 	e.publish(anna, "todo")
 	e.has(e.page("/apps/todo/delete"), "It keeps 1.5 MB, including what its visitors entered.", `href="/apps/todo/data"`, "for 14 days")
@@ -262,7 +260,7 @@ func TestDeletingNeedsTheName(t *testing.T) {
 }
 
 func TestGoingBackOnlyToWhatRuns(t *testing.T) {
-	e := setupNew(t)
+	e := setup(t)
 	e.publish(anna, "todo")
 	deploy := func(dockerfile string) {
 		e.call(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", dockerfile)})
@@ -295,30 +293,5 @@ func TestGoingBackOnlyToWhatRuns(t *testing.T) {
 	// Nothing to start, in words for a person.
 	if status, text := e.browse(anna, "POST", "/apps/todo/start", nil, nil); status != 400 || strings.Contains(text, "list_apps") || !strings.Contains(text, "there is nothing to start. Its page shows how it is now.") {
 		t.Error(status, text)
-	}
-}
-
-// For someone with today's console these addresses are like any that doesn't
-// exist, whoever they are and whatever they ask.
-func TestActionsAreOnlyInTheNewConsole(t *testing.T) {
-	e, _ := enforced(t)
-	e.publish(anna, "todo")
-	e.p.cfg.NewConsole = "id-someone"
-	for _, a := range actions {
-		path, _ := a.of("todo")
-		for _, who := range []as{anna, bob, dave} {
-			for _, method := range []string{"GET", "HEAD", "POST", "PUT"} {
-				got, text := e.open(who, method, path, nil)
-				none, noText := e.open(who, method, "/apps/todo/nonsense", nil)
-				got.Header.Del("Date")
-				none.Header.Del("Date")
-				if got.StatusCode != 404 || none.StatusCode != 404 || text != noText || fmt.Sprint(got.Header) != fmt.Sprint(none.Header) {
-					t.Errorf("%s %s as %s: %d %v %q", method, path, who.name, got.StatusCode, got.Header, text)
-				}
-			}
-		}
-	}
-	if e.worker.apps["todo"] == nil {
-		t.Fatal("deleted")
 	}
 }

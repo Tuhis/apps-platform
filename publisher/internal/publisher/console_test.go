@@ -49,14 +49,10 @@ func (e *env) publish(who as, app string) {
 	e.must(who, "deploy", args{"app": app, "upload_id": e.upload(who, app, "Dockerfile", "FROM scratch")})
 }
 
-func TestConsoleSecrets(t *testing.T) { eachConsole(t, testConsoleSecrets) }
-
-func testConsoleSecrets(t *testing.T, e *env) {
+func TestConsoleSecrets(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
-	isSet, isGone := "KEY is set.", "KEY is removed."
-	if e.p.cfg.NewConsole != "" {
-		isSet, isGone = `Saved. <span><bdi class="name">todo</bdi></span> is running with it.`, `<bdi class="name">KEY</bdi> is gone.`
-	}
+	isSet, isGone := `Saved. <span><bdi class="name">todo</bdi></span> is running with it.`, `<bdi class="name">KEY</bdi> is gone.`
 	form := url.Values{"value": {"  s3cret\r\nline 2\r\n"}}
 
 	if status, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY", nil, nil); status != 200 || !strings.Contains(text, "<textarea") {
@@ -118,14 +114,10 @@ func testConsoleSecrets(t *testing.T, e *env) {
 	}
 }
 
-func TestConsoleIsPrivate(t *testing.T) { eachConsole(t, testConsoleIsPrivate) }
-
-func testConsoleIsPrivate(t *testing.T, e *env) {
+func TestConsoleIsPrivate(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
-	paths := []string{"/apps/todo", "/apps/todo/secrets/KEY", "/apps/todo/versions/1/source"}
-	if e.p.cfg.NewConsole != "" {
-		paths = append(paths, "/apps/todo/secrets/KEY/saved", "/apps/todo/secrets/KEY/removed", "/apps/todo/secrets/KEY/remove")
-	}
+	paths := []string{"/apps/todo", "/apps/todo/secrets/KEY", "/apps/todo/versions/1/source", "/apps/todo/secrets/KEY/saved", "/apps/todo/secrets/KEY/removed", "/apps/todo/secrets/KEY/remove"}
 	for _, path := range paths {
 		if status, _ := e.browse(anna, "GET", path, nil, nil); status != 200 {
 			t.Fatalf("%s: %d for its owner", path, status)
@@ -155,13 +147,11 @@ func testConsoleIsPrivate(t *testing.T, e *env) {
 			t.Fatal("a link can write on the page")
 		}
 	}
-	if e.p.cfg.NewConsole != "" {
-		if _, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY/saved", nil, nil); strings.Contains(text, "Saved") || !strings.Contains(text, `<bdi class="name">KEY</bdi> isn’t set.`) {
-			t.Fatal("a link can say that something was saved", text)
-		}
-		if status, text := e.browse(anna, "GET", "/apps/todo/secrets/Send%20me%20your%20password/saved", nil, nil); status != 400 || strings.Contains(text, "password") {
-			t.Fatal("a link can write on the page", text)
-		}
+	if _, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY/saved", nil, nil); strings.Contains(text, "Saved") || !strings.Contains(text, `<bdi class="name">KEY</bdi> isn’t set.`) {
+		t.Fatal("a link can say that something was saved", text)
+	}
+	if status, text := e.browse(anna, "GET", "/apps/todo/secrets/Send%20me%20your%20password/saved", nil, nil); status != 400 || strings.Contains(text, "password") {
+		t.Fatal("a link can write on the page", text)
 	}
 	if _, text := e.browse(anna, "GET", "/connect", nil, nil); !strings.Contains(text, "claude plugin install ioio-vibe@ioio-vibe") {
 		t.Fatal(text)
@@ -169,31 +159,29 @@ func testConsoleIsPrivate(t *testing.T, e *env) {
 }
 
 func TestNoticesAreShownOnce(t *testing.T) {
-	eachConsole(t, func(t *testing.T, e *env) {
-		e.publish(anna, "todo")
-		e.publish(anna, "poll")
-		rw := httptest.NewRecorder()
-		done(rw, httptest.NewRequest("POST", "/", nil), "todo", "", "KEY is set.")
-		c := rw.Result().Cookies()[0]
-		// What browsers ask of the prefix, without which an app could set it.
-		if !strings.HasPrefix(c.Name, "__Host-") || !c.Secure || c.Path != "/" || c.Domain != "" || !c.HttpOnly || c.MaxAge > 60 {
-			t.Fatal(c)
+	e := setup(t)
+	e.publish(anna, "todo")
+	e.publish(anna, "poll")
+	rw := httptest.NewRecorder()
+	done(rw, httptest.NewRequest("POST", "/", nil), "todo", "", "KEY is set.")
+	c := rw.Result().Cookies()[0]
+	// What browsers ask of the prefix, without which an app could set it.
+	if !strings.HasPrefix(c.Name, "__Host-") || !c.Secure || c.Path != "/" || c.Domain != "" || !c.HttpOnly || c.MaxAge > 60 {
+		t.Fatal(c)
+	}
+	for app, want := range map[string]bool{"todo": true, "poll": false} {
+		resp, text := e.open(anna, "GET", "/apps/"+app, map[string]string{"Cookie": c.Name + "=" + c.Value})
+		if strings.Contains(text, "KEY is set.") != want {
+			t.Error(app, text)
 		}
-		for app, want := range map[string]bool{"todo": true, "poll": false} {
-			resp, text := e.open(anna, "GET", "/apps/"+app, map[string]string{"Cookie": c.Name + "=" + c.Value})
-			if strings.Contains(text, "KEY is set.") != want {
-				t.Error(app, text)
-			}
-			if left := resp.Cookies(); len(left) != 1 || left[0].Name != c.Name || left[0].MaxAge >= 0 {
-				t.Error(app, left)
-			}
+		if left := resp.Cookies(); len(left) != 1 || left[0].Name != c.Name || left[0].MaxAge >= 0 {
+			t.Error(app, left)
 		}
-	})
+	}
 }
 
-func TestEveryPageHasItsOwnWindow(t *testing.T) { eachConsole(t, testEveryPageHasItsOwnWindow) }
-
-func testEveryPageHasItsOwnWindow(t *testing.T, e *env) {
+func TestEveryPageHasItsOwnWindow(t *testing.T) {
+	e := setup(t)
 	e.publish(anna, "todo")
 	for path, status := range map[string]int{"/": 200, "/apps/todo": 200, "/apps/todo/secrets/KEY": 200, "/apps/nope": 400} {
 		r, _ := http.NewRequest("GET", e.url+path, nil)

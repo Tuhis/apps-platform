@@ -71,7 +71,7 @@ func TestSharingInTheConsole(t *testing.T) {
 		return e.page("/apps/todo/sharing")
 	}
 	text := page()
-	wantText(t, text, "Only its author.", `<option value="id-bob">bob</option>`, `<option value="id-carl">carl</option>`, `<option value="id-erin">erin</option>`)
+	wantText(t, text, "Only you</h2>", `<option value="id-bob">bob</option>`, `<option value="id-carl">carl</option>`, `<option value="id-erin">erin</option>`)
 	for _, not := range []string{"dave", `value="id-anna"`, "not in force", "Make it invite-only"} {
 		if strings.Contains(text, not) {
 			t.Fatal(not, text)
@@ -79,7 +79,7 @@ func TestSharingInTheConsole(t *testing.T) {
 	}
 	e.posted(anna, "todo", "change", "add", "who", bob.id)
 	e.wantIn("todo", anna, bob)
-	if text = page(); strings.Contains(text, `<option value="id-bob">`) || !strings.Contains(text, "these guests: bob, as long as they have access here.") {
+	if text = page(); strings.Contains(text, `<option value="id-bob">`) || !strings.Contains(text, `<bdi class="name">bob</bdi>`) || !strings.Contains(text, "You and the guests</h2>") {
 		t.Fatal(text)
 	}
 	// Opening it to everyone takes a second page, which says what that means.
@@ -87,7 +87,7 @@ func TestSharingInTheConsole(t *testing.T) {
 	if !strings.Contains(text, `href="/apps/todo/sharing/everyone"`) || strings.Contains(text, opens) {
 		t.Fatal(text)
 	}
-	wantText(t, e.page("/apps/todo/sharing/everyone"), "Everyone who has a role here, <b>now or later</b>, can open todo then.", opens, "Leave it as it is")
+	wantText(t, e.page("/apps/todo/sharing/everyone"), "Everyone who has a role here, <b>now or later</b>, can open it then.", opens, "Leave it as it is")
 	e.wantIn("todo", anna, bob) // only a question
 	e.posted(anna, "todo", "change", "everyone")
 	e.wantIn("todo", anna, bob, carl, erin)
@@ -147,7 +147,7 @@ func TestWhoMayShare(t *testing.T) {
 	refused(dave)
 	e.role(anna, access.Viewer) // a former creator
 	refused(anna)
-	if _, text := e.browse(anna, "GET", "/apps/todo", nil, nil); !strings.Contains(text, "these guests: bob, as") || strings.Contains(text, "Change who can open it") {
+	if _, text := e.browse(anna, "GET", "/apps/todo", nil, nil); !strings.Contains(text, "Its author and these guests") || !strings.Contains(text, `<li><bdi class="name">bob</bdi></li>`) || strings.Contains(text, "Change who can open it") {
 		t.Fatal(text)
 	}
 	e.role(anna, access.Creator)
@@ -498,7 +498,7 @@ func TestWhetherItIsInForceIsntKnown(t *testing.T) {
 	s.Drop.Store(1 << 30)
 	const unknown = "can't be told right now"
 	wantText(t, e.must(anna, "list_apps", nil), "these guests: bob", unknown)
-	wantText(t, e.page("/apps/todo"), "these guests: bob", unknown)
+	wantText(t, e.page("/apps/todo"), "these guests", `<bdi class="name">bob</bdi>`, "can’t be told right now")
 	s.Drop.Store(0)
 	if text := e.must(anna, "list_apps", nil); strings.Contains(text, unknown) {
 		t.Fatal(text)
@@ -566,7 +566,7 @@ func TestGuestsWithOneNameInTheConsole(t *testing.T) {
 	e.posted(anna, "todo", "change", "add", "who", "id-twin2")
 	e.refused(anna, "restrict_app", args{"app": "todo", "person": "twin"}, "tell them apart in the console: https://console.example.com/apps/todo/sharing")
 	text := e.page("/apps/todo/sharing")
-	wantText(t, text, "<li>bob\n", "<li>twin, here since 1970-01-02 00:00 UTC\n", "<li>twin, here since 1970-01-03 00:00 UTC\n", `<option value="id-twin3">twin, here since 1970-01-04 00:00 UTC</option>`)
+	wantText(t, text, `<bdi class="name">bob</bdi>`, `<bdi class="name">twin, here since 1970-01-02 00:00 UTC</bdi>`, `<bdi class="name">twin, here since 1970-01-03 00:00 UTC</bdi>`, `<option value="id-twin3">twin, here since 1970-01-04 00:00 UTC</option>`)
 	e.posted(anna, "todo", "change", "remove", "who", "id-twin2")
 	if s, err := e.p.Shared(t.Context(), User{ID: anna.id}, "todo"); err != nil || len(s.Guests) != 2 || s.Guests[1].ID != "id-twin1" {
 		t.Fatal(s, err)

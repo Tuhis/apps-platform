@@ -223,7 +223,7 @@ func TestThePersonReadsWhyThereIsNoRoom(t *testing.T) {
 	if !strings.Contains(text, "Version 2 of todo failed") || !strings.Contains(text, e.worker.says) {
 		t.Fatal(text)
 	}
-	if status, page := e.browse(anna, "GET", "/apps/todo", nil, nil); status != 200 || strings.Count(page, "the server is full: it has no room for &lt;b&gt;another&lt;/b&gt; app. The operator can make it larger") != 1 || strings.Count(page, `class="why"`) != 1 {
+	if status, page := e.browse(anna, "GET", "/apps/todo", nil, nil); status != 200 || strings.Count(page, "the server is full: it has no room for &lt;b&gt;another&lt;/b&gt; app. The operator can make it larger") != 1 || strings.Count(page, "What went wrong</figcaption>") != 1 {
 		t.Fatal(status, page)
 	}
 	if status, page := e.browse(bob, "GET", "/apps/todo", nil, nil); status == 200 || strings.Contains(page, "server is full") {
@@ -511,11 +511,8 @@ func TestStartAfterCrashes(t *testing.T) {
 		t.Fatal(text)
 	}
 	e.measured()
-	for _, path := range []string{"/", "/apps/todo"} {
-		if text := e.page(path); !strings.Contains(text, "stopped after crashing too often") {
-			t.Fatal(text)
-		}
-	}
+	e.has(e.page("/"), "Stopped")
+	e.has(e.page("/apps/todo"), "Stopped", "Start it again")
 	if text := e.must(anna, "get_logs", start); !strings.Contains(text, "Stopped after 10 crashes in an hour") {
 		t.Fatal(text)
 	}

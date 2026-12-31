@@ -1,0 +1,8 @@
+/* Who can open an app. */
+.share { margin-bottom: .875rem; }
+.share .button { margin-top: .9rem; }
+.share .rows { margin-bottom: 1.1rem; }
+.share .rows form { flex: none; }
+.share label { margin-top: 1.1rem; }
+.share select { font-family: inherit; margin-bottom: 0; }
+.notice.wait { background: var(--warn-bg); color: var(--warn); }
