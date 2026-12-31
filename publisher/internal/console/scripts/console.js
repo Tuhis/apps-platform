@@ -72,16 +72,18 @@ try {
   document.querySelectorAll('details').forEach((d, i) => { if (open.includes(i)) d.open = true; });
 } catch { /* the same */ }
 
+let sending = false; // a form, see 6.
 let timer;
 let failures = 0;
 async function ask() {
   clearTimeout(timer);
-  if (document.hidden || failures >= 3) return; // asked again once one looks
+  if (document.hidden || sending || failures >= 3) return; // asked again once one looks
   try {
     const answer = await fetch(follow, { cache: 'no-store', redirect: 'error', signal: AbortSignal.timeout(30_000) });
     if (!answer.ok) throw new Error(answer.status);
     const now = await answer.text();
     failures = 0;
+    if (sending) return; // loading the page again would drop the answer to the form
     if (now !== state && !filledIn()) return reload();
   } catch {
     if (++failures >= 3) return; // perhaps the login has expired
@@ -197,4 +199,43 @@ for (const picker of document.querySelectorAll('.picker')) {
     only.radio.focus(); // and Enter there adds
   });
   find();
+}
+
+// 6. A form that takes longer than usual. The browser sends it and shows the
+// answer as ever. Only the button that was pressed changes, never its size, and
+// only after a while, so that nothing flashes when the answer is quick.
+const forms = document.querySelectorAll('form[method=post]');
+if (forms.length) {
+  const said = document.createElement('p');
+  said.className = 'unseen';
+  said.setAttribute('role', 'status');
+
+  let button;
+  let late;
+  let since;
+  const settle = () => {
+    clearTimeout(late);
+    button?.classList.remove('sending');
+    said.textContent = '';
+    if (sending && follow) wait();
+    sending = false;
+  };
+  document.addEventListener('submit', (event) => {
+    if (event.defaultPrevented || (event.submitter?.formMethod || event.target.method) !== 'post') return;
+    // Sending it again would drop the first answer. After a while it may be
+    // sent again: the browser doesn't say if one has stopped it.
+    if (sending && performance.now() - since < 10_000) return event.preventDefault();
+    settle();
+    document.body.append(said); // now, as it is read out only if it was there before its text
+    sending = true;
+    since = performance.now();
+    button = event.submitter ?? event.target.querySelector('button');
+    late = setTimeout(() => {
+      button?.classList.add('sending');
+      said.textContent = 'Still working on it';
+    }, 700);
+  });
+  // Stopped by hand, or come back to with the browser's own button.
+  addEventListener('keydown', (event) => { if (event.key === 'Escape') settle(); });
+  addEventListener('pageshow', (event) => { if (event.persisted) settle(); });
 }

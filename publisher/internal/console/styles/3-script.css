@@ -6,3 +6,14 @@ svg[data-chart] rect.chosen { fill: var(--ink); fill-opacity: .16; }
 .reading { min-height: 1.45em; margin-top: .4rem; font-size: .906rem; font-weight: 600; }
 .reading:empty::before { content: "\a0" / ""; }
 @media (forced-colors: active) { svg[data-chart] rect.chosen { fill: Highlight; fill-opacity: .5; } }
+/* A form that takes longer than usual: a ring where the button's words were. The
+   button keeps its size, and the words stay for screen readers. */
+button { position: relative; }
+button::after { content: ""; position: absolute; inset: 0; margin: auto; width: 1.25rem; height: 1.25rem; border: 2.5px solid; border-right-color: transparent; border-radius: 50%; opacity: 0; visibility: hidden; }
+button.sending { -webkit-text-fill-color: transparent; text-decoration-color: transparent; cursor: progress; transition: -webkit-text-fill-color .25s, text-decoration-color .25s; }
+button.sending::after { opacity: 1; visibility: visible; transition: opacity .25s .1s; animation: turn .9s linear infinite; }
+@keyframes turn { to { transform: rotate(1turn); } }
+@keyframes breathe { 50% { opacity: .35; } }
+/* No turning for those who ask for less motion. */
+@media (prefers-reduced-motion: reduce) { button.sending::after { animation: breathe 2.4s ease-in-out infinite; } }
+@media (forced-colors: active) { button.sending { forced-color-adjust: none; background: ButtonFace; color: ButtonText; } }

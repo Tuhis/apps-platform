@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -61,6 +62,8 @@ type Config struct {
 const (
 	limit    = 2 * time.Second        // for an answer, retry included
 	perTry   = 900 * time.Millisecond // so that a server that just died costs one try
+	toWrite  = 5 * time.Second        // for one try of a change: see change
+	written  = 8 * time.Second        // for a change, retry included
 	lookEach = time.Second            // for the store and the model, until they are there
 	tryEach  = 15 * time.Second       // whether OpenFGA answers
 )
@@ -85,8 +88,10 @@ func New(cfg Config, log *slog.Logger) *Client {
 	if cfg.Store == "" {
 		cfg.Store = "apps"
 	}
+	// A server that isn't there costs a change no more than a question.
+	dial := (&net.Dialer{Timeout: perTry}).DialContext
 	return &Client{cfg: cfg, log: log, http: &http.Client{
-		Transport:     &http.Transport{MaxIdleConnsPerHost: 16, IdleConnTimeout: 30 * time.Second, DisableCompression: true},
+		Transport:     &http.Transport{DialContext: dial, MaxIdleConnsPerHost: 16, IdleConnTimeout: 30 * time.Second, DisableCompression: true},
 		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
 	}}
 }
@@ -226,7 +231,7 @@ func (c *Client) SetRole(ctx context.Context, user string, r Role) error {
 	if writes == nil && r != None {
 		return fmt.Errorf("there is no role %q", r)
 	}
-	return c.write(ctx, writes, deletes)
+	return c.write(ctx, writes, deletes, false)
 }
 
 // SetOperator makes someone an operator, or no longer one. It can be repeated.
@@ -236,25 +241,37 @@ func (c *Client) SetOperator(ctx context.Context, user string, on bool) error {
 	}
 	t := []tuple{{"user:" + user, operator, platform}}
 	if on {
-		return c.write(ctx, t, nil)
+		return c.write(ctx, t, nil, false)
 	}
-	return c.write(ctx, nil, t)
+	return c.write(ctx, nil, t, false)
 }
 
-// write makes all changes or none. What is so already doesn't matter.
-func (c *Client) write(ctx context.Context, writes, deletes []tuple) error {
+// write makes all changes or none. What is so already doesn't matter, unless
+// exact is set: then it is an error, ErrChanged, and the write isn't repeated.
+func (c *Client) write(ctx context.Context, writes, deletes []tuple, exact bool) error {
 	at, err := c.find(ctx)
 	if err != nil {
 		return err
 	}
 	body := map[string]any{"authorization_model_id": at.model}
-	if deletes != nil {
-		body["deletes"] = map[string]any{"tuple_keys": deletes, "on_missing": "ignore"}
+	part := func(name string, tuples []tuple, otherwise string) {
+		if tuples == nil {
+			return
+		}
+		keys := map[string]any{"tuple_keys": tuples}
+		if !exact { // by default both are errors
+			keys[otherwise] = "ignore"
+		}
+		body[name] = keys
 	}
-	if writes != nil {
-		body["writes"] = map[string]any{"tuple_keys": writes, "on_duplicate": "ignore"}
+	part("deletes", deletes, "on_missing")
+	part("writes", writes, "on_duplicate")
+	err = c.change(ctx, "/stores/"+at.store+"/write", body, nil, !exact)
+	var s *status
+	if exact && errors.As(err, &s) && (s.code == http.StatusConflict || strings.Contains(s.text, "write_failed_due_to_invalid_input")) {
+		return ErrChanged
 	}
-	return c.call(ctx, http.MethodPost, "/stores/"+at.store+"/write", body, nil)
+	return err
 }
 
 // AddViewer adds that role and takes none away.
@@ -262,12 +279,7 @@ func (c *Client) AddViewer(ctx context.Context, user string) error {
 	if !UserID.MatchString(user) {
 		return errors.New("not a user's ID")
 	}
-	at, err := c.find(ctx)
-	if err != nil {
-		return err
-	}
-	return c.call(ctx, http.MethodPost, "/stores/"+at.store+"/write", map[string]any{"authorization_model_id": at.model,
-		"writes": map[string]any{"tuple_keys": []tuple{{"user:" + user, string(Viewer), platform}}, "on_duplicate": "ignore"}}, nil)
+	return c.write(ctx, []tuple{{"user:" + user, string(Viewer), platform}}, nil, false)
 }
 
 // Standing is who has what. It is for showing to the operator: what someone may
@@ -318,7 +330,7 @@ func (c *Client) Init(ctx context.Context) (done string, err error) {
 	if errors.Is(err, errNoStore) {
 		var made struct{ ID string }
 		// Once: two stores would be one too many.
-		if err := c.once(ctx, http.MethodPost, "/stores", map[string]string{"name": c.cfg.Store}, &made); err != nil {
+		if err := c.change(ctx, "/stores", map[string]string{"name": c.cfg.Store}, &made, false); err != nil {
 			return "", err
 		}
 		store = made.ID
@@ -333,7 +345,7 @@ func (c *Client) Init(ctx context.Context) (done string, err error) {
 	case !errors.Is(err, errNoModel):
 		return "", err
 	}
-	if err := c.once(ctx, http.MethodPost, "/stores/"+store+"/authorization-models", json.RawMessage(model), nil); err != nil {
+	if err := c.change(ctx, "/stores/"+store+"/authorization-models", json.RawMessage(model), nil, false); err != nil {
 		return "", err
 	}
 	// As a program that starts will look for it.
@@ -479,10 +491,30 @@ type status struct {
 
 func (s *status) Error() string { return fmt.Sprintf("OpenFGA answered %d: %.200q", s.code, s.text) }
 
-// call makes one request, and a second one if the first didn't get through:
-// one of the servers may just have gone. So it is for what can be repeated.
+// change is the only way in which anything is written to OpenFGA. Its database
+// answers a write only when the standby has it too, so that a failover brings no
+// removed person back. That now and then takes seconds, in which giving up would
+// only say that a change isn't in force when it is. again is for what can be
+// repeated.
+func (c *Client) change(ctx context.Context, path string, in, out any, again bool) error {
+	ctx, cancel := context.WithTimeout(ctx, written)
+	defer cancel()
+	if again {
+		return c.twice(ctx, toWrite, http.MethodPost, path, in, out)
+	}
+	return c.once(ctx, toWrite, http.MethodPost, path, in, out)
+}
+
+// call asks something. Nobody should wait long for that: it stands before each
+// request to an app.
 func (c *Client) call(ctx context.Context, method, path string, in, out any) error {
-	err := c.once(ctx, method, path, in, out)
+	return c.twice(ctx, perTry, method, path, in, out)
+}
+
+// twice makes one request, and a second one if the first didn't get through:
+// one of the servers may just have gone. So it is for what can be repeated.
+func (c *Client) twice(ctx context.Context, try time.Duration, method, path string, in, out any) error {
+	err := c.once(ctx, try, method, path, in, out)
 	var s *status
 	if err == nil || ctx.Err() != nil || (errors.As(err, &s) && s.code < 500) {
 		if s != nil && strings.Contains(s.text, "model_not_found") {
@@ -494,11 +526,11 @@ func (c *Client) call(ctx context.Context, method, path string, in, out any) err
 	if out != nil {
 		reflect.ValueOf(out).Elem().SetZero() // a bad answer may have left something
 	}
-	return c.once(ctx, method, path, in, out)
+	return c.once(ctx, try, method, path, in, out)
 }
 
-func (c *Client) once(ctx context.Context, method, path string, in, out any) error {
-	ctx, cancel := context.WithTimeout(ctx, perTry)
+func (c *Client) once(ctx context.Context, try time.Duration, method, path string, in, out any) error {
+	ctx, cancel := context.WithTimeout(ctx, try)
 	defer cancel()
 	key, err := os.ReadFile(c.cfg.KeyFile)
 	if err != nil {

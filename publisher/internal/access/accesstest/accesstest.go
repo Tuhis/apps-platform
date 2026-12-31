@@ -40,6 +40,10 @@ const key = "test-key-1"
 // Failures are the ways in which an OpenFGA can fail.
 var Failures = []string{"stopped", "slow", "wrong key", "error", "nonsense", "empty answer", "redirect"}
 
+// SlowWrite is how long a write takes after Fail("slow writes"), which is no
+// failure: it works, and questions are as fast as ever.
+const SlowWrite = 2 * time.Second
+
 // New returns the first server, with an empty store name of the test's own.
 func New(t testing.TB) *Server {
 	return start(t, 0, "test-"+strings.ToLower(rand.Text()), "")
@@ -126,6 +130,11 @@ func start(t testing.TB, n int, store, prefix string) *Server {
 			case <-r.Context().Done():
 			case <-time.After(10 * time.Second):
 			}
+		case "slow writes": // as when the database waits for its standby
+			if strings.HasSuffix(r.URL.Path, "/write") {
+				time.Sleep(SlowWrite)
+			}
+			proxy.ServeHTTP(rw, r)
 		case "wrong key":
 			r.Header.Set("Authorization", "Bearer something-else") // the server's own answer to that
 			proxy.ServeHTTP(rw, r)

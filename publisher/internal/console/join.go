@@ -8,11 +8,11 @@ import (
 
 // The pages for people who open an invite link (docs/03-invite-links.md). Most of
 // them have no account yet, so these have no menu and say no name but the app's
-// and its author's. None loads a script: one shows a password. Their Frame needs
-// only a Title.
+// and its author's. Their Frame needs only a Title.
 //
 // Without a login the proxy lets nothing through for them but JoinStyles, so they
-// load nothing else.
+// load nothing else. Only Joining, which needs the login and has nothing secret,
+// loads the script: joining can take a few seconds.
 
 // JoinStyles is the address of what ServeJoinStyles answers.
 const JoinStyles = "/console.css"
@@ -51,7 +51,6 @@ type Joining struct {
 }
 
 func (*Joining) template() string { return "joining" }
-func (*Joining) Scripts() bool    { return false }
 
 // Joined leads to the app.
 type Joined struct {

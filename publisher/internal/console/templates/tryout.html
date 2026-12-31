@@ -7,6 +7,8 @@
 <svg data-chart role="img" aria-labelledby="chart" width="100%" height="120"><line x1="0" x2="100%" y1="60" y2="60" stroke="currentColor"/>
 {{range .Points}}<rect x="{{.At}}%" width="10%" height="120" fill="transparent"><title>{{.Text}}</title></rect>{{end}}</svg></section>
 <section class="card"><h2>What a new page would lose</h2><label for="typed">Something typed</label><input id="typed">
+<form method="post" action="/gallery/slow"><button class="button" name="change" value="main">Save it</button></form>
+<form method="post" action="/gallery/slow"><button class="link" name="change" value="small">Remove</button></form>
 <details><summary class="link">More</summary><p>This stays open.</p></details></section>
 </div>
 {{template "bottom" .}}{{end}}

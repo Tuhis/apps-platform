@@ -77,7 +77,7 @@ Most of these take one look or one tap, and many happen on a phone.
 | D4 | **All text from elsewhere goes through one template**, which isolates its direction, wraps it anywhere and says whose words they are. | One place to get right, and one to test. A name in a right-to-left script can't rearrange the sentence around it. |
 | D5 | **The views are a package of their own**, `publisher/internal/console`. It gets plain structs and gives back HTML, and knows neither the database nor the worker. Routes, access and actions stay in `publisher`. | It can be shown and tested with invented data. Who may do what stays in one place. |
 | D6 | **A gallery shows every page and component in every state**: `go run ./gallery` in `publisher/`, with invented data. It isn't in the image. | People and agents see what they change without a database, OpenFGA and a worker. The browser tests use the same pages. |
-| D7 | **Scripts only improve a page that already works.** There is one file, without dependencies, for [five things](#the-script). | A script that fails or is blocked costs comfort, not function. |
+| D7 | **Scripts only improve a page that already works.** There is one file, without dependencies, for [six things](#the-script). | A script that fails or is blocked costs comfort, not function. |
 | D8 | **The script never turns text into HTML.** It writes text, or loads the page again. The browser enforces it with [Trusted Types](https://developer.mozilla.org/en-US/docs/Web/API/Trusted_Types_API). | Updating parts of a page with HTML from the server is where such scripts usually go wrong. |
 | D9 | **Pages where one types a secret load no script at all**, and their policy allows none. | Whatever happens to the script one day, it can't read a secret. It costs the "saving" animation. |
 | D10 | **Two typefaces are served from here**: [Gabarito](https://github.com/naipefoundry/gabarito) for headings and names, [Figtree](https://github.com/erikdkennedy/figtree) for the rest. Together 52 KB, both under the SIL Open Font License, whose text is in the repo beside them. | They carry most of the look. Nothing is fetched from another site. Letters that they lack come from the system's own font. |
@@ -253,7 +253,7 @@ it.
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
 | `/assets/<hash>/<file>` | D11 | New. `/console.css` is for the pages of an invite link only: they work without a login, so they load one file, whose address never changes and which names no fonts |
-| `/join/<app>/<secret>`, and `/new` below it; `/joining` | What an invite link opens. For strangers too, so without the menu and without a script | From R3, in the new look since 2026-12-31 |
+| `/join/<app>/<secret>`, and `/new` below it; `/joining` | What an invite link opens. For strangers too, so without the menu, and without a script but on `/joining`, which needs the login | From R3, in the new look since 2026-12-31 |
 | `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means. The app's invite link (R3) is there too | From R2, in the new look since 2026-12-31 |
 
 The menu has two entries, Apps and Your agent, and a third for the operator: at the bottom on a phone, at the top on a
@@ -445,8 +445,13 @@ The setting is made on the private side, like the others.
 | Following what changes: it asks `/state` every 5 seconds while something is under way and else every minute, only while the page is visible, and loads the page again if the answer differs. Never while a field has text in it | One loads the page again |
 | Reading a chart: the value under the finger, the mouse or the arrow keys | The summary below each chart, and the table |
 | Finding whom to add as a guest while one types, with what matches in bold *(added 2026-12-31)* | A **Search** button, and the server does the same. So it is on the operator's pages (D18) |
+| Saying that a form takes longer than usual: after 0.7 seconds the words of the button that was pressed give way to a ring. The button keeps its size, so nothing on the page moves, and a quick answer changes nothing. Pressing it again within 10 seconds doesn't send the form twice | The browser shows that it is loading, as on the pages without a script (D9, D18) |
 
 If asking fails three times, for example because the login has expired, it stops.
+
+*Added 2026-12-31:* the last row. A change of who can open an app can take some seconds
+([docs/02](02-app-access.md#decisions), D3), and until then nothing on the page said so.
+While a form is under way, the page isn't loaded again for a change, which would drop its answer.
 
 ### Accessibility
 
