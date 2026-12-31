@@ -11,8 +11,8 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
-// The new console's pages about a secret (docs/04-new-console.md, "Entering a
-// secret"). SetSecret does the work, as for today's pages.
+// The pages about a secret (docs/04-new-console.md, "Entering a
+// secret"). SetSecret does the work.
 
 func secretPath(app, name, after string) string {
 	return "/apps/" + url.PathEscape(app) + "/secrets/" + url.PathEscape(name) + after
@@ -38,17 +38,17 @@ func (p *Publisher) aboutSecret(ctx context.Context, u User, app, name string) (
 
 func (s *Status) hasSecret(name string) bool { return slices.Contains(s.Secrets, name) }
 
-func (p *Publisher) newSecretPage(rw http.ResponseWriter, r *http.Request, u User) error {
+func (p *Publisher) secretPage(rw http.ResponseWriter, r *http.Request, u User) error {
 	app, name := r.PathValue("app"), r.PathValue("name")
 	s, f, err := p.aboutSecret(r.Context(), u, app, name)
 	if err != nil {
 		return err
 	}
-	p.show(rw, http.StatusOK, &console.Secret{Frame: f, App: app, Name: name, Set: s.hasSecret(name)})
+	p.show(rw, http.StatusOK, &console.Secret{Frame: f, App: app, Name: name, Set: s.hasSecret(name), New: s.Newest == 0})
 	return nil
 }
 
-func (p *Publisher) newSecretRemovePage(rw http.ResponseWriter, r *http.Request, u User) error {
+func (p *Publisher) secretRemovePage(rw http.ResponseWriter, r *http.Request, u User) error {
 	app, name := r.PathValue("app"), r.PathValue("name")
 	s, f, err := p.aboutSecret(r.Context(), u, app, name)
 	if err != nil {
@@ -58,13 +58,13 @@ func (p *Publisher) newSecretRemovePage(rw http.ResponseWriter, r *http.Request,
 		http.Redirect(rw, r, secretPath(app, name, "/removed"), http.StatusSeeOther)
 		return nil
 	}
-	p.show(rw, http.StatusOK, &console.SecretRemove{Frame: f, App: app, Name: name})
+	p.show(rw, http.StatusOK, &console.SecretRemove{Frame: f, App: app, Name: name, New: s.Newest == 0})
 	return nil
 }
 
-// newSecretNow is the page after a change. Anyone can make a link to it, so it
+// secretNow is the page after a change. Anyone can make a link to it, so it
 // asks how things are and takes only the names from the address.
-func (p *Publisher) newSecretNow(removed bool) func(http.ResponseWriter, *http.Request, User) error {
+func (p *Publisher) secretNow(removed bool) func(http.ResponseWriter, *http.Request, User) error {
 	return func(rw http.ResponseWriter, r *http.Request, u User) error {
 		app, name := r.PathValue("app"), r.PathValue("name")
 		s, f, err := p.aboutSecret(r.Context(), u, app, name)
@@ -117,10 +117,10 @@ func (p *Publisher) appHas(ctx context.Context, s *Status, name string, set bool
 	return has, err
 }
 
-// newSecretDone answers a change that SetSecret made, or didn't. After one that
+// secretDone answers a change that SetSecret made, or didn't. After one that
 // worked, loading the page again must send nothing twice. What the app server
 // said is kept nowhere, so that answer can't be an address of its own.
-func (p *Publisher) newSecretDone(rw http.ResponseWriter, r *http.Request, u User, removing bool, err error) error {
+func (p *Publisher) secretDone(rw http.ResponseWriter, r *http.Request, u User, removing bool, err error) error {
 	app, name := r.PathValue("app"), r.PathValue("name")
 	if err == nil {
 		after := "/saved"

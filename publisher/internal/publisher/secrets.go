@@ -181,22 +181,13 @@ func (p *Publisher) secretsOf(ctx context.Context, app string) (*secretSet, erro
 	return set, nil
 }
 
-// What the console says after a change, behind the name of the secret.
-const (
-	isSet          = " is set."
-	isRemoved      = " is removed."
-	isSetLater     = " is saved. The app gets it when the app server answers again."
-	isRemovedLater = " is removed here. The app loses it when the app server answers again."
-	isSetUndeploy  = " is saved. The app gets it when it is deployed."
-	isSetStopped   = " is saved. The app is stopped, and gets it when it is started again."
-)
-
 // saveSecret seals a value and saves it, or removes it if it is nil, and then
 // sends the set to the worker. It needs the app's lock.
-func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string, value *string) (notice string, err error) {
+func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string, value *string) error {
 	app := a.Name
 	w, away := p.worker.state(ctx)
 	send := false
+	var err error
 	if away != nil {
 		p.log.Warn("asking the worker for its apps", "err", away)
 		err = p.maySaveAway(ctx, app)
@@ -204,7 +195,7 @@ func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string,
 		send, err = p.maySave(ctx, u, app, w, name, value)
 	}
 	if err != nil {
-		return "", err
+		return err
 	}
 
 	var sealed sealedSecret
@@ -212,7 +203,7 @@ func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string,
 	if value != nil {
 		event = "secret.set"
 		if sealed, err = p.sealer.seal(app, name, *value); err != nil {
-			return "", err
+			return err
 		}
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
@@ -240,44 +231,34 @@ func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string,
 		}
 		return p.audit(ctx, tx, u, app, event, name, "")
 	}); err != nil {
-		return "", err
+		return err
 	}
 
 	// It is saved. From here on nothing is a failure to save.
-	now, later, undeployed := isSet, isSetLater, isSetUndeploy
 	saved, with := "saved", "with"
 	if value == nil {
-		now, later, undeployed = isRemoved, isRemovedLater, isRemoved
 		saved, with = "removed", "without"
 	}
 	if away != nil {
-		if a.Newest == 0 {
-			return undeployed, nil
-		}
-		return later, nil
+		return nil // it gets the set once it answers
 	}
-	there, known := w.apps[app]
-	if !known || !send {
-		return undeployed, nil // it gets the set with a deploy, or after an adoption
+	if _, known := w.apps[app]; !known || !send {
+		return nil // it gets the set with a deploy, or after an adoption
 	}
 	why, err := p.putSecrets(ctx, app)
 	var refused *workerError
 	switch {
 	case errors.As(err, &refused):
-		return "", &userError{title: capital(saved), status: http.StatusOK, output: refused.text,
+		return &userError{title: capital(saved), status: http.StatusOK, output: refused.text,
 			text: fmt.Sprintf("%s is %s, but the app server hasn't taken the change yet. This is tried again every half a minute. If it stays that way, tell the operator", name, saved)}
 	case err != nil:
 		p.log.Warn("sending secrets", "app", app, "err", err)
-		return later, nil
+		return nil // tried again
 	case why != "":
-		return "", &userError{title: capital(saved), status: http.StatusOK, output: why,
+		return &userError{title: capital(saved), status: http.StatusOK, output: why,
 			text: fmt.Sprintf("%s is %s, but %s didn't start %s it", name, saved, app, with)}
-	case there.State == "new":
-		return undeployed, nil
-	case there.State == "stopped" && value != nil:
-		return isSetStopped, nil
 	}
-	return now, nil
+	return nil
 }
 
 // maySaveAway is maySave for when the worker doesn't answer.

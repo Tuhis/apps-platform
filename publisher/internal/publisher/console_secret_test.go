@@ -7,7 +7,6 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -30,40 +29,10 @@ func (e *env) post(who as, path string, form url.Values) (*http.Response, string
 	return resp, string(b)
 }
 
-func TestNewAddressesDontExistToday(t *testing.T) {
-	e := setup(t)
-	e.publish(anna, "todo")
-	newOnes := []string{"/apps/todo/secrets/KEY/saved", "/apps/todo/secrets/KEY/removed", "/apps/todo/secrets/KEY/remove", "/state", "/apps/todo/state"}
-	for _, setting := range []string{"", "id-bob"} {
-		e.p.cfg.NewConsole = setting
-		for _, who := range []as{anna, {id: "id-stranger", name: "stranger"}} {
-			none, noText := e.open(who, "GET", "/apps/todo/secrets/KEY/nonsense", nil)
-			if none.StatusCode != 404 {
-				t.Fatal(none.StatusCode)
-			}
-			for _, path := range newOnes {
-				resp, text := e.open(who, "GET", path, nil)
-				resp.Header.Del("Date")
-				none.Header.Del("Date")
-				if resp.StatusCode != 404 || text != noText || !reflect.DeepEqual(resp.Header, none.Header) {
-					t.Errorf("%q, %s, %s: %d %v %q", setting, who.name, path, resp.StatusCode, resp.Header, text)
-				}
-			}
-		}
-	}
-	e.p.cfg.NewConsole = "id-anna"
-	for _, path := range newOnes {
-		if resp, _ := e.open(anna, "GET", path, nil); resp.StatusCode == 404 {
-			t.Errorf("%s: %d", path, resp.StatusCode)
-		}
-	}
-}
-
 // Each page about a secret says what is so when it is opened, whoever made the
 // link and whatever happened before.
 func TestPagesAboutASecretSayWhatIsSo(t *testing.T) {
 	e := setup(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.worker.enforced = []string{"memory"}
 	e.publish(anna, "todo")
 	const page, name, app = "/apps/todo/secrets/KEY", `<bdi class="name">KEY</bdi>`, `<bdi class="name">todo</bdi>`
@@ -154,78 +123,76 @@ func (b *syncBuffer) Write(p []byte) (int, error) {
 }
 
 func TestSecretsValueIsNowhere(t *testing.T) {
-	eachConsole(t, func(t *testing.T, e *env) {
-		e.publish(anna, "todo")
-		var logged syncBuffer
-		e.p.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
-		const value, page = "sk-Very5ecret", "/apps/todo/secrets/KEY"
-		look := func(what string, resp *http.Response, text string) {
-			t.Helper()
-			var all strings.Builder
-			all.WriteString(text)
-			for h := range maps.Values(resp.Header) {
-				all.WriteString(strings.Join(h, "\n"))
-			}
-			if strings.Contains(all.String(), value) {
-				t.Errorf("%s has the value: %s", what, all.String())
-			}
+	e := setup(t)
+	e.publish(anna, "todo")
+	var logged syncBuffer
+	e.p.log = slog.New(slog.NewTextHandler(&logged, &slog.HandlerOptions{Level: slog.LevelDebug}))
+	const value, page = "sk-Very5ecret", "/apps/todo/secrets/KEY"
+	look := func(what string, resp *http.Response, text string) {
+		t.Helper()
+		var all strings.Builder
+		all.WriteString(text)
+		for h := range maps.Values(resp.Header) {
+			all.WriteString(strings.Join(h, "\n"))
 		}
-		long := value + strings.Repeat("a", 5*maxSecret)
-		for what, c := range map[string]struct {
-			path, value, logs string
-			down, stopped     bool
-			who               as
-		}{
-			"saved":             {path: page, value: value, who: anna},
-			"not started":       {path: page, value: value, logs: "needs another", who: anna},
-			"not saved":         {path: page, value: value, logs: "disk full", who: anna},
-			"server away":       {path: page, value: value, down: true, who: anna},
-			"stopped":           {path: page, value: value, stopped: true, who: anna},
-			"with a NUL":        {path: page, value: value + "\x00", who: anna},
-			"too long":          {path: page, value: value + strings.Repeat("a", maxSecret), who: anna},
-			"more than is read": {path: page, value: long, who: anna},
-			"a bad name":        {path: "/apps/todo/secrets/key", value: value, who: anna},
-			"someone else's":    {path: page, value: value, who: bob},
-			"without a role":    {path: page, value: value, who: as{id: "id-stranger", name: "stranger"}},
-		} {
-			e.worker.Lock()
-			e.worker.logs, e.worker.down = c.logs, c.down
-			e.worker.Unlock()
-			e.p.db.Exec(`UPDATE apps SET stopped = $1`, c.stopped)
-			resp, text := e.post(c.who, c.path, url.Values{"value": {c.value}})
-			if (resp.StatusCode == 303) != (what == "saved") {
-				t.Errorf("%s: %d", what, resp.StatusCode)
-			}
-			look(what, resp, text)
+		if strings.Contains(all.String(), value) {
+			t.Errorf("%s has the value: %s", what, all.String())
 		}
-		e.worker.logs, e.worker.down = "", false
-		e.p.db.Exec(`UPDATE apps SET stopped = false`)
-		if resp, _ := e.post(anna, page, url.Values{"value": {value}}); resp.StatusCode != 303 || e.worker.apps["todo"].secrets["KEY"] != value {
-			t.Fatal(resp.StatusCode)
+	}
+	long := value + strings.Repeat("a", 5*maxSecret)
+	for what, c := range map[string]struct {
+		path, value, logs string
+		down, stopped     bool
+		who               as
+	}{
+		"saved":             {path: page, value: value, who: anna},
+		"not started":       {path: page, value: value, logs: "needs another", who: anna},
+		"not saved":         {path: page, value: value, logs: "disk full", who: anna},
+		"server away":       {path: page, value: value, down: true, who: anna},
+		"stopped":           {path: page, value: value, stopped: true, who: anna},
+		"with a NUL":        {path: page, value: value + "\x00", who: anna},
+		"too long":          {path: page, value: value + strings.Repeat("a", maxSecret), who: anna},
+		"more than is read": {path: page, value: long, who: anna},
+		"a bad name":        {path: "/apps/todo/secrets/key", value: value, who: anna},
+		"someone else's":    {path: page, value: value, who: bob},
+		"without a role":    {path: page, value: value, who: as{id: "id-stranger", name: "stranger"}},
+	} {
+		e.worker.Lock()
+		e.worker.logs, e.worker.down = c.logs, c.down
+		e.worker.Unlock()
+		e.p.db.Exec(`UPDATE apps SET stopped = $1`, c.stopped)
+		resp, text := e.post(c.who, c.path, url.Values{"value": {c.value}})
+		if (resp.StatusCode == 303) != (what == "saved") {
+			t.Errorf("%s: %d", what, resp.StatusCode)
 		}
-		for _, path := range []string{"/", "/apps/todo", page, page + "/saved", page + "/remove", page + "/removed"} {
-			resp, text := e.open(anna, "GET", path, nil)
-			look(path, resp, text)
+		look(what, resp, text)
+	}
+	e.worker.logs, e.worker.down = "", false
+	e.p.db.Exec(`UPDATE apps SET stopped = false`)
+	if resp, _ := e.post(anna, page, url.Values{"value": {value}}); resp.StatusCode != 303 || e.worker.apps["todo"].secrets["KEY"] != value {
+		t.Fatal(resp.StatusCode)
+	}
+	for _, path := range []string{"/", "/apps/todo", page, page + "/saved", page + "/remove", page + "/removed"} {
+		resp, text := e.open(anna, "GET", path, nil)
+		look(path, resp, text)
+	}
+	for _, table := range []string{"audit", "outbox", "apps", "versions"} {
+		var text string
+		if err := e.p.db.QueryRow(`SELECT coalesce(json_agg(t)::text, '') FROM ` + table + ` AS t`).Scan(&text); err != nil || strings.Contains(text, value) {
+			t.Errorf("%s: %v %s", table, err, text)
 		}
-		for _, table := range []string{"audit", "outbox", "apps", "versions"} {
-			var text string
-			if err := e.p.db.QueryRow(`SELECT coalesce(json_agg(t)::text, '') FROM ` + table + ` AS t`).Scan(&text); err != nil || strings.Contains(text, value) {
-				t.Errorf("%s: %v %s", table, err, text)
-			}
-		}
-		logged.Lock()
-		defer logged.Unlock()
-		if text := logged.String(); !strings.Contains(text, "secret.set") || strings.Contains(text, value) {
-			t.Errorf("the log: %s", text)
-		}
-	})
+	}
+	logged.Lock()
+	defer logged.Unlock()
+	if text := logged.String(); !strings.Contains(text, "secret.set") || strings.Contains(text, value) {
+		t.Errorf("the log: %s", text)
+	}
 }
 
 // With a public key, a value can be saved without the app having it. The pages
 // say which of the two is so.
 func TestPagesAboutASealedSecretSayWhatIsSo(t *testing.T) {
 	e, _ := setupSealed(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.publish(anna, "todo")
 	const page, name, app = "/apps/todo/secrets/KEY", `<bdi class="name">KEY</bdi>`, `<bdi class="name">todo</bdi>`
 	says := func(path, want string, never ...string) {

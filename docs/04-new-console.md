@@ -251,7 +251,9 @@ it.
 | `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/repairs`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
-| `/assets/<hash>/<file>` | D11 | New. `/console.css` stays as long as today's pages |
+| `/assets/<hash>/<file>` | D11 | New. `/console.css` is for the pages of an invite link only: they work without a login, so they load one file, whose address never changes and which names no fonts |
+| `/join/<app>/<secret>`, and `/new` below it; `/joining` | What an invite link opens. For strangers too, so without the menu and without a script | From R3, in the new look since 2026-12-31 |
+| `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means. The app's invite link (R3) is there too | From R2, in the new look since 2026-12-31 |
 
 The menu has two entries, Apps and Your agent, and a third for the operator: at the bottom on a phone, at the top on a
 computer. A viewer has nothing to connect, so they get none. The round button with one's
@@ -405,6 +407,11 @@ still to come when `NC8` is built.
 3. The setting becomes "everyone". Links, addresses and the database stay, so the way back
    is the setting.
 4. A week later, `NC7` removes today's pages and the setting.
+
+*Revised 2026-12-31: the owner tried it, said yes and had the old pages removed the same day,
+before the pass by hand of `NC7`. From then on the way back is the release before. The pages
+where an author chooses who can open an app (`OA4` of [R2](02-app-access.md)) came with the old
+look, and have the new one since.*
 
 The setting is made on the private side, like the others.
 

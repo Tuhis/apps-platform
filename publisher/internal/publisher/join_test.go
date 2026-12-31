@@ -21,6 +21,7 @@ import (
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
 	"github.com/Tuhis/apps-platform/publisher/internal/access/accesstest"
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
 	"github.com/Tuhis/apps-platform/publisher/internal/registrar"
 	"github.com/Tuhis/apps-platform/publisher/internal/registrar/keycloaktest"
 )
@@ -95,7 +96,7 @@ func (e *env) link(app string, form ...string) string {
 		change = form[0]
 	}
 	status, text := e.browse(anna, "POST", "/apps/"+app+"/invite", url.Values{"change": {change}}, nil)
-	m := regexp.MustCompile(`value="https://console\.example\.com(/join/[^"]+)"`).FindStringSubmatch(text)
+	m := regexp.MustCompile(`<pre data-copy>https://console\.example\.com(/join/[^<]+)</pre>`).FindStringSubmatch(text)
 	if status != 200 || m == nil {
 		e.t.Fatal(status, text)
 	}
@@ -115,7 +116,7 @@ func (e *env) joining(who as, method, link string) (int, string) {
 
 func (e *env) joins(who as, link string) {
 	e.t.Helper()
-	if status, text := e.joining(who, "GET", link); status != 200 || !strings.Contains(text, "Join as "+who.name) {
+	if status, text := e.joining(who, "GET", link); status != 200 || !strings.Contains(plainText(text), "Join as "+who.name) {
 		e.t.Fatal(status, text)
 	}
 	if status, text := e.joining(who, "POST", link); status != 200 || !strings.Contains(text, "You can open ") {
@@ -236,7 +237,7 @@ func TestJoiningWithAnAccount(t *testing.T) {
 		t.Fatal(resp.StatusCode, c, resp.Header)
 	}
 	wantText(t, string(b), "anna invites you to todo", `href="/joining"`, `href="`+link+`/new"`)
-	wantText(t, func() string { _, text := e.joining(dave, "GET", link); return text }(), "Join as dave")
+	wantText(t, func() string { _, text := e.joining(dave, "GET", link); return plainText(text) }(), "Join as dave")
 	if e.count(`SELECT count(*) FROM audit`) != before || e.count(`SELECT count(*) FROM joins`)+e.count(`SELECT count(*) FROM users WHERE id = 'id-dave'`) != 0 {
 		t.Fatal("something changed")
 	}
@@ -260,14 +261,14 @@ func TestJoiningWithAnAccount(t *testing.T) {
 	}
 	e.same()
 
-	wantText(t, e.page("/apps/todo/sharing"), "joined through the link, 20", "37 more people can join")
+	wantText(t, e.page("/apps/todo/sharing"), "Joined through the link, ", "37 more people can join")
 	wantText(t, e.must(anna, "list_apps", nil), "open invite link: 37 more")
 	wantText(t, e.admin("GET", "/invites"), "todo", "anna", "id-anna")
 
 	// carl is let in by hand, so nothing says that he came through the link.
 	e.role(carl, access.Viewer)
 	e.posted(anna, "todo", "change", "add", "who", carl.id)
-	if text := e.page("/apps/todo/sharing"); strings.Count(text, "joined through the link") != 3 {
+	if text := e.page("/apps/todo/sharing"); strings.Count(text, "Joined through the link") != 3 {
 		t.Fatal(text)
 	}
 
@@ -667,7 +668,7 @@ func TestWhenTheRegistrarFails(t *testing.T) {
 	f.before = nil
 	e.cfg.RegistrarURL = ""
 	e.start()
-	wantText(t, func() string { _, text := e.browse(as{}, "GET", link, nil, nil); return text }(), "can't be made right now")
+	wantText(t, func() string { _, text := e.browse(as{}, "GET", link, nil, nil); return text }(), "can’t be made right now")
 	e.refuses(link, "wim", errNewOnly)
 	e.joins(dave, link)
 }
@@ -1031,4 +1032,34 @@ func TestFromTheLinkToAnAccount(t *testing.T) {
 		t.Fatal(status, text)
 	}
 	e.noTrace(password, link[strings.LastIndex(link, "/")+1:])
+}
+
+// Without a login the proxy lets nothing through for these pages but their own
+// addresses and /console.css.
+func TestThePagesOfALinkLoadOnlyWhatIsThere(t *testing.T) {
+	e, _, _ := inviting(t)
+	link := e.link("todo")
+	loads := regexp.MustCompile(`(?:src|<link[^>]* href)="([^"]*)"|<script|url\(|@import`)
+	check := func(status int, text string) {
+		t.Helper()
+		if got := loads.FindAllStringSubmatch(text, -1); len(got) != 1 || got[0][1] != console.JoinStyles {
+			t.Errorf("%d: %q", status, got)
+		}
+		for _, menu := range []string{"/connect", "/operator", "<nav"} {
+			if strings.Contains(text, menu) {
+				t.Errorf("%d has %q", status, menu)
+			}
+		}
+	}
+	check(e.browse(as{}, "GET", link, nil, nil))
+	check(e.browse(as{}, "GET", link+"/new", nil, nil))
+	check(e.register(link, e.form(link), "x"))
+	check(e.browse(as{}, "GET", link+"x", nil, nil))
+	check(e.joining(dave, "GET", link))
+	check(e.joining(dave, "POST", link))
+	check(e.register(link, e.form(link), "zoe"))
+	status, styles := e.browse(as{}, "GET", console.JoinStyles, nil, nil)
+	if status != 200 || !strings.Contains(styles, ".button") || loads.MatchString(styles) {
+		t.Error(status, loads.FindAllString(styles, -1))
+	}
 }

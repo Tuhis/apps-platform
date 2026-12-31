@@ -20,11 +20,11 @@ func TestRebuildAll(t *testing.T) {
 	e.must(anna, "rollback", args{"app": "todo", "version": 1})
 	value := "x"
 	for _, name := range []string{"KEY", "OLD"} {
-		if _, err := e.p.SetSecret(t.Context(), User{ID: anna.id, Name: anna.name}, "todo", name, &value); err != nil {
+		if err := e.p.SetSecret(t.Context(), User{ID: anna.id, Name: anna.name}, "todo", name, &value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := e.p.SetSecret(t.Context(), User{ID: anna.id, Name: anna.name}, "todo", "OLD", nil); err != nil {
+	if err := e.p.SetSecret(t.Context(), User{ID: anna.id, Name: anna.name}, "todo", "OLD", nil); err != nil {
 		t.Fatal(err)
 	}
 	deploy("paused", "")
@@ -60,7 +60,7 @@ done`
 	if got := e.admin("POST", "/rebuild-all"); got != want {
 		t.Fatal(got)
 	}
-	if _, err := e.p.SetSecret(t.Context(), User{ID: anna.id, Name: anna.name}, "todo", "KEY", &value); err != nil {
+	if err := e.p.SetSecret(t.Context(), User{ID: anna.id, Name: anna.name}, "todo", "KEY", &value); err != nil {
 		t.Fatal(err)
 	}
 	if got := e.admin("POST", "/rebuild-all"); strings.Contains(got, "KEY") {
@@ -101,7 +101,7 @@ func TestARebuildIsStored(t *testing.T) {
 	value := "x"
 	for app, who := range map[string]as{"gone": anna, "stays": bob} {
 		for _, name := range []string{"KEY", "OTHER"} {
-			if _, err := e.p.SetSecret(t.Context(), who.user(), app, name, &value); err != nil {
+			if err := e.p.SetSecret(t.Context(), who.user(), app, name, &value); err != nil {
 				t.Fatal(err)
 			}
 		}

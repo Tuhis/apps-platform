@@ -1,0 +1,13 @@
+/* What an invite link opens. */
+.join { padding-top: 1.5rem; }
+.invited .icon { width: 5rem; border-radius: 1.25rem; margin-bottom: 1.25rem; }
+.join .card > .button + .button { margin-top: .75rem; }
+.join .card > .button:first-child, .join .card > input[type=hidden]:first-child + .button { margin-top: 0; }
+.join .card > p:not(:last-child) { margin-bottom: 1rem; }
+.join .help { margin: .5rem 0 1.1rem; }
+.join .wrong { margin-bottom: .6rem; color: var(--bad); font-weight: 600; }
+.account-new dt { color: var(--soft); }
+.account-new dd { margin: 0 0 1rem; }
+.account-new code { font-size: 1.2rem; user-select: all; }
+.share .two .button + .button { margin-top: .6rem; }
+.share .help + .help { margin-top: .5rem; }

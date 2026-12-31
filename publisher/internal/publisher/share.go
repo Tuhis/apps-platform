@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
 // How authors choose who can open their apps: in the console, or through their
@@ -104,6 +105,11 @@ func (p *Publisher) Shared(ctx context.Context, u User, app string) (*Shared, er
 	if _, err := ownApp(ctx, p.db, u, app); err != nil {
 		return nil, err
 	}
+	return p.sharedNow(ctx, app)
+}
+
+// sharedNow doesn't ask whose app it is.
+func (p *Publisher) sharedNow(ctx context.Context, app string) (*Shared, error) {
 	record, have, haveErr, err := p.readBoth(ctx, app)
 	if err != nil {
 		return nil, err
@@ -187,7 +193,7 @@ func (p *Publisher) openTo(ctx context.Context, u User, app string) string {
 }
 
 func (p *Publisher) sharePage(app string) string {
-	return p.cfg.PublicURL + "/apps/" + url.PathEscape(app) + "/sharing"
+	return p.cfg.PublicURL + sharingPath(app)
 }
 
 type (
@@ -284,20 +290,65 @@ func (p *Publisher) nowShared(ctx context.Context, u User, app string, inForce b
 	return s.describe(), nil
 }
 
-// The console's page.
-
-type sharingPage struct {
-	*Shared
-	Guests []guest // with names that tell them apart
-	CanAdd []addable
-	Max    int // guests
-	Link   *Invitation
-	Joined map[string]time.Time // the guests who came through a link
-}
-
-type addable struct{ ID, Name string }
+// The console's pages.
 
 const sharingChanged = "Who can open it is changed."
+
+// notInForce says so on a page, or is empty.
+func (s *Shared) notInForce() string {
+	var all []string
+	switch {
+	case s.Unknown:
+		all = append(all, "Whether the last change is in force can’t be told right now.")
+	case !s.InForce:
+		all = append(all, "The last change is saved, but not in force yet. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds.")
+	}
+	if s.Left != nil {
+		all = append(all, "Not let in until the operator has looked at it: "+strings.Join(s.Left, ", ")+".")
+	}
+	return strings.Join(all, " ")
+}
+
+// sharingForms are what the author and an operator choose from.
+func (p *Publisher) sharingForms(ctx context.Context, s *Shared, to string) (console.SharingForms, error) {
+	f := console.SharingForms{App: s.App, To: to, Everyone: s.Everyone, Most: len(s.Guests) >= maxGuests, NotYet: s.notInForce()}
+	can, err := p.canBeAdded(ctx)
+	if err != nil {
+		return f, err
+	}
+	names := map[string]int{}
+	for _, c := range can {
+		names[c.name]++
+	}
+	for _, g := range s.Guests {
+		if g.Name != "" && !slices.ContainsFunc(can, func(c person) bool { return c.id == g.ID }) {
+			names[g.Name]++
+		}
+	}
+	apart := func(name string, firstSeen time.Time) string {
+		if names[name] > 1 {
+			return fmt.Sprintf("%s, here since %s", name, firstSeen.UTC().Format(timeFormat))
+		}
+		return name
+	}
+	joined, err := p.joinedAt(ctx, s.App)
+	if err != nil {
+		return f, err
+	}
+	for _, g := range s.Guests {
+		one := console.Guest{ID: g.ID, Name: apart(g.Called(), time.Unix(g.seen, 0))}
+		if at, ok := joined[g.ID]; ok {
+			one.Notes = []string{console.JoinedAt(at)}
+		}
+		f.Guests = append(f.Guests, one)
+	}
+	for _, c := range can {
+		if c.id != s.Owner && !slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id }) {
+			f.CanAdd = append(f.CanAdd, console.Guest{ID: c.id, Name: apart(c.name, c.firstSeen)})
+		}
+	}
+	return f, nil
+}
 
 func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error)) {
 	handle("GET /apps/{app}/sharing", func(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -306,55 +357,37 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 		if err != nil {
 			return err
 		}
-		pg := sharingPage{Shared: s, Max: maxGuests}
-		if pg.Link, err = p.Invitation(r.Context(), u, app); err != nil {
-			return err
-		}
-		if pg.Joined, err = p.joinedAt(r.Context(), app); err != nil {
-			return err
-		}
-		can, err := p.canBeAdded(r.Context())
+		link, err := p.Invitation(r.Context(), u, app)
 		if err != nil {
 			return err
 		}
-		names := map[string]int{}
-		for _, c := range can {
-			names[c.name]++
+		pg := &console.Sharing{Notice: notice(rw, r, app)}
+		if !link.Off {
+			pg.Link = &console.SharingLink{App: app, URL: link.URL, Room: link.Room, Why: link.Why}
 		}
-		for _, g := range s.Guests {
-			if g.Name != "" && !slices.ContainsFunc(can, func(c person) bool { return c.id == g.ID }) {
-				names[g.Name]++
-			}
+		if pg.SharingForms, err = p.sharingForms(r.Context(), s, sharingPath(app)); err != nil {
+			return err
 		}
-		apart := func(name string, firstSeen time.Time) string {
-			if names[name] > 1 {
-				return fmt.Sprintf("%s, here since %s", name, firstSeen.UTC().Format(timeFormat))
-			}
-			return name
+		if pg.Frame, err = p.frame(r.Context(), u, "Who can open "+app, "apps"); err != nil {
+			return err
 		}
-		for _, g := range s.Guests {
-			g.Name = apart(g.Name, time.Unix(g.seen, 0))
-			pg.Guests = append(pg.Guests, g)
-		}
-		for _, c := range can {
-			if c.id == u.ID || slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id }) {
-				continue
-			}
-			pg.CanAdd = append(pg.CanAdd, addable{c.id, apart(c.name, c.firstSeen)})
-		}
-		p.render(rw, http.StatusOK, "sharing", page{User: u, Title: "Who can open " + app, Notice: notice(rw, r, app), Data: pg})
+		p.show(rw, http.StatusOK, pg)
 		return nil
 	})
 	handle("GET /apps/{app}/sharing/everyone", func(rw http.ResponseWriter, r *http.Request, u User) error {
-		s, err := p.Shared(r.Context(), u, r.PathValue("app"))
+		app := r.PathValue("app")
+		if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
+			return err
+		}
+		f, err := p.frame(r.Context(), u, "Open "+app+" to everyone here?", "apps")
 		if err != nil {
 			return err
 		}
-		p.render(rw, http.StatusOK, "everyone", page{User: u, Title: "Open " + s.App + " to everyone here?", Data: s})
+		p.show(rw, http.StatusOK, &console.SharingEveryone{Frame: f, App: app})
 		return nil
 	})
 	handle("POST /apps/{app}/sharing", func(rw http.ResponseWriter, r *http.Request, u User) error {
-		r.Body = http.MaxBytesReader(rw, r.Body, 4<<10)
+		r.Body = http.MaxBytesReader(rw, r.Body, maxActionForm)
 		if err := r.ParseForm(); err != nil {
 			return refuse("the form didn't arrive whole")
 		}
@@ -384,6 +417,8 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 		return done(rw, r, app, "/sharing", text)
 	})
 }
+
+func sharingPath(app string) string { return "/apps/" + url.PathEscape(app) + "/sharing" }
 
 // closedWithAll is what the audit log says about an app that adminCloseAll closed.
 const closedWithAll = "invited with all"

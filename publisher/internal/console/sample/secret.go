@@ -6,8 +6,10 @@ func init() {
 	const app, name, address = "plant-diary", "WEATHER_API_KEY", "https://plant-diary.apps.example.com"
 	f := frame(name+" for "+app, "")
 	add("secret", &console.Secret{Frame: f, App: app, Name: name})
+	add("secret-new", &console.Secret{Frame: f, App: app, Name: name, New: true})
 	add("secret-replace", &console.Secret{Frame: f, App: app, Name: name, Set: true})
 	add("secret-remove", &console.SecretRemove{Frame: f, App: app, Name: name})
+	add("secret-remove-new", &console.SecretRemove{Frame: f, App: app, Name: name, New: true})
 
 	add("secret-saved", &console.SecretNow{Frame: f, App: app, Name: name, Known: true, Set: true, Open: address})
 	add("secret-saved-waiting", &console.SecretNow{Frame: f, App: app, Name: name, Known: true, Set: true, Waiting: true, Open: address})

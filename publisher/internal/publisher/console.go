@@ -4,10 +4,8 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
-	"embed"
 	"errors"
 	"fmt"
-	"html/template"
 	"net/http"
 	"net/url"
 	"os"
@@ -22,24 +20,7 @@ import (
 // The console is for what an agent shouldn't see or can't do: typing secrets,
 // and a look at one's apps. The proxy keeps out who isn't signed in.
 
-//go:embed console.html
-var consoleFiles embed.FS
-
-var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"ago": func(t time.Time) string { return t.UTC().Format(timeFormat) },
-}).ParseFS(consoleFiles, "console.html"))
-
 const maxSecret = 32 << 10 // as in the worker
-
-type page struct {
-	User   User
-	Viewer bool // may look at their apps, and change nothing
-	Title  string
-	Notice string
-	Error  string
-	Output string // from the worker: untrusted, and escaped like everything
-	Data   any
-}
 
 func (p *Publisher) console() http.Handler {
 	h, _ := p.consoleRoutes()
@@ -48,9 +29,7 @@ func (p *Publisher) console() http.Handler {
 
 // consoleRoutes also returns the pattern of every route, for the tests.
 func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
-	// Someone who has today's console gets today, where the new one's own routes
-	// are addresses that don't exist.
-	mux, today := http.NewServeMux(), http.NewServeMux()
+	mux := http.NewServeMux()
 	// Whatever isn't marked otherwise needs a creator. The question comes before
 	// the app is looked up, so a refusal doesn't say whether there is one.
 	answer := func(q access.Question, f func(rw http.ResponseWriter, r *http.Request, u User) error) http.HandlerFunc {
@@ -75,37 +54,12 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 	needs := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
 		patterns = append(patterns, pattern)
 		mux.HandleFunc(pattern, answer(q, f))
-		today.HandleFunc(pattern, answer(q, f))
 	}
 	handle := func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
 		needs(access.Publish, pattern, f)
 	}
-	needs(access.OpenApps, "GET /{$}", func(rw http.ResponseWriter, r *http.Request, u User) error {
-		if p.hasNewConsole(u) {
-			return p.newApps(rw, r, u)
-		}
-		viewer, err := p.isViewer(r.Context(), u)
-		if err != nil {
-			return err
-		}
-		apps, err := p.appList(r.Context(), u)
-		if err != nil {
-			return err
-		}
-		p.render(rw, http.StatusOK, "apps", page{User: u, Viewer: viewer, Title: "Your apps", Data: apps})
-		return nil
-	})
-	needs(access.OpenApps, "GET /connect", func(rw http.ResponseWriter, r *http.Request, u User) error {
-		if p.hasNewConsole(u) {
-			return p.newConnect(rw, r, u)
-		}
-		viewer, err := p.isViewer(r.Context(), u)
-		if err != nil {
-			return err
-		}
-		p.render(rw, http.StatusOK, "connect", page{User: u, Viewer: viewer, Title: "Connect your agent", Data: p.cfg})
-		return nil
-	})
+	needs(access.OpenApps, "GET /{$}", p.appsPage)
+	needs(access.OpenApps, "GET /connect", p.connectPage)
 	needs(access.OpenApps, "GET /apps/{app}", p.appPage)
 	needs(access.OpenApps, "GET /apps/{app}/versions/{version}/source", func(rw http.ResponseWriter, r *http.Request, u User) error {
 		app := r.PathValue("app")
@@ -140,21 +94,7 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		defer free()
 		return p.sendData(rw, r, u, r.PathValue("app"))
 	})
-	handle("GET /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {
-		if p.hasNewConsole(u) {
-			return p.newSecretPage(rw, r, u)
-		}
-		app, name := r.PathValue("app"), r.PathValue("name")
-		if _, err := p.RequestSecret(r.Context(), u, app, name); err != nil {
-			return err
-		}
-		a, err := ownApp(r.Context(), p.db, u, app)
-		if err != nil {
-			return err
-		}
-		p.render(rw, http.StatusOK, "secret", page{User: u, Title: name + " for " + app, Data: map[string]any{"App": app, "Name": name, "Deployed": a.Newest > 0}})
-		return nil
-	})
+	handle("GET /apps/{app}/secrets/{name}", p.secretPage)
 	handle("POST /apps/{app}/secrets/{name}", func(rw http.ResponseWriter, r *http.Request, u User) error {
 		r.Body = http.MaxBytesReader(rw, r.Body, 4*maxSecret) // encoded
 		if err := r.ParseForm(); err != nil {
@@ -162,51 +102,27 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		}
 		app, name := r.PathValue("app"), r.PathValue("name")
 		if r.PostForm.Has("remove") {
-			notice, err := p.SetSecret(r.Context(), u, app, name, nil)
-			if p.hasNewConsole(u) {
-				return p.newSecretDone(rw, r, u, true, err)
-			} else if err != nil {
-				return err
-			}
-			return done(rw, r, app, "", name+notice)
+			return p.secretDone(rw, r, u, true, p.SetSecret(r.Context(), u, app, name, nil))
 		}
 		// Browsers send line breaks as CRLF, and a pasted key often ends in one.
 		value := strings.TrimSpace(strings.ReplaceAll(r.PostForm.Get("value"), "\r\n", "\n"))
-		notice, err := p.SetSecret(r.Context(), u, app, name, &value)
-		if p.hasNewConsole(u) {
-			return p.newSecretDone(rw, r, u, false, err)
-		} else if err != nil {
-			return err
-		}
-		return done(rw, r, app, "", name+notice)
+		return p.secretDone(rw, r, u, false, p.SetSecret(r.Context(), u, app, name, &value))
 	})
 	p.sharingPages(handle)
 	p.invitePages(handle)
 	p.joiningRoutes(mux)
-	p.joiningRoutes(today)
-	// The new console's own.
-	newer := func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error) {
-		patterns = append(patterns, pattern)
-		mux.HandleFunc(pattern, answer(q, f))
-	}
-	newer(access.OpenApps, "GET /state", p.newState)
-	newer(access.OpenApps, "GET /apps/{app}/state", p.newState)
-	newer(access.Publish, "POST /apps/{app}/start", p.startPage)
-	newer(access.Publish, "GET /apps/{app}/versions/{version}/go-back", p.goBackPage)
-	newer(access.Publish, "POST /apps/{app}/versions/{version}/go-back", p.goBackPage)
-	newer(access.Publish, "GET /apps/{app}/delete", p.deletePage)
-	newer(access.Publish, "POST /apps/{app}/delete", p.deletePage)
-	newer(access.Publish, "GET /apps/{app}/secrets/{name}/saved", p.newSecretNow(false))
-	newer(access.Publish, "GET /apps/{app}/secrets/{name}/removed", p.newSecretNow(true))
-	newer(access.Publish, "GET /apps/{app}/secrets/{name}/remove", p.newSecretRemovePage)
+	handle("GET /apps/{app}/secrets/{name}/saved", p.secretNow(false))
+	handle("GET /apps/{app}/secrets/{name}/removed", p.secretNow(true))
+	handle("GET /apps/{app}/secrets/{name}/remove", p.secretRemovePage)
+	handle("POST /apps/{app}/start", p.startPage)
+	handle("GET /apps/{app}/versions/{version}/go-back", p.goBackPage)
+	handle("POST /apps/{app}/versions/{version}/go-back", p.goBackPage)
+	handle("GET /apps/{app}/delete", p.deletePage)
+	handle("POST /apps/{app}/delete", p.deletePage)
+	needs(access.OpenApps, "GET /state", p.state)
+	needs(access.OpenApps, "GET /apps/{app}/state", p.state)
 	patterns = append(patterns, p.operatorRoutes(mux)...)
-	return http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
-		if u, ok := userFrom(r.Header); ok && !p.hasNewConsole(u) {
-			today.ServeHTTP(rw, r)
-			return
-		}
-		mux.ServeHTTP(rw, r)
-	})), patterns
+	return http.NewCrossOriginProtection().Handler(mux), patterns
 }
 
 // isViewer is for what a page says. Someone with less doesn't get that far.
@@ -281,11 +197,7 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}
-	if p.hasNewConsole(u) {
-		return p.newAppPage(rw, r, u, viewer, &data)
-	}
-	p.render(rw, http.StatusOK, "app", page{User: u, Viewer: viewer, Title: app, Notice: notice(rw, r, app), Data: data})
-	return nil
+	return p.showApp(rw, r, u, viewer, &data)
 }
 
 type appPageData struct {
@@ -324,27 +236,26 @@ func (p *Publisher) recent(ctx context.Context, app string) ([]recentVersion, er
 
 // SetSecret saves a value, or removes the secret if it is nil. The value itself is
 // neither stored nor logged here: with a public key, it is sealed first (see
-// saveSecret), and without one only the worker keeps it. The notice goes after
-// the secret's name.
-func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, value *string) (notice string, err error) {
+// saveSecret), and without one only the worker keeps it.
+func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, value *string) error {
 	if _, err := p.RequestSecret(ctx, u, app, name); err != nil {
-		return "", err
+		return err
 	}
 	if value != nil && (*value == "" || len(*value) > maxSecret) {
-		return "", refuse("the value is empty, or longer than %d KB", maxSecret>>10)
+		return refuse("the value is empty, or longer than %d KB", maxSecret>>10)
 	}
 	// The app gets it as an environment variable, by way of JSON.
 	if value != nil && (!utf8.ValidString(*value) || strings.ContainsRune(*value, 0)) {
-		return "", refuse("the value isn't text. Encode it, for example in base64, and have the app decode it")
+		return refuse("the value isn't text. Encode it, for example in base64, and have the app decode it")
 	}
 	unlock, err := p.lock(ctx, app)
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer unlock()
 	a, err := changeable(ctx, p.db, u, app)
 	if err != nil {
-		return "", err
+		return err
 	}
 	ctx = context.WithoutCancel(ctx)
 	if p.sealer != nil {
@@ -353,18 +264,18 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 	// Only the worker would get the change, and what is sealed here would replace
 	// it once the public key is back.
 	if saved, err := p.savedOf(ctx, app); err != nil {
-		return "", err
+		return err
 	} else if len(saved.Secrets) > 0 {
-		return "", refuse("nothing was changed: the secrets of %s are sealed here, and there is no key for that now. Tell the operator", app)
+		return refuse("nothing was changed: the secrets of %s are sealed here, and there is no key for that now. Tell the operator", app)
 	}
-	event, notice := "secret.set", isSet
+	event := "secret.set"
 	if value == nil {
-		event, notice = "secret.removed", isRemoved
+		event = "secret.removed"
 	}
 	// Recorded first: the worker may keep the change even if it answers with an
 	// error, and an attempt too many in the audit log does no harm.
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error { return p.audit(ctx, tx, u, app, event, name, "") }); err != nil {
-		return "", err
+		return err
 	}
 	err = p.worker.setSecret(ctx, app, name, value)
 	var w *workerError
@@ -374,59 +285,41 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 		if value == nil {
 			text = fmt.Sprintf("%s may not have been removed, or %s didn't start without it. Look at the reason below. If the app's page still lists %s, remove it again", name, app, name)
 		}
-		return "", &userError{text: text, output: w.text}
+		return &userError{text: text, output: w.text}
 	}
-	return notice, told(err)
+	return told(err)
+}
+
+// failed is what the page of a refusal says.
+type failed struct {
+	title, text string
+	output      string // from the worker: untrusted
 }
 
 func (p *Publisher) failPage(rw http.ResponseWriter, r *http.Request, u User, err error) {
-	status, pg := p.failure(r, u, err)
-	if p.hasNewConsole(u) {
-		if told := (*userError)(nil); errors.As(err, &told) && told.people != "" {
-			pg.Error = capital(told.people) + "."
-		}
-		p.refused(rw, r, u, status, pg, err)
-		return
+	status, why := p.failure(r, err)
+	if told := (*userError)(nil); errors.As(err, &told) && told.people != "" {
+		why.text = capital(told.people) + "."
 	}
-	p.render(rw, status, "failed", pg)
+	p.refused(rw, r, u, status, why, err)
 }
 
 // failure says what went wrong, and logs it unless it is the person's to know.
-func (p *Publisher) failure(r *http.Request, u User, err error) (status int, pg page) {
-	pg = page{User: u, Title: "That didn't work", Error: "Something went wrong here. Try again later."}
-	status = http.StatusInternalServerError
+func (p *Publisher) failure(r *http.Request, err error) (status int, why failed) {
+	status, why = http.StatusInternalServerError, failed{title: "That didn’t work", text: "Something went wrong here. Try again later."}
 	var told *userError
 	if errors.As(err, &told) {
-		status, pg.Error, pg.Output = cmp.Or(told.status, http.StatusBadRequest), capital(told.text)+".", told.output
+		status, why.text, why.output = cmp.Or(told.status, http.StatusBadRequest), capital(told.text)+".", told.output
 		switch told.status {
 		case http.StatusForbidden:
-			pg.Title = "No access"
+			why.title = "No access"
 		case http.StatusNotFound:
-			pg.Title = "Not found"
+			why.title = "Not found"
 		}
-		pg.Title = cmp.Or(told.title, pg.Title)
+		why.title = cmp.Or(told.title, why.title)
 	}
 	if told == nil || err != error(told) {
 		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)
 	}
-	return status, pg
-}
-
-func (p *Publisher) render(rw http.ResponseWriter, status int, name string, pg page) {
-	p.renderAs(rw, status, name, pg, "same-origin")
-}
-
-func (p *Publisher) renderAs(rw http.ResponseWriter, status int, name string, pg page, referrer string) {
-	var b strings.Builder
-	if err := pages.ExecuteTemplate(&b, name, pg); err != nil {
-		p.log.Error("rendering", "page", name, "err", err)
-		http.Error(rw, "something went wrong here", http.StatusInternalServerError)
-		return
-	}
-	h := rw.Header()
-	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", "default-src 'none'; style-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'")
-	h.Set("Referrer-Policy", referrer)
-	rw.WriteHeader(status)
-	rw.Write([]byte(b.String()))
+	return status, why
 }

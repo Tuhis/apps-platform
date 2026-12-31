@@ -9,7 +9,6 @@ import (
 
 func TestStateIsAsPrivateAsThePages(t *testing.T) {
 	e := setup(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.publish(anna, "todo")
 	resp, text := e.open(anna, "GET", "/apps/todo/state", nil)
 	if resp.StatusCode != 200 || len(text) != 16 || !strings.HasPrefix(resp.Header.Get("Content-Type"), "text/plain") || resp.Header.Get("Cache-Control") != "no-store" {
@@ -29,7 +28,6 @@ func TestStateIsAsPrivateAsThePages(t *testing.T) {
 
 func TestStateDiffersWhenThePageWould(t *testing.T) {
 	e := setup(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.worker.enforced = []string{"memory"}
 	e.publish(anna, "todo")
 	e.publish(anna, "other")
@@ -112,7 +110,6 @@ func TestStateDiffersWhenThePageWould(t *testing.T) {
 // Someone's first app shows up by itself.
 func TestTheFirstAppShowsUp(t *testing.T) {
 	e := setup(t)
-	e.p.cfg.NewConsole = "everyone"
 	_, page := e.open(anna, "GET", "/", nil)
 	_, before := e.open(anna, "GET", "/state", nil)
 	e.must(anna, "create_app", args{"name": "todo"})
@@ -123,7 +120,6 @@ func TestTheFirstAppShowsUp(t *testing.T) {
 
 func TestFollowing(t *testing.T) {
 	e := setup(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.publish(anna, "todo")
 	e.stop() // or its jobs would find out that version 2 isn't on the worker
 	for _, busy := range []bool{false, true} {

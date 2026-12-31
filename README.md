@@ -167,9 +167,9 @@ it has an app's owner or limits wrong, the publisher tells it again.
 
 The leader keeps what it hears for 30 days, a point for each app and ten minutes
 (`history.go`). The console shows it to the app's creator beside the limits, in
-SVG charts that the publisher draws (`charts.go`). The pages have no scripts and
-no inline styles, and their content policy allows neither. The new console has one
-script: see below.
+SVG charts that the publisher draws (`charts.go`). The pages have no inline
+styles, and their content policy allows none. The console has one script:
+[see below](#the-console).
 
 What the operator wants to know (a first sign-in, a published app and its
 deletion, the first limit someone reaches in 24 hours, an app that hits its own
@@ -218,7 +218,7 @@ The operator's commands run in the publisher's container:
 
 /publisher admin users           # name, ID, role, first visit, apps, whether an operator
 /publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
-/publisher admin operator <who> on    # may use the operator's pages in the new console. Or off
+/publisher admin operator <who> on    # may use the operator's pages in the console. Or off
 /publisher admin access-init     # loads the model into OpenFGA; can be repeated
 
 /publisher admin access <app>             # who can open it, and whether that is in force
@@ -317,13 +317,9 @@ harmless program in the VM that must raise an alarm.
 | `apps_alarm_stream_last_heartbeat_timestamp_seconds` | When the stream last gave a sign of life. It should every 5 seconds. From the leader only |
 | `apps_alarm_last_drill_timestamp_seconds` | When a drill last raised its alarm, or 0 |
 
-### The new console
+### The console
 
-It replaces the one from before ([docs/04](docs/04-new-console.md)), whose pages stay for a
-while as the way back. `NEW_CONSOLE` says who gets it: IDs of logins with commas between, or
-`everyone`. Without it nobody does.
-
-Its pages are in `internal/console`, which knows neither the database nor the worker. Each
+Designed in [docs/04](docs/04-new-console.md). Its pages are in `internal/console`, which knows neither the database nor the worker. Each
 is a struct with a template, and has samples with invented data in
 `internal/console/sample`. The gallery shows them, without anything else running:
 
@@ -372,7 +368,7 @@ unfinished goes on. A new key ends all links.
 | Path | |
 |---|---|
 | `/join/…` | The link's pages. The proxy must let them through without a login, limit them for each address, and **keep their addresses out of its logs**: whoever has the address can join |
-| `/console.css` | For those pages. Without a login too |
+| `/console.css` | The only thing that those pages load: the console's styles without its fonts. Without a login too |
 | `/joining` | For people who have an account. Needs the login, like the rest of the console, but no role |
 
 A link ends when its author ends it, when anyone removes a guest of the app, when the role of

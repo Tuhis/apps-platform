@@ -9,7 +9,7 @@ import (
 )
 
 // The charts are SVG in the page. The console allows no scripts and no inline
-// styles, so positions are attributes, and console.css has the rest.
+// styles, so positions are attributes, and the console's stylesheet has the rest.
 
 // bar is how much of a limit is used. Without a limit it is only words.
 type bar struct {
@@ -135,7 +135,7 @@ type chart struct {
 type tick struct {
 	At, Width string
 	Y         int64  // in pixels
-	Down      string // the same as Y, in percent of the plot: the new console has plots of two sizes
+	Down      string // the same as Y, in percent of the plot: the console has plots of two sizes
 	Text      string
 }
 
@@ -384,62 +384,4 @@ func (p *Publisher) appUse(ctx context.Context, app string, live *AppUse, days s
 		}
 	}
 	return g, nil
-}
-
-type appRow struct {
-	Status
-	URL  string
-	Bars []bar
-	Hit  string // the limits it hit in the last day
-	Old  string // how old the bars are, if that isn't now
-}
-
-type appList struct {
-	Why      string // there is no use, in the worker's words
-	Apps     []appRow
-	Together []sharedBar
-}
-
-func (p *Publisher) appList(ctx context.Context, u User) (*appList, error) {
-	apps, together, err := p.Apps(ctx, u)
-	if err != nil {
-		return nil, err
-	}
-	l := &appList{}
-	if together != nil && together.Why != "" {
-		l.Why = together.Why
-	} else if together != nil {
-		l.Together = []sharedBar{
-			newSharedBar("Memory", together.Memory, together.Limits.MemoryMB, apps, func(a *AppUse) int64 { return a.Memory }),
-			newSharedBar("Disk space", together.Disk, together.Limits.DiskMB, apps, func(a *AppUse) int64 { return a.Disk }),
-		}
-	}
-	for _, a := range apps {
-		row := appRow{Status: a, URL: p.appURL(a.Name)}
-		use := a.Use
-		if use == nil {
-			var at time.Time
-			if use, at, err = p.lastUse(ctx, a.Name); err != nil {
-				return nil, err
-			} else if use != nil {
-				row.Old = roughly(time.Since(at)) + " ago"
-			}
-		}
-		if use != nil {
-			row.Bars = []bar{use.memoryBar(), use.dataBar()}
-		}
-		hits, err := p.hitsSince(ctx, a.Name, time.Now().Add(-24*time.Hour).Unix())
-		if err != nil {
-			return nil, err
-		}
-		var what []string
-		for _, e := range hits {
-			if limit := eventKinds[e.Kind].limit; limit != "" && !slices.Contains(what, limit) {
-				what = append(what, limit)
-			}
-		}
-		row.Hit = strings.Join(what, ", ")
-		l.Apps = append(l.Apps, row)
-	}
-	return l, nil
 }

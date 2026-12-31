@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
 	"github.com/Tuhis/apps-platform/publisher/internal/registrar"
 )
 
@@ -591,16 +592,8 @@ func (p *Publisher) again(ctx context.Context, app, hash, form, name string) (pa
 	return key.oneTime(app, form, name), soon, true, nil
 }
 
-// joinPage is what the pages show. The first three are for a page with the link.
-type joinPage struct {
-	App, From, Link string
-	URL             string // the app's
-	Form, Name      string
-	Wrong           string // with the name
-	Password        string
-	Soon            bool
-	NoNew           bool
-}
+// joinFrame has no name but the page's own.
+func joinFrame(title string) console.Frame { return console.Frame{Title: title} }
 
 // joinRoutes are the pages that work without a login.
 func (p *Publisher) joinRoutes(mux *http.ServeMux) {
@@ -624,7 +617,11 @@ func (p *Publisher) joinRoutes(mux *http.ServeMux) {
 		// So that the link isn't in the address that goes through the login, and
 		// from there into its log. Whoever sends this cookie has the link.
 		http.SetCookie(rw, &http.Cookie{Name: joinCookie, Value: app + "/" + secret, Path: "/", MaxAge: 3600, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
-		p.renderJoin(rw, http.StatusOK, "join", page{Title: l.From + " invites you to " + app, Data: joinPage{App: app, From: l.From, Link: r.URL.Path, NoNew: p.registrar == nil}})
+		page := &console.Join{Frame: joinFrame(l.From + " invites you to " + app), App: app, From: l.From}
+		if p.registrar != nil {
+			page.New = r.URL.Path + "/new"
+		}
+		p.showJoin(rw, http.StatusOK, page)
 		return nil
 	})
 	handle("GET /join/{app}/{secret}/new", func(rw http.ResponseWriter, r *http.Request, app, secret string) error {
@@ -638,7 +635,7 @@ func (p *Publisher) joinRoutes(mux *http.ServeMux) {
 		if p.registrar == nil {
 			return errNewOnly
 		}
-		p.renderJoin(rw, http.StatusOK, "join-new", page{Title: "Choose a username", Data: joinPage{App: app, Link: r.URL.Path, Form: rand.Text()}})
+		p.showJoin(rw, http.StatusOK, &console.JoinNew{Frame: joinFrame("Choose a username"), App: app, To: r.URL.Path, Form: rand.Text()})
 		return nil
 	})
 	handle("POST /join/{app}/{secret}/new", func(rw http.ResponseWriter, r *http.Request, app, secret string) error {
@@ -654,13 +651,13 @@ func (p *Publisher) joinRoutes(mux *http.ServeMux) {
 			if _, _, err := p.findLink(r.Context(), app, secret); err != nil {
 				return err
 			}
-			p.renderJoin(rw, http.StatusBadRequest, "join-new", page{Title: "Choose a username",
-				Data: joinPage{App: app, Link: r.URL.Path, Form: rand.Text(), Name: clean(cut(name, 30)), Wrong: capital(bad.text) + "."}})
+			p.showJoin(rw, http.StatusBadRequest, &console.JoinNew{Frame: joinFrame("Choose a username"), App: app, To: r.URL.Path, Form: rand.Text(),
+				Name: clean(cut(name, 30)), Wrong: capital(bad.text) + "."})
 			return nil
 		} else if err != nil {
 			return err
 		}
-		p.renderJoin(rw, http.StatusOK, "joined-new", page{Title: "Your account", Data: joinPage{App: app, URL: p.appURL(app), Name: name, Password: password, Soon: soon}})
+		p.showJoin(rw, http.StatusOK, &console.JoinedNew{Frame: joinFrame("Your account"), App: app, Open: p.appURL(app), Name: name, Password: password, Soon: soon})
 		return nil
 	})
 }
@@ -702,7 +699,9 @@ func (p *Publisher) joiningRoutes(mux *http.ServeMux) {
 				return joinError(err)
 			}
 		}
-		p.renderJoin(rw, http.StatusOK, "joining", page{User: u, Title: l.From + " invites you to " + app, Data: joinPage{App: app, From: l.From}})
+		f := joinFrame(l.From + " invites you to " + app)
+		f.User = u.Name
+		p.showJoin(rw, http.StatusOK, &console.Joining{Frame: f, App: app, From: l.From})
 		return nil
 	})
 	handle("POST "+joiningPath, func(rw http.ResponseWriter, r *http.Request, u User, app, secret string) error {
@@ -719,7 +718,7 @@ func (p *Publisher) joiningRoutes(mux *http.ServeMux) {
 		// Not a redirect: browsers apply form-action to where a form leads in the end.
 		to := p.appURL(app)
 		rw.Header().Set("Refresh", "0; url="+to)
-		p.renderJoin(rw, http.StatusOK, "joined", page{User: u, Title: "You can open " + app, Data: joinPage{App: app, URL: to}})
+		p.showJoin(rw, http.StatusOK, &console.Joined{Frame: joinFrame("You can open " + app), App: app, Open: to})
 		return nil
 	})
 }
@@ -733,15 +732,15 @@ func (p *Publisher) failJoin(rw http.ResponseWriter, pattern string, err error) 
 	if err != error(told) {
 		p.log.Error("joining failed", "page", pattern, "err", err)
 	}
-	pg := page{Title: "That didn't work", Error: capital(told.text) + "."}
+	title := "That didn’t work"
 	if told == errAlmost {
-		pg.Title = "Almost there"
+		title = "Almost there"
 	}
-	p.renderJoin(rw, cmp.Or(told.status, http.StatusBadRequest), "join-failed", pg)
+	p.showJoin(rw, cmp.Or(told.status, http.StatusBadRequest), &console.JoinFailed{Frame: joinFrame(title), Reason: capital(told.text) + "."})
 }
 
-// renderJoin keeps the link out of the Referer. It isn't no-referrer, with which
+// showJoin keeps the link out of the Referer. It isn't no-referrer, with which
 // browsers wouldn't say either which origin a form comes from.
-func (p *Publisher) renderJoin(rw http.ResponseWriter, status int, name string, pg page) {
-	p.renderAs(rw, status, name, pg, "strict-origin")
+func (p *Publisher) showJoin(rw http.ResponseWriter, status int, page console.Page) {
+	p.showAs(rw, status, page, "strict-origin")
 }

@@ -8,25 +8,13 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
-	"strings"
 	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
-// The new console (docs/04-new-console.md). The routes, who may use them and
-// what they do are the same as for today's. Only the pages differ, for those
-// whom the setting names (D14).
-
-func (p *Publisher) hasNewConsole(u User) bool {
-	for id := range strings.SplitSeq(p.cfg.NewConsole, ",") {
-		if id = strings.TrimSpace(id); id == "everyone" || id != "" && id == u.ID {
-			return true
-		}
-	}
-	return false
-}
+// What the console's pages have in common (docs/04-new-console.md).
 
 // frame is what the page has around it. current is the menu's entry for it.
 func (p *Publisher) frame(ctx context.Context, u User, title, current string) (console.Frame, error) {
@@ -49,6 +37,10 @@ func (p *Publisher) frame(ctx context.Context, u User, title, current string) (c
 
 // show sends a page. The policy is set here, so none can lack it.
 func (p *Publisher) show(rw http.ResponseWriter, status int, page console.Page) {
+	p.showAs(rw, status, page, "same-origin")
+}
+
+func (p *Publisher) showAs(rw http.ResponseWriter, status int, page console.Page, referrer string) {
 	b, err := console.Render(page)
 	if err != nil {
 		p.log.Error("rendering", "err", err)
@@ -58,28 +50,27 @@ func (p *Publisher) show(rw http.ResponseWriter, status int, page console.Page) 
 	h := rw.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", console.Policy(page))
-	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Referrer-Policy", referrer)
 	rw.WriteHeader(status)
 	rw.Write(b)
 }
 
-func (p *Publisher) refused(rw http.ResponseWriter, r *http.Request, u User, status int, old page, why error) {
-	f := console.Frame{Brand: p.cfg.Name, Title: old.Title, User: u.Name, Bare: true}
+func (p *Publisher) refused(rw http.ResponseWriter, r *http.Request, u User, status int, why failed, cause error) {
+	f := console.Frame{Brand: p.cfg.Name, Title: why.title, User: u.Name, Bare: true}
 	// Someone who may do nothing here gets no menu. Neither does anyone while
 	// access can't be checked: its entries would only refuse them too, and
 	// asking again would make them wait twice.
-	if !errors.Is(why, errCantAsk) {
-		if with, err := p.frame(r.Context(), u, old.Title, ""); err == nil {
+	if !errors.Is(cause, errCantAsk) {
+		if with, err := p.frame(r.Context(), u, why.title, ""); err == nil {
 			f = with
 		}
 	}
-	p.show(rw, status, &console.Refused{Frame: f, Heading: strings.ReplaceAll(old.Title, "'", "’"), Reason: old.Error,
-		Output: console.Words{From: "The app server says", Text: old.Output}})
+	p.show(rw, status, &console.Refused{Frame: f, Heading: why.title, Reason: why.text, Output: console.Words{From: "The app server says", Text: why.output}})
 }
 
 // following is what a page that shows these apps puts into its Frame, so that the
 // script loads it again when it would look different. address is the one of
-// newState that answers for the same apps.
+// state that answers for the same apps.
 func (p *Publisher) following(ctx context.Context, address string, apps []Status) (console.Follow, error) {
 	f := console.Follow{Address: address}
 	h := sha256.New()
@@ -103,9 +94,9 @@ func (p *Publisher) following(ctx context.Context, address string, apps []Status
 	return f, nil
 }
 
-// newState answers the script: for all of one's apps, or for the one in the
+// state answers the script: for all of one's apps, or for the one in the
 // address.
-func (p *Publisher) newState(rw http.ResponseWriter, r *http.Request, u User) error {
+func (p *Publisher) state(rw http.ResponseWriter, r *http.Request, u User) error {
 	app := r.PathValue("app")
 	if app != "" {
 		if _, err := ownApp(r.Context(), p.db, u, app); err != nil {

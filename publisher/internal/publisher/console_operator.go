@@ -19,8 +19,7 @@ import (
 
 const maxOperatorForm = 16 << 10
 
-// operatorRoutes adds them, and the one for every address that there isn't. Only
-// those who have the new console get this far.
+// operatorRoutes adds them, and the one for every address that there isn't.
 func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 	signedIn := func(rw http.ResponseWriter, r *http.Request) (u User, ok bool) {
 		if u, ok = userFrom(r.Header); !ok {
@@ -220,8 +219,8 @@ func (p *Publisher) operatorFailed(rw http.ResponseWriter, r *http.Request, u Us
 		}
 		err = &userError{text: text, output: output}
 	}
-	status, pg := p.failure(r, u, err)
-	f, frameErr := p.operatorFrame(r.Context(), u, pg.Title, "")
+	status, why := p.failure(r, err)
+	f, frameErr := p.operatorFrame(r.Context(), u, why.title, "")
 	f.Bare = frameErr != nil
 	back := "/operator"
 	if parts := strings.Split(r.URL.Path, "/"); len(parts) > 2 { // our own words, never a name
@@ -231,8 +230,8 @@ func (p *Publisher) operatorFailed(rw http.ResponseWriter, r *http.Request, u Us
 			}
 		}
 	}
-	p.show(rw, status, &console.Refused{Frame: f.Frame, Heading: strings.ReplaceAll(pg.Title, "'", "’"), Reason: pg.Error,
-		Output: console.Words{From: "The app server says", Text: pg.Output}, Back: back})
+	p.show(rw, status, &console.Refused{Frame: f.Frame, Heading: why.title, Reason: why.text,
+		Output: console.Words{From: "The app server says", Text: why.output}, Back: back})
 }
 
 // operatorsPerson finds who an ID in an address stands for. Never by name: two

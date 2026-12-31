@@ -6,7 +6,7 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
-// What the new console says about an app. The words are all from here: a state
+// What the console says about an app. The words are all from here: a state
 // that this doesn't know is "Not known", whatever the worker calls it (D3).
 
 const notKnown = "Not known"

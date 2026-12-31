@@ -8,6 +8,7 @@ type Secret struct {
 	Frame
 	App, Name string
 	Set       bool // there is a value already
+	New       bool // the app was never deployed, so nothing restarts
 }
 
 func (*Secret) template() string { return "secret" }
@@ -17,6 +18,7 @@ func (*Secret) Scripts() bool    { return false }
 type SecretRemove struct {
 	Frame
 	App, Name string
+	New       bool // the app was never deployed
 }
 
 func (*SecretRemove) template() string { return "secret-remove" }

@@ -1,0 +1,41 @@
+package console
+
+// Sharing is the page where an app's author chooses who can open it
+// (docs/02-app-access.md).
+type Sharing struct {
+	Frame
+	Notice string // what was just done
+	SharingForms
+	Link *SharingLink // nil while links are switched off
+}
+
+func (*Sharing) template() string { return "sharing" }
+
+// SharingForms are who can open an app, and what changes that. An operator gets
+// them too.
+type SharingForms struct {
+	App      string
+	To       string // where the forms go, and with "/everyone" the page that asks first
+	Author   string // the name, or empty for the person who looks
+	Everyone bool   // can open it, and else its author and the guests
+	Guests   []Guest
+	CanAdd   []Guest
+	Most     bool   // it has as many guests as it can
+	NotYet   string // whether that isn't in force, in our words
+}
+
+// Guest is someone whom the author let in, or could.
+type Guest struct {
+	ID    string
+	Name  string // tells them apart from others here
+	Shown string // the ID, for who needs it
+	Notes []string
+}
+
+// SharingEveryone asks before an app opens to everyone.
+type SharingEveryone struct {
+	Frame
+	App string
+}
+
+func (*SharingEveryone) template() string { return "sharing-everyone" }

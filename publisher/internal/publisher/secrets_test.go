@@ -150,9 +150,23 @@ func setupSealed(t *testing.T) (*env, *lockedBuffer) {
 	return e, log
 }
 
+// What the page after a change says.
+const (
+	saved      = "<h1>Saved"
+	runsWithIt = "</span> is running with it."
+	isGone     = "</bdi> is gone."
+)
+
 func (e *env) set(app, name, value string) (int, string) {
 	e.t.Helper()
-	return e.browse(anna, "POST", "/apps/"+app+"/secrets/"+name, url.Values{"value": {value}}, nil)
+	return e.changed(app, name, url.Values{"value": {value}})
+}
+
+// changed follows the redirect of a change that worked, as a browser does.
+func (e *env) changed(app, name string, form url.Values) (int, string) {
+	e.t.Helper()
+	status, text := e.browse(anna, "POST", "/apps/"+app+"/secrets/"+name, form, nil)
+	return status, strings.ReplaceAll(text, "’", "&#39;")
 }
 
 func (e *env) mustSet(app, name, value, want string) {
@@ -164,7 +178,7 @@ func (e *env) mustSet(app, name, value, want string) {
 
 func (e *env) unset(app, name, want string) {
 	e.t.Helper()
-	if status, text := e.browse(anna, "POST", "/apps/"+app+"/secrets/"+name, url.Values{"remove": {"1"}}, nil); status != 200 || !strings.Contains(text, want) {
+	if status, text := e.changed(app, name, url.Values{"remove": {"1"}}); status != 200 || !strings.Contains(text, want) {
 		e.t.Fatalf("%s: %d %s", name, status, text)
 	}
 }
@@ -285,10 +299,10 @@ func TestSecretsAreSealed(t *testing.T) {
 	e, log := setupSealed(t)
 	e.publish(anna, "todo")
 	const value = "s3cret/value+1"
-	e.mustSet("todo", "KEY", "  "+value+"\r\n", "KEY is set.")
+	e.mustSet("todo", "KEY", "  "+value+"\r\n", runsWithIt)
 	e.both("todo", "1 map[KEY:"+value+"]")
-	e.mustSet("todo", "OTHER", "x", "OTHER is set.")
-	e.mustSet("todo", "KEY", value+"2", "KEY is set.")
+	e.mustSet("todo", "OTHER", "x", runsWithIt)
+	e.mustSet("todo", "KEY", value+"2", runsWithIt)
 	e.both("todo", "3 map[KEY:"+value+"2 OTHER:x]")
 	if n := e.restarts("todo"); n != 3 {
 		t.Error("restarts:", n)
@@ -296,18 +310,18 @@ func TestSecretsAreSealed(t *testing.T) {
 	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "secrets set: KEY OTHER\n") || strings.Contains(text, "newest secrets") {
 		t.Error(text)
 	}
-	e.unset("todo", "OTHER", "OTHER is removed.")
+	e.unset("todo", "OTHER", isGone)
 	e.both("todo", "4 map[KEY:"+value+"2]")
 
 	// Saved, but the app doesn't start.
 	e.worker.logs = "needs another"
-	if status, text := e.set("todo", "KEY", value+"3"); status != 200 || !strings.Contains(text, "<h1>Saved</h1>") || !strings.Contains(text, "KEY is saved, but todo didn&#39;t start with it") || !strings.Contains(text, "&lt;b&gt;exited") {
+	if status, text := e.set("todo", "KEY", value+"3"); status != 200 || !strings.Contains(text, "<h1>Saved, but…</h1>") || !strings.Contains(text, "KEY is saved, but todo didn&#39;t start with it") || !strings.Contains(text, "&lt;b&gt;exited") {
 		t.Error(status, text)
 	}
 	e.unset("todo", "KEY", "KEY is removed, but todo didn&#39;t start without it")
 	e.both("todo", "6 map[]")
 	e.worker.logs = ""
-	e.mustSet("todo", "KEY", value, "KEY is set.")
+	e.mustSet("todo", "KEY", value, runsWithIt)
 
 	// Saved, and refused.
 	e.worker.refuseBy = map[string]int{"PUT secrets": 500}
@@ -331,7 +345,7 @@ func TestSecretsAreSealed(t *testing.T) {
 		}
 	}
 	e.both("todo", "8 map[KEY:"+value+"4]")
-	e.mustSet("todo", "KEY", "pässwörd €", "KEY is set.")
+	e.mustSet("todo", "KEY", "pässwörd €", runsWithIt)
 	e.both("todo", "9 map[KEY:pässwörd €]")
 }
 
@@ -355,7 +369,7 @@ func TestFiftyLargeSecrets(t *testing.T) {
 	if status, text := e.set("todo", "ONE_MORE", "1"); status != 400 || !strings.Contains(text, "has 50 secrets, which is the most") {
 		t.Fatal(status, text)
 	}
-	e.mustSet("todo", "KEY_7", "short", "KEY_7 is set.")
+	e.mustSet("todo", "KEY_7", "short", runsWithIt)
 	if here := e.here("todo"); here != e.there("todo") || !strings.HasPrefix(here, "2 map[") {
 		t.Fatalf("%.30s", here)
 	}
@@ -364,11 +378,11 @@ func TestFiftyLargeSecrets(t *testing.T) {
 func TestSecretsArriveByThemselves(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "KEY", "1", "KEY is set.")
+	e.mustSet("todo", "KEY", "1", runsWithIt)
 	e.isDown(true)
-	e.mustSet("todo", "KEY", "2", "KEY is saved. The app gets it when the app server answers again.")
-	e.mustSet("todo", "B", "3", "B is saved.")
-	e.unset("todo", "B", "B is removed here.")
+	e.mustSet("todo", "KEY", "2", saved)
+	e.mustSet("todo", "B", "3", saved)
+	e.unset("todo", "B", isGone)
 	if e.p.sendSecrets(t.Context()) == nil {
 		t.Error("sent to a worker that is away")
 	}
@@ -410,11 +424,11 @@ func TestSendingAgainLeavesOthersAlone(t *testing.T) {
 	e, _ := setupSealed(t)
 	for _, app := range []string{"gone", "lost", "slow", "todo"} {
 		e.publish(anna, app)
-		e.mustSet(app, "KEY", "1", "KEY is set.")
+		e.mustSet(app, "KEY", "1", runsWithIt)
 	}
 	e.isDown(true)
 	for _, app := range []string{"gone", "lost", "slow", "todo"} {
-		e.mustSet(app, "KEY", "2", "KEY is saved.")
+		e.mustSet(app, "KEY", "2", saved)
 	}
 	e.isDown(false)
 	e.exec(`UPDATE apps SET deleted = 1 WHERE name = 'gone'`)
@@ -448,9 +462,9 @@ func TestADamagedCopy(t *testing.T) {
 	for _, app := range []string{"empty", "full", "old"} {
 		e.publish(anna, app)
 	}
-	e.mustSet("full", "KEY", "1", "KEY is set.")
-	e.mustSet("empty", "KEY", "1", "KEY is set.")
-	e.unset("empty", "KEY", "KEY is removed.")
+	e.mustSet("full", "KEY", "1", runsWithIt)
+	e.mustSet("empty", "KEY", "1", runsWithIt)
+	e.unset("empty", "KEY", isGone)
 	e.plain("old", map[string]string{"KEY": "1"})
 	e.worker.apps["empty"].damaged = true
 	e.worker.apps["full"].damaged = true
@@ -483,10 +497,13 @@ func TestSecretBeforeTheFirstDeploy(t *testing.T) {
 	if text := e.must(anna, "request_secret", args{"app": "todo", "name": "KEY"}); !strings.Contains(text, "/apps/todo/secrets/KEY ") {
 		t.Fatal(text)
 	}
-	if _, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY", nil, nil); !strings.Contains(text, "KEY when it is deployed.") {
+	if _, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY", nil, nil); !strings.Contains(text, "gets it when it is deployed.") {
 		t.Error(text)
 	}
-	e.mustSet("todo", "KEY", "1", "KEY is saved. The app gets it when it is deployed.")
+	e.mustSet("todo", "KEY", "1", saved)
+	if _, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY/remove", nil, nil); !strings.Contains(text, "Remove it</button>") || strings.Contains(text, "restart") {
+		t.Error(text)
+	}
 	if err := e.p.sendSecrets(t.Context()); err != nil || e.there("todo") != "unknown" {
 		t.Fatal(err, e.there("todo"))
 	}
@@ -525,7 +542,7 @@ func TestDeployWhileSecretsCantBeSent(t *testing.T) {
 		}
 		e.must(anna, "create_app", args{"name": app})
 		refuse(c.status)
-		e.mustSet(app, "KEY", "1", "KEY is saved.")
+		e.mustSet(app, "KEY", "1", saved)
 		id := e.upload(anna, app, "Dockerfile", "needs KEY")
 		if c.passes {
 			time.AfterFunc(60*time.Millisecond, func() { refuse(0) })
@@ -539,7 +556,7 @@ func TestDeployWhileSecretsCantBeSent(t *testing.T) {
 	// Someone else's lock is no failure, however long it takes.
 	e.must(anna, "delete_app", args{"app": "app1"})
 	e.must(anna, "create_app", args{"name": "todo"})
-	e.mustSet("todo", "KEY", "1", "KEY is saved.")
+	e.mustSet("todo", "KEY", "1", saved)
 	id := e.upload(anna, "todo", "Dockerfile", "needs KEY")
 	e.stop() // so that the lock is there first
 	version, err := e.p.Deploy(t.Context(), User{anna.id, anna.name}, "todo", id)
@@ -575,7 +592,7 @@ func TestAdoptedBeforeTheFirstChange(t *testing.T) {
 	if e.here("todo") != "0 map[]" {
 		t.Fatal(e.here("todo"))
 	}
-	e.mustSet("todo", "C", "3", "C is set.")
+	e.mustSet("todo", "C", "3", runsWithIt)
 	e.both("todo", "2 map[B:2 C:3 KEY:old-value-9]")
 	e.traces(log, "old-value-9")
 
@@ -586,7 +603,7 @@ func TestAdoptedBeforeTheFirstChange(t *testing.T) {
 	if status, text := e.set("other", "C", "3"); status != 400 || !strings.Contains(text, "answer") {
 		t.Fatal(status, text)
 	}
-	e.mustSet("other", "C", "3", "C is set.")
+	e.mustSet("other", "C", "3", runsWithIt)
 	e.both("other", "2 map[C:3 KEY:1]")
 }
 
@@ -612,7 +629,7 @@ func (e *env) unchanged(status int, text string) {
 
 func (e *env) remove(app, name string) (int, string) {
 	e.t.Helper()
-	return e.browse(anna, "POST", "/apps/"+app+"/secrets/"+name, url.Values{"remove": {"1"}}, nil)
+	return e.changed(app, name, url.Values{"remove": {"1"}})
 }
 
 func TestALostAdoptionLosesNothing(t *testing.T) {
@@ -636,7 +653,7 @@ func TestALostAdoptionLosesNothing(t *testing.T) {
 	if e.plaintext("todo") != "map[]" || e.restarts("todo") != 0 {
 		t.Error(e.plaintext("todo"), e.restarts("todo"))
 	}
-	e.mustSet("todo", "C", "3", "C is set.")
+	e.mustSet("todo", "C", "3", runsWithIt)
 	e.both("todo", "2 map[B:2 C:3 KEY:1]")
 }
 
@@ -653,7 +670,7 @@ func TestAdoptedSecretsAreSentBack(t *testing.T) {
 			}
 		},
 		"before a change": func(e *env) {
-			e.unset("todo", "B", "B is removed.")
+			e.unset("todo", "B", isGone)
 		},
 	} {
 		t.Run(how, func(t *testing.T) {
@@ -720,7 +737,7 @@ func TestRemovedBeforeItWasSentBack(t *testing.T) {
 		t.Fatal(e.plaintext("todo"), e.restarts("todo"))
 	}
 	e.isDown(true)
-	e.unset("todo", "KEY", "KEY is removed here.")
+	e.unset("todo", "KEY", isGone)
 	e.isDown(false)
 	if err := e.p.sendSecrets(t.Context()); err != nil {
 		t.Fatal(err)
@@ -741,7 +758,7 @@ func TestRemovedBeforeItWasSentBack(t *testing.T) {
 		t.Fatal(err)
 	}
 	e.isDown(true)
-	e.unset("other", "KEY", "KEY is removed here.")
+	e.unset("other", "KEY", isGone)
 	e.isDown(false)
 	if err := e.p.sendSecrets(t.Context()); err != nil {
 		t.Fatal(err)
@@ -762,7 +779,7 @@ func TestTheCopyIsDamagedBeforeItWasSentBack(t *testing.T) {
 	e.admin("POST", "/secrets-adopt")
 	e.refusePuts(0)
 	e.worker.apps["todo"].damaged = true
-	e.unset("todo", "KEY", "KEY is removed.")
+	e.unset("todo", "KEY", isGone)
 	e.both("todo", "2 map[B:2]")
 	if e.plaintext("todo") != "map[]" || e.restarts("todo") != 1 {
 		t.Error(e.plaintext("todo"), e.restarts("todo"))
@@ -807,7 +824,7 @@ func TestTheCopyIsDamagedAfterAChange(t *testing.T) {
 			e.refusePuts(500)
 			e.unchanged(e.set("todo", "C", "3"))
 			e.refusePuts(0)
-			e.mustSet("todo", "C", "3", "C is set.")
+			e.mustSet("todo", "C", "3", runsWithIt)
 		}, "3 map[B:2 C:3 KEY:new]"},
 		"a deployment": {func(e *env) {
 			e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "needs KEY")})
@@ -863,7 +880,7 @@ func TestAdoptionKeepsTheDatabasesValue(t *testing.T) {
 func TestTheWorkerIsAheadAndHasThePlaintext(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "KEY", "new", "KEY is set.")
+	e.mustSet("todo", "KEY", "new", runsWithIt)
 	e.worker.apps["todo"].sealed.Revision = 5
 	e.worker.apps["todo"].secrets = map[string]string{"KEY": "older"}
 	e.save("todo", "KEY", "old")
@@ -893,7 +910,7 @@ func TestTheKeyIsGoneBeforeItWasSentBack(t *testing.T) {
 				e.worker.keys = map[string]hpke.PrivateKey{e.p.sealer.id: key}
 				e.worker.apps["todo"].damaged = damaged
 				if how == "a change" {
-					e.mustSet("todo", "C", "3", "C is set.")
+					e.mustSet("todo", "C", "3", runsWithIt)
 					e.both("todo", "3 map[B:2 C:3 KEY:1]")
 				} else {
 					if got := e.admin("POST", "/secrets-adopt"); got != "todo: took 2 secrets from the app server. Replaced here: B, KEY\ndone" {
@@ -937,7 +954,7 @@ func TestThePlaintextCantBeRemoved(t *testing.T) {
 	if got := e.plaintext("todo"); got != "map[]" {
 		t.Fatal(got)
 	}
-	e.mustSet("todo", "C", "3", "C is set.")
+	e.mustSet("todo", "C", "3", runsWithIt)
 }
 
 // Nobody can tell what would be lost, so the operator has to look.
@@ -965,7 +982,7 @@ func TestThePlaintextCantBeRead(t *testing.T) {
 func TestALostAdoptionKeepsWhatOnlyTheDatabaseHas(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.must(anna, "create_app", args{"name": "todo"})
-	e.mustSet("todo", "KEY", "1", "KEY is saved.")
+	e.mustSet("todo", "KEY", "1", saved)
 	e.worker.apps["todo"] = &fakeApp{last: 1, current: 1, states: map[int]string{1: "live"}, files: map[int]map[string]string{}, secrets: map[string]string{"B": "2"}}
 	e.worker.loseSeal = true
 	if got := e.admin("POST", "/secrets-adopt"); !strings.Contains(got, "todo: nothing done: ") {
@@ -989,17 +1006,17 @@ func TestSecretsAdopt(t *testing.T) {
 	e.must(anna, "create_app", args{"name": "never"})
 	e.worker.apps["orphan"] = &fakeApp{}
 	e.plain("plain", map[string]string{"KEY": "plain-value-7"})
-	e.mustSet("ahead", "KEY", "1", "KEY is set.")
-	e.mustSet("waits", "KEY", "1", "KEY is set.")
+	e.mustSet("ahead", "KEY", "1", runsWithIt)
+	e.mustSet("waits", "KEY", "1", runsWithIt)
 
 	// A database older than the VM.
 	old, err := e.p.secretsOf(t.Context(), "ahead")
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.mustSet("ahead", "KEY", "2", "KEY is set.")
-	e.mustSet("ahead", "NEW", "3", "NEW is set.")
-	e.unset("ahead", "KEY", "KEY is removed.")
+	e.mustSet("ahead", "KEY", "2", runsWithIt)
+	e.mustSet("ahead", "NEW", "3", runsWithIt)
+	e.unset("ahead", "KEY", isGone)
 	e.exec(`DELETE FROM secrets WHERE app = 'ahead'`)
 	e.exec(`UPDATE apps SET secrets_revision = 1 WHERE name = 'ahead'`)
 	e.exec(`INSERT INTO secrets VALUES ('ahead', 'KEY', $1, $2, 1)`, old.Secrets["KEY"].Key, old.Secrets["KEY"].Sealed)
@@ -1023,7 +1040,7 @@ func TestSecretsAdopt(t *testing.T) {
 	if got := e.admin("POST", "/secrets-adopt"); !strings.Contains(got, "nothing was done for any app") {
 		t.Fatal(got)
 	}
-	e.mustSet("waits", "KEY", "2", "KEY is saved.")
+	e.mustSet("waits", "KEY", "2", saved)
 	e.isDown(false)
 	e.worker.loseSeal = true // of ahead, the first
 	got := e.admin("POST", "/secrets-adopt")
@@ -1068,7 +1085,7 @@ done`
 func TestAdoptionKeepsWhatOnlyTheDatabaseHas(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.must(anna, "create_app", args{"name": "todo"})
-	e.mustSet("todo", "KEY", "1", "KEY is saved.")
+	e.mustSet("todo", "KEY", "1", saved)
 	e.worker.apps["todo"] = &fakeApp{last: 1, current: 1, states: map[int]string{1: "live"}, files: map[int]map[string]string{}, secrets: map[string]string{"B": "2"}}
 	if err := e.p.sendSecrets(t.Context()); err != nil || e.there("todo") != "plaintext map[B:2]" {
 		t.Fatal(err, e.there("todo"))
@@ -1088,7 +1105,7 @@ func TestAdoptionKeepsWhatOnlyTheDatabaseHas(t *testing.T) {
 func TestFalseAnswersAboutSecrets(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "KEY", "1", "KEY is set.")
+	e.mustSet("todo", "KEY", "1", runsWithIt)
 	e.worker.apps["todo"].sealed.Revision = 5 // so that there is something to settle
 	good := e.worker.apps["todo"].sealed.Secrets["KEY"]
 	many := map[string]sealedSecret{}
@@ -1142,7 +1159,7 @@ func TestFalseAnswersAboutSecrets(t *testing.T) {
 	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "can't open its secrets") || !strings.Contains(text, "\nno key for them\n") {
 		t.Errorf("%q", text)
 	}
-	if _, text := e.browse(anna, "GET", "/apps/todo", nil, nil); !strings.Contains(text, "<pre>no key for them</pre>") {
+	if _, text := e.browse(anna, "GET", "/apps/todo", nil, nil); !strings.Contains(text, ">no key for them<") {
 		t.Error(text)
 	}
 	e.worker.keys = keys
@@ -1154,7 +1171,7 @@ func TestFalseAnswersAboutSecrets(t *testing.T) {
 func TestDeletedSecretsStayDeleted(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "KEY", "1", "KEY is set.")
+	e.mustSet("todo", "KEY", "1", runsWithIt)
 	e.must(anna, "delete_app", args{"app": "todo"})
 	rows := func() (n int) {
 		if err := e.p.db.QueryRow(`SELECT count(*) FROM secrets`).Scan(&n); err != nil {
@@ -1172,7 +1189,7 @@ func TestDeletedSecretsStayDeleted(t *testing.T) {
 	if got := e.here("todo"); got != "2 map[]" {
 		t.Fatal(got)
 	}
-	e.mustSet("todo", "B", "2", "B is set.")
+	e.mustSet("todo", "B", "2", runsWithIt)
 	e.both("todo", "3 map[B:2]")
 
 	// The release before this one leaves the rows.
@@ -1188,14 +1205,14 @@ func TestDeletedSecretsStayDeleted(t *testing.T) {
 		t.Fatal("rows of a deleted app")
 	}
 	e.publish(anna, "todo")
-	e.mustSet("todo", "C", "3", "C is set.")
+	e.mustSet("todo", "C", "3", runsWithIt)
 	older()
 	e.publish(anna, "todo")
 	if rows() != 0 || e.there("todo") != "plaintext map[]" {
 		t.Fatal("the new app has the old one's secrets", e.there("todo"))
 	}
 	// It can also make the app again, before this release looks.
-	e.mustSet("todo", "D", "4", "D is set.")
+	e.mustSet("todo", "D", "4", runsWithIt)
 	older()
 	e.exec(`UPDATE apps SET deleted = NULL, created = 2 WHERE name = 'todo'`)
 	if got := e.here("todo"); !strings.HasSuffix(got, " map[]") {
@@ -1229,7 +1246,7 @@ func TestTwoCopiesSetSecrets(t *testing.T) {
 			for n := range each {
 				value := fmt.Sprint(n)
 				for {
-					_, err := p.SetSecret(t.Context(), u, "todo", name, &value)
+					err := p.SetSecret(t.Context(), u, "todo", name, &value)
 					if err == nil {
 						break
 					}
@@ -1257,13 +1274,13 @@ func TestTwoCopiesSetSecrets(t *testing.T) {
 func TestNewestRowOfEachName(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "A", "1", "A is set.")
-	e.mustSet("todo", "B", "1", "B is set.")
+	e.mustSet("todo", "A", "1", runsWithIt)
+	e.mustSet("todo", "B", "1", runsWithIt)
 	e.exec(`INSERT INTO secrets VALUES ('todo', 'A', '0000000000000000', 'old', 1)`)
 	e.exec(`UPDATE secrets SET revision = 2 WHERE app = 'todo' AND key != '0000000000000000'`)
 	e.both("todo", "2 map[A:1 B:1]")
-	e.mustSet("todo", "A", "2", "A is set.")
-	e.unset("todo", "B", "B is removed.")
+	e.mustSet("todo", "A", "2", runsWithIt)
+	e.unset("todo", "B", isGone)
 	var n int
 	if err := e.p.db.QueryRow(`SELECT count(*) FROM secrets`).Scan(&n); err != nil || n != 1 {
 		t.Fatal(n, err)
@@ -1274,7 +1291,7 @@ func TestNewestRowOfEachName(t *testing.T) {
 func TestRebuildAllWithSealedSecrets(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.must(anna, "create_app", args{"name": "todo"})
-	e.mustSet("todo", "KEY", "1", "KEY is saved.")
+	e.mustSet("todo", "KEY", "1", saved)
 	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "needs KEY")})
 	clear(e.worker.apps) // a new disk
 	if text := e.must(anna, "list_apps", nil); !strings.Contains(text, "todo: not on the app server") {
@@ -1320,7 +1337,7 @@ func TestRebuildAllWithSealedSecrets(t *testing.T) {
 func TestWithoutAPublicKey(t *testing.T) {
 	e := setup(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "KEY", "1", "KEY is set.")
+	e.mustSet("todo", "KEY", "1", runsWithIt)
 	if got := e.there("todo"); got != "plaintext map[KEY:1]" {
 		t.Fatal(got)
 	}
@@ -1341,7 +1358,7 @@ func TestWithoutAPublicKey(t *testing.T) {
 func TestNoRoomForSecrets(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.must(anna, "create_app", args{"name": "todo"})
-	e.mustSet("todo", "KEY", "1", "KEY is saved.")
+	e.mustSet("todo", "KEY", "1", saved)
 	e.refusePuts(507)
 	asked := 0
 	e.worker.before = func(r *http.Request) {
@@ -1419,15 +1436,15 @@ func (e *env) restore(app string, set *secretSet) {
 func TestTheSameRevisionWithOtherSecrets(t *testing.T) {
 	e, log := setupSealed(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "KEY", "1", "KEY is set.")
+	e.mustSet("todo", "KEY", "1", runsWithIt)
 	backup, err := e.p.secretsOf(t.Context(), "todo")
 	if err != nil {
 		t.Fatal(err)
 	}
-	e.mustSet("todo", "KEY", "2", "KEY is set.")
+	e.mustSet("todo", "KEY", "2", runsWithIt)
 	e.restore("todo", backup)
 	e.isDown(true)
-	e.mustSet("todo", "KEY", "3", "KEY is saved. The app gets it")
+	e.mustSet("todo", "KEY", "3", saved)
 	e.isDown(false)
 	for range 3 {
 		if err := e.p.sendSecrets(t.Context()); err != nil {
@@ -1460,11 +1477,11 @@ func TestTheSameRevisionWithOtherSecrets(t *testing.T) {
 	if e.p.secretsDiffer.Load() != 0 {
 		t.Error("still differing")
 	}
-	e.mustSet("todo", "B", "4", "B is set.")
+	e.mustSet("todo", "B", "4", runsWithIt)
 
 	// A worker without digests is taken at its revision.
 	e.worker.old = true
-	e.mustSet("todo", "B", "5", "B is set.")
+	e.mustSet("todo", "B", "5", runsWithIt)
 	e.both("todo", "4 map[B:5 KEY:2]")
 	if err := e.p.sendSecrets(t.Context()); err != nil || e.p.secretsDiffer.Load() != 0 {
 		t.Error(err)
@@ -1484,13 +1501,13 @@ func TestTheAdoptedRevisionIsLower(t *testing.T) {
 				e.worker.loseSeal = true
 				e.admin("POST", "/secrets-adopt")
 				e.isDown(true)
-				e.mustSet("todo", "B", "2", "B is saved.")
+				e.mustSet("todo", "B", "2", saved)
 				if changes == 2 {
-					e.mustSet("todo", "C", "3", "C is saved.")
+					e.mustSet("todo", "C", "3", saved)
 				}
 				e.isDown(false)
 				if how == "a change" {
-					e.mustSet("todo", "D", "4", "D is set.")
+					e.mustSet("todo", "D", "4", runsWithIt)
 				} else if got := e.admin("POST", "/secrets-adopt"); !strings.Contains(got, "todo: took 1 secrets from the app server. Only the database had these: B") {
 					t.Fatal(got)
 				}
@@ -1522,8 +1539,8 @@ func TestAReplacedPlaintextIsSaid(t *testing.T) {
 	e.worker.loseSeal = true
 	e.admin("POST", "/secrets-adopt")
 	e.isDown(true)
-	e.mustSet("todo", "KEY", "here", "KEY is saved.")
-	e.mustSet("todo", "B", "2", "B is saved.")
+	e.mustSet("todo", "KEY", "here", saved)
+	e.mustSet("todo", "B", "2", saved)
 	e.isDown(false)
 	for range 2 {
 		if err := e.p.sendSecrets(t.Context()); err != nil {
@@ -1542,8 +1559,8 @@ func TestAReplacedPlaintextIsSaid(t *testing.T) {
 	e.worker.loseSeal = true
 	e.admin("POST", "/secrets-adopt")
 	e.isDown(true)
-	e.mustSet("three", "KEY", "here", "KEY is saved.")
-	e.mustSet("three", "B", "2", "B is saved.")
+	e.mustSet("three", "KEY", "here", saved)
+	e.mustSet("three", "B", "2", saved)
 	e.isDown(false)
 	if got := e.admin("POST", "/secrets-adopt"); !strings.Contains(got, "three: all of its secrets were here already, and the app server has them now") {
 		t.Error(got)
@@ -1577,8 +1594,8 @@ func TestTheAdoptedRevisionNeverLowersOurs(t *testing.T) {
 	e.worker.loseSeal = true
 	e.admin("POST", "/secrets-adopt")
 	e.isDown(true)
-	e.mustSet("todo", "B", "2", "B is saved.")
-	e.unset("todo", "B", "B is removed here.")
+	e.mustSet("todo", "B", "2", saved)
+	e.unset("todo", "B", isGone)
 	e.isDown(false)
 	if got := e.admin("POST", "/secrets-adopt"); got != "todo: took 1 secrets from the app server\ndone" {
 		t.Fatal(got)
@@ -1594,7 +1611,7 @@ func TestNoChangeWithoutThePublicKey(t *testing.T) {
 	public := e.cfg.SecretsPublicKey
 	for _, app := range []string{"todo", "two"} {
 		e.must(anna, "create_app", args{"name": app})
-		e.mustSet(app, "KEY", "old", "KEY is saved.")
+		e.mustSet(app, "KEY", "old", saved)
 	}
 	e.cfg.SecretsPublicKey = ""
 	e.start()
@@ -1608,7 +1625,7 @@ func TestNoChangeWithoutThePublicKey(t *testing.T) {
 	if e.there("todo") != "plaintext map[]" || e.events("todo") != events {
 		t.Fatal(e.there("todo"), e.events("todo"))
 	}
-	e.mustSet("none", "KEY", "1", "KEY is set.") // has nothing here
+	e.mustSet("none", "KEY", "1", runsWithIt) // has nothing here
 
 	// An older release sets it all the same. Nobody can tell that from a copy that
 	// is damaged, so at least it is said.
@@ -1625,7 +1642,7 @@ func TestNoChangeWithoutThePublicKey(t *testing.T) {
 	}
 
 	// The same if a change adopts what is only there.
-	e.mustSet("two", "C", "3", "C is set.")
+	e.mustSet("two", "C", "3", runsWithIt)
 	e.both("two", "4 map[B:2 C:3 KEY:old]")
 	if text := log.String(); !strings.Contains(text, `app=two replaced=[] removed=[] not_taken=[KEY]`) || strings.Contains(text, "newer-value") {
 		t.Error("not said, or a value")
@@ -1648,9 +1665,9 @@ func TestAFailedAttemptWhileTheWorkerIsAway(t *testing.T) {
 		t.Fatal(text)
 	}
 	e.isDown(false)
-	e.unset("todo", "FAILED", "FAILED is removed.")
+	e.unset("todo", "FAILED", isGone)
 	e.isDown(true)
-	e.mustSet("todo", "KEY", "1", "KEY is saved.")
+	e.mustSet("todo", "KEY", "1", saved)
 }
 
 func (e *env) otherKey() hpke.PrivateKey {
@@ -1667,7 +1684,7 @@ func (e *env) otherKey() hpke.PrivateKey {
 func TestAWrongKeyWhileTheWorkerIsAway(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "KEY", "1", "KEY is set.")
+	e.mustSet("todo", "KEY", "1", runsWithIt)
 	right := e.cfg.SecretsPublicKey
 	key := e.otherKey()
 	e.start()
@@ -1684,7 +1701,7 @@ func TestAWrongKeyWhileTheWorkerIsAway(t *testing.T) {
 	e.p.sendSecrets(t.Context())
 	e.start()
 	e.isDown(true)
-	e.mustSet("todo", "KEY", "2", "KEY is saved.")
+	e.mustSet("todo", "KEY", "2", saved)
 	e.isDown(false)
 	e.p.sendSecrets(t.Context())
 	e.both("todo", "2 map[KEY:2]")
@@ -1725,11 +1742,11 @@ func TestTooManySecretsTogether(t *testing.T) {
 	if !strings.HasPrefix(e.there("todo"), "plaintext ") {
 		t.Fatal("sealed all the same")
 	}
-	e.unset("todo", "A", "A is removed.")
+	e.unset("todo", "A", isGone)
 	if here := e.here("todo"); here != "3 map[B:2]" {
 		t.Fatal(here)
 	}
-	e.unset("todo", "KEY_0", "KEY_0 is removed.")
+	e.unset("todo", "KEY_0", isGone)
 	if here := e.here("todo"); here != e.there("todo") || strings.Contains(here, "KEY_0:") || !strings.Contains(here, "B:2") || !strings.Contains(here, "KEY_1:1") {
 		t.Fatal(here)
 	}
@@ -1756,7 +1773,7 @@ func TestSecretsThatWaitForAnAdoption(t *testing.T) {
 			t.Error(text)
 		}
 	}
-	e.mustSet("todo", "C", "3", "C is set.")
+	e.mustSet("todo", "C", "3", runsWithIt)
 	e.both("todo", "4 map[B:2 C:3 KEY:1]")
 	if text := e.must(anna, "list_apps", nil); strings.Contains(text, "It gets them") {
 		t.Error(text)
@@ -1768,16 +1785,16 @@ func TestSecretsThatWaitForAnAdoption(t *testing.T) {
 func TestSecretsOfAnAppThatDoesntRun(t *testing.T) {
 	e, _ := setupSealed(t)
 	e.publish(anna, "todo")
-	e.mustSet("todo", "KEY", "wrong", "KEY is set.")
+	e.mustSet("todo", "KEY", "wrong", runsWithIt)
 	e.worker.apps["todo"].stopped = true // it kept crashing
-	e.mustSet("todo", "KEY", "right", "KEY is saved. The app is stopped, and gets it when it is started again.")
-	e.unset("todo", "KEY", "KEY is removed.")
+	e.mustSet("todo", "KEY", "right", saved)
+	e.unset("todo", "KEY", isGone)
 	e.worker.apps["todo"].stopped = false
-	e.mustSet("todo", "KEY", "right", "KEY is set.")
+	e.mustSet("todo", "KEY", "right", runsWithIt)
 
 	e.must(anna, "create_app", args{"name": "new"})
 	e.must(anna, "deploy", args{"app": "new", "upload_id": e.upload(anna, "new", "Dockerfile", "needs KEY")})
-	e.mustSet("new", "KEY", "1", "KEY is saved. The app gets it when it is deployed.")
+	e.mustSet("new", "KEY", "1", saved)
 }
 
 // While a key is being replaced, two copies can seal for different ones.
@@ -1792,7 +1809,7 @@ func TestTwoCopiesWithDifferentKeys(t *testing.T) {
 	first.publish(anna, "todo")
 
 	// The worker doesn't hold the second one yet.
-	first.mustSet("todo", "A", "1", "A is set.")
+	first.mustSet("todo", "A", "1", runsWithIt)
 	second.unchanged(second.set("todo", "A", "2"))
 	first.isDown(true)
 	second.unchanged(second.set("todo", "A", "2"))
@@ -1800,10 +1817,10 @@ func TestTwoCopiesWithDifferentKeys(t *testing.T) {
 	first.both("todo", "1 map[A:1]")
 
 	first.worker.keys[id] = key
-	second.mustSet("todo", "A", "2", "A is set.")
-	first.mustSet("todo", "B", "3", "B is set.")
-	second.mustSet("todo", "C", "4", "C is set.")
-	first.mustSet("todo", "A", "5", "A is set.")
+	second.mustSet("todo", "A", "2", runsWithIt)
+	first.mustSet("todo", "B", "3", runsWithIt)
+	second.mustSet("todo", "C", "4", runsWithIt)
+	first.mustSet("todo", "A", "5", runsWithIt)
 	first.both("todo", "5 map[A:5 B:3 C:4]")
 	n := first.restarts("todo")
 	for _, e := range []*env{first, &second} {
@@ -1817,7 +1834,7 @@ func TestTwoCopiesWithDifferentKeys(t *testing.T) {
 	first.both("todo", "5 map[A:5 B:3 C:4]")
 
 	// The same revision, sealed for either key: what is taken is what counts.
-	second.mustSet("todo", "C", "6", "C is set.")
+	second.mustSet("todo", "C", "6", runsWithIt)
 	s, err := first.p.sealer.seal("todo", "C", "7")
 	if err != nil {
 		t.Fatal(err)
@@ -1832,8 +1849,8 @@ func TestTwoCopiesWithDifferentKeys(t *testing.T) {
 	// What the worker still has in plaintext is adopted once, by whichever copy.
 	first.publish(anna, "plain")
 	first.plain("plain", map[string]string{"KEY": "1"})
-	second.mustSet("plain", "B", "2", "B is set.")
-	first.mustSet("plain", "KEY", "3", "KEY is set.")
+	second.mustSet("plain", "B", "2", runsWithIt)
+	first.mustSet("plain", "KEY", "3", runsWithIt)
 	first.both("plain", "3 map[B:2 KEY:3]")
 	if first.restarts("todo") != n {
 		t.Error("restarted")

@@ -1,16 +1,12 @@
 package publisher
 
 import (
-	_ "embed"
 	"encoding/json"
 	"net/http"
 	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
-
-//go:embed console.css
-var css []byte
 
 // Handler serves everything the proxy sends here. What needs a login checks
 // for one itself, whichever route the request came by.
@@ -21,11 +17,8 @@ func (p *Publisher) Handler() http.Handler {
 	mux.HandleFunc("GET "+metadataPath+"/mcp", p.metadataHandler)
 	mux.HandleFunc("PUT /uploads/{id}", p.uploadHandler)
 	mux.HandleFunc("GET /downloads/{id}", p.downloadHandler)
-	mux.HandleFunc("GET /console.css", func(rw http.ResponseWriter, _ *http.Request) {
-		rw.Header().Set("Content-Type", "text/css; charset=utf-8")
-		rw.Write(css)
-	})
 	mux.HandleFunc(console.AssetPattern, console.ServeAsset)
+	mux.HandleFunc("GET "+console.JoinStyles, console.ServeJoinStyles)
 	join := http.NewServeMux()
 	p.joinRoutes(join)
 	mux.Handle(joinPath, http.NewCrossOriginProtection().Handler(join))

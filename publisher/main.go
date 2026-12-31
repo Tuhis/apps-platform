@@ -293,7 +293,6 @@ func run(log *slog.Logger) error {
 		Access:    access.Config{URL: env("OPENFGA_URL"), KeyFile: env("OPENFGA_KEY_FILE")},
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
-	cfg.NewConsole = os.Getenv("NEW_CONSOLE")        // optional
 	cfg.InviteKeyFile = os.Getenv("INVITE_KEY_FILE") // optional, as are the next
 	if cfg.RegistrarURL = strings.TrimSuffix(os.Getenv("REGISTRAR_URL"), "/"); cfg.RegistrarURL != "" {
 		cfg.RegistrarKeyFile = env("REGISTRAR_KEY_FILE")

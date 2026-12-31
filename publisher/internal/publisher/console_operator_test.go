@@ -25,7 +25,6 @@ func (a as) user() User { return User{ID: a.id, Name: a.name} }
 func operated(t *testing.T) (*env, *accesstest.Server) {
 	t.Helper()
 	e, s := enforced(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.worker.enforced = append(today, "owner_memory", "disk")
 	for _, who := range []as{olga, dave} {
 		e.visit(who)
@@ -186,16 +185,6 @@ func TestOperatorsPagesDontExistForOthers(t *testing.T) {
 	if got, want := ask(anna, "POST", "/operator/apps/todo/stop", elsewhere), ask(anna, "POST", "/no/such/address", elsewhere); got.status != 403 || !reflect.DeepEqual(got, want) {
 		t.Errorf("a form from an app: %+v, not %+v", got, want)
 	}
-
-	// Without the new console, as it always was.
-	e.p.cfg.NewConsole = "id-olga"
-	same("today's console", anna, 404, "404 page not found", nil, 1)
-	if got := ask(anna, "POST", "/connect", nil); got.status != 405 {
-		t.Error("today's answer to a wrong method:", got)
-	}
-	e.p.cfg.NewConsole = "id-anna"
-	same("an operator without it", olga, 404, "404 page not found", nil, 1)
-	e.p.cfg.NewConsole = "everyone"
 
 	s.Fail("error") // which is quick
 	for _, who := range []as{anna, bob, dave, olga} {
@@ -495,7 +484,7 @@ func TestThePagesKeepOthersThings(t *testing.T) {
 	e.must(anna, "create_app", args{"name": "todo"})
 	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")})
 	value := "s3cret"
-	if _, err := e.p.SetSecret(t.Context(), anna.user(), "todo", "SPECIAL_KEY", &value); err != nil {
+	if err := e.p.SetSecret(t.Context(), anna.user(), "todo", "SPECIAL_KEY", &value); err != nil {
 		t.Fatal(err)
 	}
 	e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "bad")}) // whose log says "no such file"
@@ -630,7 +619,6 @@ func TestWhatNothingAndARebuildDont(t *testing.T) {
 // that the registrar made gets no more rights without a warning.
 func TestTheOperatorsPagesAndLinks(t *testing.T) {
 	e, _, f := inviting(t)
-	e.p.cfg.NewConsole = "everyone"
 	e.visit(olga)
 	e.admin("POST", "/operator/id-olga/on")
 	link := e.link("todo")

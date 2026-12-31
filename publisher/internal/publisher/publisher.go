@@ -38,8 +38,6 @@ type Config struct {
 	NtfyURL       string // a topic
 	NtfyTokenFile string
 
-	NewConsole string // who gets the new console: "everyone", IDs of logins with commas between, or nobody
-
 	LogsURL string // an OTLP collector for apps' logs, or empty
 
 	Access access.Config // where people's roles are
@@ -150,7 +148,7 @@ func (p *Publisher) Close() error {
 // caller learns only that it happened.
 type userError struct {
 	text   string
-	people string // the same for someone in the new console, if text names an agent's tool
+	people string // the same for someone in the console, if text names an agent's tool
 	output string // from the worker: untrusted
 	limit  string // which limit it is, if it is one: see noted
 	status int    // of HTTP, 400 if 0

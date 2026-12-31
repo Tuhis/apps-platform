@@ -1,0 +1,38 @@
+package sample
+
+import (
+	"time"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
+)
+
+func init() {
+	f := func(title string) console.Frame { return console.Frame{Title: title} }
+	const app, open, to = "plant-diary", "https://plant-diary.apps.example.com/", "/join/plant-diary/abc"
+	invites := f("alex invites you to plant-diary")
+	add("join", &console.Join{Frame: invites, App: app, From: "alex", New: to + "/new"})
+	add("join-nobody-new", &console.Join{Frame: invites, App: app, From: "alex"})
+	known := invites
+	known.User = "robin"
+	add("joining", &console.Joining{Frame: known, App: app, From: "alex"})
+	add("joined", &console.Joined{Frame: f("You can open plant-diary"), App: app, Open: open})
+	add("join-new", &console.JoinNew{Frame: f("Choose a username"), App: app, To: to + "/new", Form: "ABC"})
+	add("join-new-again", &console.JoinNew{Frame: f("Choose a username"), App: app, To: to + "/new", Form: "ABC", Name: "robin", Wrong: "This username is in use. Choose another."})
+	add("joined-new", &console.JoinedNew{Frame: f("Your account"), App: app, Open: open, Name: "robin", Password: "not-a-real-password-1234", Soon: true})
+	add("join-failed", &console.JoinFailed{Frame: f("That didn’t work"), Reason: "This link doesn't work any more. Ask the person who sent it for a new one."})
+
+	awful := f(Awful)
+	awful.User = Awful
+	add("awful-join", &console.Join{Frame: awful, App: Awful, From: Awful, New: to + "/new"})
+	add("awful-joining", &console.Joining{Frame: awful, App: Awful, From: Awful})
+	add("awful-join-new", &console.JoinNew{Frame: awful, App: Awful, To: to, Form: Awful, Name: Awful[:30], // as much as the publisher lets through
+		Wrong: Awful})
+	add("awful-joined-new", &console.JoinedNew{Frame: awful, App: Awful, Open: open, Name: Awful, Password: Awful})
+
+	link := &console.SharingLink{App: app, URL: "https://apps.example.com/join/plant-diary/c2FtcGxlLW5vdC1hLXJlYWwtbGluaw", Room: 37}
+	guests := []console.Guest{{ID: "id-ben", Name: "ben"}, {ID: "id-robin", Name: "robin", Notes: []string{console.JoinedAt(time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC))}}}
+	forms := console.SharingForms{App: app, To: "/apps/plant-diary/sharing", Guests: guests}
+	add("sharing-link", &console.Sharing{Frame: frame("Who can open plant-diary", "apps"), SharingForms: forms, Link: link})
+	add("sharing-no-link", &console.Sharing{Frame: frame("Who can open plant-diary", "apps"), SharingForms: forms, Link: &console.SharingLink{App: app}})
+	add("sharing-link-ended", &console.Sharing{Frame: frame("Who can open plant-diary", "apps"), SharingForms: forms, Link: &console.SharingLink{App: app, Why: "because a guest was removed, who could have come back through it"}})
+}

@@ -1,0 +1,48 @@
+{{define "sharing"}}{{template "top" .}}
+<div class="ask">
+{{template "about" .App}}
+<section class="say"><h1>Who can open {{template "name" .App}}?</h1></section>
+{{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{template "sharing-forms" .SharingForms}}
+{{with .Link}}{{template "sharing-link" .}}{{end}}
+<ul class="facts">
+<li>They aren’t told that you added them, so send them the app’s address.</li>
+<li>Someone you remove can’t load anything new. A connection that is open already ends within an hour, and what is on their screen or saved stays there.</li>
+<li>Someone is missing? They have to open this console once, at its address, and need access here from the operator.{{if .Link}} Or send them an invite link.{{end}}</li>
+</ul>
+<p class="cancel"><a class="link" href="/apps/{{.App}}">See the app’s page</a></p>
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "sharing-forms"}}{{$to := .To}}
+{{with .NotYet}}<p class="notice wait" role="status">{{.}}</p>{{end}}
+<section class="card share"><h2>{{if .Everyone}}Everyone who has access here{{else if .Guests}}{{if .Author}}Its author{{else}}You{{end}} and the guests{{else}}Only {{if .Author}}its author{{else}}you{{end}}{{end}}</h2>
+{{if .Everyone}}<p>That is everyone with a role, now or later.</p>
+<form method="post" action="{{.To}}"><button class="button quiet" name="change" value="invited">Make it invite-only</button></form>
+<p class="help">Then only {{if .Author}}{{template "name" .Author}}{{else}}you{{end}}{{if .Guests}} and the guests below{{end}} can open it.</p>
+{{else}}<p>{{if .Guests}}Guests get in as long as they have access here.{{else}}Nobody else gets in.{{end}}</p>
+<a class="button quiet" href="{{.To}}/everyone">Open it to everyone here</a>{{end}}</section>
+<section class="card share"><h2>Guests</h2>
+{{if .Guests}}<ul class="rows">{{range .Guests}}<li><span>{{template "name" .Name}}{{with .Shown}}<small class="mono">{{template "name" .}}</small>{{end}}{{range .Notes}}<small>{{.}}</small>{{end}}</span>
+<form method="post" action="{{$to}}"><input type="hidden" name="who" value="{{.ID}}"><button class="link" name="change" value="remove" aria-label="Remove {{.Name}}">Remove</button></form></li>
+{{end}}</ul>
+{{else}}<p>None yet.</p>{{end}}
+{{if .Most}}<p class="help">That is the most an app can have.</p>
+{{else if .CanAdd}}<form method="post" action="{{.To}}">
+<label for="who">Add someone</label>
+<select id="who" name="who" required><option value="">Choose…</option>{{range .CanAdd}}<option value="{{.ID}}">{{.Name}}{{with .Shown}} ({{.}}){{end}}</option>{{end}}</select>
+<button class="button" name="change" value="add">Add</button>
+</form>
+{{else}}<p class="help">There is nobody else to add.</p>{{end}}</section>{{end}}
+
+{{define "sharing-everyone"}}{{template "top" .}}
+<div class="ask">
+{{template "about" .App}}
+<section class="say"><h1>Open {{template "name" .App}} to everyone here?</h1><p>Everyone who has a role here, <b>now or later</b>, can open it then.</p></section>
+<form class="card" method="post" action="/apps/{{.App}}/sharing">
+<button class="button" name="change" value="everyone">Open it to everyone here</button>
+<p class="cancel"><a class="link" href="/apps/{{.App}}/sharing">Leave it as it is</a></p>
+</form>
+<ul class="facts"><li>You can close it again, and its guests stay on the list.</li></ul>
+</div>
+{{template "bottom" .}}{{end}}
