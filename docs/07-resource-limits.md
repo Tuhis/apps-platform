@@ -392,7 +392,9 @@ memory is 64 MB here, so it is still three times. The test VMs read their clock 
 real VM does. NixOS's test driver sets a slower one, which made Docker look more
 expensive than it is. Only `network-speed` keeps the slower one: with the real VM's
 clock, one download through the limit of D8 got anything from 1 to 17 MB/s, where
-12.5 are allowed.
+12.5 are allowed. With the slower one it still got 1.3 to 14, so the case now has eight
+downloads at once, and measures for 16 seconds: over 4 seconds an app sent at 12 to
+13.7 MB/s, and over 33 at 12.7 to 12.9.
 
 A comparison within one run, a minute apart, holds on a slow or busy runner where
 a fixed number of milliseconds doesn't. If a case still can't tell step 2 from
