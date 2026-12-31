@@ -40,7 +40,7 @@ the app, and that lets people without an account register.
 |---|---|---|
 | D1 | **An app has at most one link.** Its author can see it again, end it, or replace it with a new one. | One thing to look at and to end. It is reached from the app's page, like the guests. |
 | D2 | **The database holds only a random number for each link, never used twice, and which key it belongs to. The link itself is computed from the number, the app's name and a key in the publisher's settings.** Without a key, nobody can join and no link is shown. | It can be shown again although the database and its backups hold nothing that opens anything. Replacing the key ends all links at once, and taking it away switches joining off. |
-| D3 | **Accounts are made by a program of its own, the *registrar*,** in the same image, like the access check. It can do one thing for the publisher: make an account with a new name. | It needs a credential for the login, which the publisher must not have. The publisher reads what people upload and answers the internet. |
+| D3 | **Accounts are made by a program of its own, the *registrar*,** in the same image, like the access check. It can do one thing for the publisher: make an account with a new name. *Revised 2026-12-31:* two things. It also lists somebody's own passkeys, for a code that the login gave to that person and without its credential ([docs/18](18-your-account.md#decisions), D10). | It needs a credential for the login, which the publisher must not have. The publisher reads what people upload and answers the internet. |
 | D4 | **That credential reaches only accounts that the registrar made.** The login puts them into a group, and the credential has rights over that group's members and nothing else. | [Tried](#the-registrar). With the usual right to manage users, breaking into it would mean taking over everyone. |
 | D5 | **The person gets a one-time password on the page, and the login makes them choose their own.** | It is how the operator does it by hand. Our pages never see the password that they will use, and no email has to be sent. |
 | D6 | **Joining gives the viewer role only to an account that never had its role changed.** One that the operator set to `none` is refused. Creators stay creators. An account that is to stay without a role is set to `none`, not just left alone. | The operator's decision must outlast a link. *This changes [docs/01](01-roles.md#decisions), D8: only the operator makes creators, but a link can now make viewers.* |
@@ -183,7 +183,8 @@ role on purpose. R1 kept no record of those, and to D6 they would look new.
 
 `/publisher registrar` listens for the publisher alone, with a key of its own, and takes one
 order: a username and a one-time password of at least 20 characters. It makes the account in
-the group, enabled, and answers with its ID. It logs the name and never the password. It has no order to change, read, list or delete.
+the group, enabled, and answers with its ID. It logs the name and never the password. It has no order to change, read, list or delete
+accounts. *Since 2026-12-31* a second order [lists somebody's own passkeys](18-your-account.md#the-list).
 
 *Added 2026-12-30, with IL1:*
 

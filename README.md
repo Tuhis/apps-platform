@@ -539,8 +539,9 @@ It is apart from the publisher because of its credential, which has rights over 
 in one group and over no others: a test for each of them is in
 `internal/registrar/login_test.go`.
 
-It takes one order from whoever has its key: `POST /accounts` with a `username` and a
-one-time `password`. The answer's `result` is `made`, with the account's `id`, or `in use`,
+It takes two orders from whoever has its key. `POST /keys` lists somebody's own passkeys, without that
+credential: see [Your account](#your-account). `POST /accounts` takes a `username` and a one-time
+`password`. The answer's `result` is `made`, with the account's `id`, or `in use`,
 `refused` or `failed`, after which nothing was made, or `unknown`: the login's answer was
 lost, so the account may be there. It never tries twice. It makes at most 100 accounts in 24
 hours, by a count that a restart sets back. `names.go` has the names that nobody gets.
