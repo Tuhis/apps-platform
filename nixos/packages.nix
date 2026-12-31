@@ -3,6 +3,10 @@
 let
   inherit (pkgs) lib;
 
+  # Only CI sets it, where the Go tests run beside what needs these. The VM
+  # builds them with their tests.
+  doCheck = !(pkgs.withoutGoTests or false);
+
   worker = pkgs.buildGoModule {
     pname = "apps-worker";
     version = "0";
@@ -14,6 +18,7 @@ let
         ../internal
       ];
     };
+    inherit doCheck;
     vendorHash = null; # the standard library only
     subPackages = [ "cmd/worker" ];
     # subPackages limits what is tested too.
@@ -33,6 +38,7 @@ let
         ../cmd/runsc-output
       ];
     };
+    inherit doCheck;
     vendorHash = null;
     ldflags = [ "-X main.runsc=${pkgs.gvisor}/bin/runsc" ];
     env.CGO_ENABLED = 0;

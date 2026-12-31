@@ -1,6 +1,9 @@
 # What worker.nix, limits.nix, network-limits.nix and secrets.nix share: the VM's
 # real modules, a second machine that stands for the publisher and for visitors,
 # and small apps.
+#
+# Most of those files are several tests, because CI runs them beside each other. A
+# case belongs in the shortest one that has the apps it needs.
 { pkgs, lib }:
 let
   # Throwaway certificates, made when the test is built.
@@ -65,11 +68,20 @@ let
 
   # The Go tests' key, which is public, and values that are sealed for it.
   vectors = lib.importJSON ../../internal/worker/testdata/sealed-v1.json;
+
+  # The app of the limits tests, which makes the load that it is told to.
+  load = pkgs.buildGoModule {
+    name = "load";
+    src = ./load;
+    vendorHash = null;
+    env.CGO_ENABLED = 0;
+  };
 in
 {
   inherit
     certs
     internet
+    load
     source
     runs
     vectors
@@ -84,6 +96,12 @@ in
       script = "install -D -m 0600 ${pkgs.writeText "key" vectors.private_key} /run/apps-secret-keys/current";
     };
   };
+
+  loadApp = pkgs.runCommand "source.tar.gz" { } ''
+    mkdir a && cp ${load}/bin/load a/
+    printf 'FROM scratch\nCOPY load /load\nCMD ["/load"]\n' > a/Dockerfile
+    tar czf $out --owner=0 --group=0 -C a .
+  '';
 
   vm = {
     imports = [
@@ -204,12 +222,13 @@ in
           return json.loads(text)
 
       def wait(app, version, timeout=120):
-          for _ in range(timeout):
+          end = time.monotonic() + timeout
+          while time.monotonic() < end:
               d = api("GET", f"/apps/{app}/deployments/{version}")
               if d["state"] in ("live", "failed"):
                   print(json.dumps(d, indent=1))
                   return d
-              time.sleep(1)
+              time.sleep(0.3)
           raise Exception(f"{app} {version} is still {d['state']}")
 
       def deploy(app, version, source, query="", state="live"):
@@ -217,6 +236,14 @@ in
           d = wait(app, version)
           assert d["state"] == state, d
           return d
+
+      def deploy_all(*deployments):
+          """Of different apps. Builds take turns, but one app starts while the next is built."""
+          for app, version, source, query in deployments:
+              api("PUT", f"/apps/{app}/deployments/{version}{query}", f"@{source}", expect=202)
+          for app, version, _, _ in deployments:
+              d = wait(app, version)
+              assert d["state"] == "live", d
 
       def get(app, path="/", extra=""):
           return client.succeed(f"curl -sS -m 10 {extra} -H 'Host: {app}.apps.tuhis.fi' http://${vmAddress}:8080{path}")

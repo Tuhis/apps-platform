@@ -26,7 +26,8 @@ are in a private repo.
 
 ```bash
 cd nixos
-nix flake check -L                                    # builds it, and runs the isolation test (needs KVM)
+nix flake check -L -j 1                               # builds it, and runs all its tests (needs KVM)
+nix build -L .#checks.x86_64-linux.isolation          # only the isolation test
 nix build .#nixosConfigurations.apps.config.system.build.toplevel
 ```
 
@@ -109,10 +110,10 @@ apps-check-key <public key>           # in the VM: whether what is sealed for th
 
 ```bash
 go test ./...
-cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM
-cd nixos && nix build -L .#checks.x86_64-linux.limits   # runs a quiet app beside a loud one
-cd nixos && nix build -L .#checks.x86_64-linux.network-limits   # the same for network, requests and output
-cd nixos && nix build -L .#checks.x86_64-linux.secrets  # the publisher and the worker together: secrets outlive the VM's disks
+cd nixos && nix build -L .#checks.x86_64-linux.worker-deploys   # publishes apps in a booted VM
+cd nixos && nix build -L .#checks.x86_64-linux.limits-cpu       # runs a quiet app beside busy ones
+cd nixos && nix build -L .#checks.x86_64-linux.secrets          # the publisher and the worker together: secrets outlive the VM's disks
+cd nixos && nix flake show                                      # lists the others: worker-*, limits-* and network-*
 ```
 
 ## The publisher

@@ -1015,7 +1015,7 @@ func (w *Worker) Housekeep(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(time.Minute):
+		case <-time.After(w.cfg.SettleEvery.Duration):
 			if err := w.route(ctx); err != nil {
 				w.log.Error("routing", "err", err)
 			}

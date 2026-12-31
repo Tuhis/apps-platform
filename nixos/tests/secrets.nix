@@ -38,9 +38,9 @@ in
       # for that, and the worker for it. The VM boots twice here.
       systemd.services.chronyd.wantedBy = lib.mkForce [ ];
       # As in production: the other tests' short ones are for what runs into them.
-      apps.worker.settings = lib.mkAfter {
-        BuildTimeout = "10m";
-        StartTimeout = "30s";
+      apps.worker.settings = {
+        BuildTimeout = lib.mkForce "10m";
+        StartTimeout = lib.mkForce "30s";
       };
     };
     client =
