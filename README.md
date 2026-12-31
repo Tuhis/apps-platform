@@ -128,8 +128,8 @@ and a change to it doesn't restart the worker.
 
 | Path | Login |
 |---|---|
-| `/`, the console | The proxy signs the browser in and sets `X-Apps-User-Id` and `X-Apps-User`, and here alone also `X-Apps-First-Name` and `X-Apps-Last-Name`, which may be missing |
-| `/mcp` | The proxy checks the OAuth token and sets the same two headers |
+| `/`, the console | The proxy signs the browser in and sets `X-Apps-User-Id` and `X-Apps-User`, and also `X-Apps-First-Name` and `X-Apps-Last-Name`, which may be missing. Apps get the same four |
+| `/mcp` | The proxy checks the OAuth token and sets the first two of these headers |
 | `/uploads/<id>`, `/downloads/<id>` | A token in a header, good for one request within 10 minutes |
 | `/.well-known/oauth-protected-resource` | None. Tells agents where to sign in |
 

@@ -36,6 +36,14 @@ its `users` table: the ID in `X-Apps-User-Id` never changes, so everything a per
 makes is stored under it. Their name can change, and is only known while they visit.
 It is kept once, in that table, to show it to others.
 
+Show people by their first and last name, from `X-Apps-First-Name` and
+`X-Apps-Last-Name`, and by their username, from `X-Apps-User`, if both are missing.
+People choose their full name and two can have the same, so where it matters who
+someone is, show the username too, and never decide by a name what they may do.
+Names come as UTF-8, which Node and Flask read as Latin-1, so that "Mäkinen" turns
+into "MÃ¤kinen". The templates have a function that puts it right: use it for every
+name.
+
 ## An app that already exists
 
 If it is published already and its source isn't here, get that with
@@ -58,8 +66,9 @@ docker build -t try-app . && docker run --rm --read-only --tmpfs /tmp \
   --mount type=tmpfs,dst=/data --cap-drop ALL -e PORT=8080 -p 127.0.0.1:8080:8080 try-app
 ```
 
-`X-Apps-User-Id` and `X-Apps-User` are only there once it is published, so send
-them yourself when you try it. This `/data` is empty at every start. Without
+The `X-Apps-` headers are only there once it is published, so send them yourself
+when you try it: `X-Apps-User-Id` and `X-Apps-User` always, and once with
+`X-Apps-Last-Name: Mäkinen` too. This `/data` is empty at every start. Without
 Docker, deploy: a failed deployment changes nothing and returns the output.
 
 ## After you deploy

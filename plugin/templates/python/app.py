@@ -26,9 +26,21 @@ def index():
     return app.send_static_file("index.html")
 
 
+# Headers are UTF-8, and Flask reads them as Latin-1.
+def header(name):
+    return request.headers.get(name, "").encode("latin-1").decode("utf-8", "replace")
+
+
+# First and last name, which people choose themselves and which can be missing.
+# Then it is the username.
+def name_of_caller():
+    full = f"{header('X-Apps-First-Name')} {header('X-Apps-Last-Name')}".strip()
+    return full or header("X-Apps-User") or "someone"
+
+
 # Everybody who gets here has logged in. X-Apps-User-Id never changes, so use it
-# as the key. X-Apps-User is for showing, and can change. A request has only the
-# caller's own name, so keep the latest one here to show it to others.
+# as the key. The names are for showing, and can change. A request has only the
+# caller's own, so keep the latest one here to show it to others.
 @app.before_request
 def remember_user():
     if not request.path.startswith("/api/"):
@@ -37,7 +49,7 @@ def remember_user():
     db().execute(
         "INSERT INTO users (id, name) VALUES (?, ?)"
         " ON CONFLICT (id) DO UPDATE SET name = excluded.name WHERE name <> excluded.name",
-        (g.user_id, request.headers.get("X-Apps-User", "someone")),
+        (g.user_id, name_of_caller()),
     )
 
 

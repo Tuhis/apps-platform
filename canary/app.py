@@ -18,6 +18,8 @@ class Handler(BaseHTTPRequestHandler):
                 "cookies": cookies,
                 "headers": sorted({name.lower() for name in self.headers}),
                 "user": self.headers.get("X-Apps-User", ""),
+                "first_name": self.headers.get("X-Apps-First-Name", ""),
+                "last_name": self.headers.get("X-Apps-Last-Name", ""),
                 "user_id": self.headers.get("X-Apps-User-Id", ""),
             }
         ).encode()
