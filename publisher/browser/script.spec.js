@@ -11,8 +11,10 @@ const reloaded = (page) => page.waitForFunction(() => !window.before && document
 // page's clock until it asks once more. The next wait starts only when the
 // answer is there, so one long step could miss it.
 function counting(page) {
-  const counted = { asked: 0 };
-  page.on('request', (r) => { if (r.url().includes('/gallery/state')) counted.asked++; });
+  const counted = { sent: 0, asked: 0 };
+  page.on('request', (r) => { if (r.url().includes('/gallery/state')) counted.sent++; });
+  // Once it is answered: a test that changes the answer next would change this one.
+  page.on('response', (r) => { if (r.url().includes('/gallery/state')) counted.asked++; });
   counted.next = async (step) => {
     const before = counted.asked;
     await expect.poll(async () => {
@@ -61,7 +63,7 @@ test('it asks every minute when nothing is under way, and stops after three fail
   await mark(page);
   const counted = counting(page);
   await page.clock.runFor(50_000);
-  expect(counted.asked).toBe(0);
+  expect(counted.sent).toBe(0);
   await counted.next(20_000);
   // One that works starts the count again.
   await set(request, of, 'broken');
@@ -79,7 +81,7 @@ test('it asks every minute when nothing is under way, and stops after three fail
   }
   await page.evaluate(() => document.dispatchEvent(new Event('visibilitychange')));
   await page.waitForTimeout(500);
-  expect(counted.asked).toBe(7);
+  expect(counted.sent).toBe(7);
   expect(await page.evaluate(() => window.before)).toBe(true);
 });
 
@@ -97,7 +99,7 @@ test('a page that nobody looks at doesn’t ask', async ({ page, request }, info
   await look(true);
   await set(request, of, 'b');
   await page.clock.runFor(60_000);
-  expect(counted.asked).toBe(0);
+  expect(counted.sent).toBe(0);
   await look(false); // and then at once
   await reloaded(page);
 });
