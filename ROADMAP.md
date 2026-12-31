@@ -33,6 +33,7 @@ change on the private side".
 | R14 | [Hear of shared apps, and leave them](#r14--hear-of-shared-apps-and-leave-them) | 💡 proposed 2026-12-31 |
 | R15 | [Ask for access](#r15--ask-for-access) | 💡 proposed 2026-12-31 |
 | R16 | [Operators invite creators](#r16--operators-invite-creators) | 🔧 built 2026-12-31, from [`docs/16`](docs/16-creator-links.md). Left: trying it in production |
+| R17 | [Faster builds](#r17--faster-builds) | 🔧 being built since 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md). The code of FA1, a prepared Go image, is done, and not checked in production yet. Open: OD1, a cache for each person |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -41,13 +42,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R17 — Title
+## R18 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/17-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/18-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -419,3 +420,21 @@ once, and the operator takes a new account out of the registrar's group afterwar
 **Acceptance**: [CL1](docs/16-creator-links.md#chunks).
 
 **Status**: 🔧 `CL1` is built and its tests pass, 2026-12-31. Left: the check in production.
+
+## R17 — Faster builds
+
+**Goal**: an app that is written in Go goes live within seconds, from its sources alone.
+
+**Why**: each build starts from nothing, so most of its time goes into downloading,
+unpacking and compiling what every app has in common.
+
+**Design**: [`docs/17-faster-builds.md`](docs/17-faster-builds.md). The worker prepares an
+image with Go and the template's libraries compiled, and every build finds it unpacked and
+read-only. Builds still leave nothing for each other.
+
+**Order**: Needs nothing.
+
+**Acceptance**: [FA1](docs/17-faster-builds.md#chunks).
+
+**Status**: 🔧 being built since 2026-12-31. FA1's code is done. Left: its time in
+production, and the owner's answer to OD1.

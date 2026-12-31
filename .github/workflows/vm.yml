@@ -23,7 +23,8 @@ on:
     branches: [main]
     # Not publisher/: the pull request has run its test, and the disk image that
     # main pushes would be the same again.
-    paths: [nixos/**, cmd/**, internal/**, go.mod, .github/workflows/vm.yml, .github/actions/**]
+    # plugin/templates/go/: the VM prepares what that needs.
+    paths: [nixos/**, cmd/**, internal/**, plugin/templates/go/**, go.mod, .github/workflows/vm.yml, .github/actions/**]
   pull_request:
 
 permissions:
@@ -56,9 +57,9 @@ jobs:
         run: |
           vm=true
           # The longest first, in case not all of them get a runner at once.
-          checks='["secrets-keys", "secrets-loss", "worker-secrets", "worker-records", "worker-deploys", "network-connections-output", "limits-reboot", "limits-disk-space", "limits-reports", "network-answers", "limits-cpu", "network-speed", "limits-disk-speed", "worker-updates", "network-headers", "isolation", "limits-server", "limits-memory", "system"]'
+          checks='["secrets-keys", "secrets-loss", "worker-secrets", "worker-records", "worker-deploys", "worker-toolchain", "network-connections-output", "limits-reboot", "limits-disk-space", "limits-reports", "network-answers", "limits-cpu", "network-speed", "limits-disk-speed", "worker-updates", "network-headers", "isolation", "limits-server", "limits-memory", "system"]'
           if [ "$EVENT" = pull_request ]; then
-            files=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/nixos :/cmd :/internal :/go.mod :/.github/workflows/vm.yml :/.github/actions)
+            files=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/nixos :/cmd :/internal :/plugin/templates/go :/go.mod :/.github/workflows/vm.yml :/.github/actions)
             publisher=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/publisher/go.mod :/publisher/go.sum :/publisher/main.go :/publisher/internal)
             if [ -z "$files" ]; then
               checks='["secrets-keys", "secrets-loss"]'

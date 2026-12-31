@@ -73,6 +73,7 @@ func serve(path string, log *slog.Logger) error {
 	go w.Housekeep(ctx)
 	go w.Watch(ctx)
 	go w.Guard(ctx)
+	go w.Prepare(ctx)
 
 	api := worker.Server(cfg.Listen, w.Handler())
 	api.TLSConfig = w.TLSConfig()

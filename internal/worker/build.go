@@ -19,7 +19,8 @@ const buildContainer = "apps-build"
 // BuildKit itself runs in a gVisor container that lives for one build: friends'
 // build steps get the same sandbox, firewall and limits as their apps. It gets
 // the archive on stdin and writes the image to stdout, so it shares no file
-// with anything, and nothing of one build is left for the next.
+// with anything, and nothing of one build is left for the next. What toolchain.go
+// prepares is part of the container's image, which no build can change.
 func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (string, error) {
 	source, err := os.Open(archive)
 	if err != nil {
@@ -27,24 +28,16 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 	}
 	defer source.Close()
 
-	// gVisor keeps the sandbox's /work in one file here, at most BuildDisk
-	// large, instead of in memory.
-	work := filepath.Join(w.cfg.Scratch, "build")
-	if err := w.cleanBuild(ctx); err != nil {
-		return "", err
-	}
-	if err := os.MkdirAll(work, 0o700); err != nil {
+	builder := w.builder(ctx)
+	if err := w.readyBuild(ctx); err != nil {
 		return "", err
 	}
 	defer w.cleanBuild(context.WithoutCancel(ctx))
-	if err := w.docker.ensureNetwork(ctx, buildContainer); err != nil {
-		return "", err
-	}
 
 	ctx, cancel := context.WithTimeout(ctx, w.cfg.BuildTimeout.Duration)
 	defer cancel()
 
-	cmd := exec.CommandContext(ctx, "docker", w.buildArgs(work)...)
+	cmd := exec.CommandContext(ctx, "docker", w.buildArgs(builder)...)
 	cmd.Stdin = source
 	cmd.Stderr = log
 	image, err := cmd.StdoutPipe()
@@ -122,7 +115,23 @@ func (w *Worker) buildEnded(begin bool) bool {
 	return w.buildFull || kills > w.buildKills
 }
 
-func (w *Worker) buildArgs(work string) []string {
+// buildDir is where gVisor keeps the sandbox's /work, in one file that is at most
+// BuildDisk large, instead of in memory.
+func (w *Worker) buildDir() string { return filepath.Join(w.cfg.Scratch, "build") }
+
+// readyBuild makes what the container needs. End it with cleanBuild.
+func (w *Worker) readyBuild(ctx context.Context) error {
+	if err := w.cleanBuild(ctx); err != nil {
+		return err
+	}
+	if err := os.MkdirAll(w.buildDir(), 0o700); err != nil {
+		return err
+	}
+	return w.docker.ensureNetwork(ctx, buildContainer)
+}
+
+func (w *Worker) buildArgs(image string, command ...string) []string {
+	work := w.buildDir()
 	args := []string{
 		"run", "--rm", "--interactive", "--pull=never",
 		"--name", buildContainer, "--network", buildContainer,
@@ -147,12 +156,12 @@ func (w *Worker) buildArgs(work string) []string {
 		"NET_BIND_SERVICE SETFCAP SETGID SETPCAP SETUID SYS_ADMIN SYS_CHROOT SYS_PTRACE") {
 		args = append(args, "--cap-add", c)
 	}
-	return append(args, w.cfg.BuilderImage)
+	return append(append(args, image), command...)
 }
 
 func (w *Worker) cleanBuild(ctx context.Context) error {
 	if err := w.docker.remove(ctx, buildContainer); err != nil {
 		return err
 	}
-	return os.RemoveAll(filepath.Join(w.cfg.Scratch, "build"))
+	return os.RemoveAll(w.buildDir())
 }

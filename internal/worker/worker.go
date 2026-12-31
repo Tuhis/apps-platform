@@ -36,9 +36,11 @@ type Worker struct {
 	applied    map[string]bool     // slices that this worker has set up
 	buildKills int64               // by the kernel, before the build that runs
 	buildFull  bool                // the build that runs was ended for memory
+	waiting    int                 // deployments that wait for their turn to build
+	stopReady  func()              // ends Prepare's work, if it is at it
 
 	routeMu sync.Mutex
-	builds  sync.Mutex // one at a time
+	builds  sync.Mutex // one at a time. Use takeTurn for a deployment's
 
 	refused refused
 }
@@ -469,7 +471,7 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 	name := w.get(e).Name
 	image := imageName(name, d.Version)
 	id, err := func() (string, error) {
-		w.builds.Lock()
+		w.takeTurn()
 		defer w.builds.Unlock()
 		w.setState(d, "building")
 		// Again: the builds that it waited for have used some.

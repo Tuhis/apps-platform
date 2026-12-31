@@ -34,6 +34,7 @@ type Config struct {
 	// one is started again.
 	RuntimeVersion string
 	BuilderImage   string // a tag that is already loaded
+	Toolchain      Toolchain
 
 	FirstPort int
 	LastPort  int
@@ -61,6 +62,13 @@ type Config struct {
 	AppImages     int64 // of all versions of one app
 	AppSpeed      DiskSpeed
 	BuildSpeed    DiskSpeed
+}
+
+// Toolchain is an image that builds find ready to use (toolchain.go).
+type Toolchain struct {
+	Name    string   `json:"name"`    // what Dockerfiles call it. "": there is none
+	Source  string   `json:"source"`  // a .tar.gz with the Dockerfile that makes it
+	Refresh Duration `json:"refresh"` // how old it may get
 }
 
 // Limits of one app. The publisher may ask for others than the default, never

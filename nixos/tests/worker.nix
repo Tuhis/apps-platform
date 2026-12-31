@@ -23,6 +23,33 @@ let
     CMD ["/bin/httpd", "-f", "-p", "8080"]
   '';
 
+  # Stands for the image with Go: a name that only the prepared builder can know
+  # here, as there is no registry, and a layer large enough to be mounted.
+  toolchain =
+    text:
+    source {
+      index = text;
+      dockerfile = ''
+        FROM scratch
+        COPY bin /bin
+        COPY www /toolchain
+        RUN ["/bin/sh", "-c", "dd if=/dev/zero of=/toolchain/large bs=1M count=20; ln -s index.html /toolchain/link"]
+      '';
+    };
+  onToolchain =
+    name: script:
+    source {
+      dockerfile = ''
+        FROM ${name} AS build
+        RUN ["/bin/sh", "-c", "${script}"]
+        FROM scratch
+        COPY bin /bin
+        COPY --from=build /toolchain/index.html /www/
+        COPY www/cgi-bin /www/cgi-bin
+        CMD ["/bin/httpd", "-f", "-p", "8080", "-h", "/www"]
+      '';
+    };
+
   # Values that are sealed for the app todo.
   sealedFor =
     app: revision:
@@ -368,6 +395,67 @@ in
             client.wait_until_succeeds("curl -sf -H 'Host: todo.apps.tuhis.fi' http://${vm}:8080/ | grep v1", timeout=120)
             assert "s3cret" in inside("todo", "echo $API_KEY")
       '';
+  };
+
+  worker-toolchain = test {
+    settings.apps.worker.settings = {
+      SettleEvery = "2s";
+      Toolchain = {
+        name = "golang:1-test";
+        source = "${toolchain "from the toolchain"}";
+        refresh = "1h";
+      };
+    };
+    script = _: ''
+      ready = "docker images -q apps-builder-ready"
+      # Everything that builds begin with, as the container of a build sees it.
+      sums = "docker run --rm --network none --entrypoint /bin/sh $(docker images -q apps-builder-ready) -c 'cd /ready && find . -type f | sort | xargs sha256sum; ls -lR' | sha256sum"
+
+      with subtest("the worker prepares the builder"):
+          vm.wait_until_succeeds(f"test -n \"$({ready})\"", timeout=180)
+          vm.succeed("journalctl -u apps-worker | grep 'prepared the builder'")
+          before = vm.succeed(sums)
+
+      with subtest("a build gets the image without a registry, and only that one"):
+          d = deploy("poll", 1, "${onToolchain "golang:1-test" "test -s /toolchain/large && cat /toolchain/link"}")
+          serves("poll", "from the toolchain")
+          assert "Building without" not in d["log"], d
+          d = deploy("other", 1, "${onToolchain "golang:2-test" "true"}", state="failed")
+          assert "golang:2-test" in d["log"], d
+
+      with subtest("a build can change its own copy, and not the next one's"):
+          deploy("evil", 1, "${onToolchain "golang:1-test" "echo poisoned > /toolchain/index.html; echo poisoned > /toolchain/new; rm /toolchain/large"}")
+          serves("evil", "poisoned")
+          deploy("poll", 2, "${onToolchain "golang:1-test" "test -s /toolchain/large && test ! -e /toolchain/new"}")
+          serves("poll", "from the toolchain")
+          assert before == vm.succeed(sums)
+
+      with subtest("a build without it works as before"):
+          deploy("poll", 3, "${sources.v2}")
+          serves("poll", "v2")
+
+      with subtest("a prepared builder that is broken only makes builds slower"):
+          name = vm.succeed("docker images --format '{{.Repository}}:{{.Tag}}' apps-builder-ready").strip()
+          # A file can't be mounted where a layer belongs.
+          vm.succeed(f"docker tag {name} good:1 && docker create --name breaks {name} && touch /tmp/bad && docker cp /tmp/bad breaks:/ready/layers/bad && docker commit breaks {name} && docker rm breaks")
+          d = deploy("other", 2, "${sources.v2}")
+          assert "Building without" in d["log"], d
+          serves("other", "v2")
+          vm.succeed(f"docker tag good:1 {name} && docker rmi good:1")
+
+      with subtest("without a prepared builder, builds still work, and it comes back"):
+          old = vm.succeed(ready)
+          vm.succeed("docker rmi $(docker images --format '{{.Repository}}:{{.Tag}}' apps-builder-ready)")
+          deploy("poll", 4, "${sources.v1}")
+          serves("poll", "v1")
+          vm.wait_until_succeeds(f"test -n \"$({ready})\"", timeout=180)
+          assert old != vm.succeed(ready)
+          deploy("poll", 5, "${onToolchain "golang:1-test" "true"}")
+          serves("poll", "from the toolchain")
+          vm.fail("docker container inspect apps-build")
+          vm.fail("docker container inspect apps-builder-ready")
+          vm.succeed("test ! -e /data/worker/build")
+    '';
   };
 
   worker-secrets = test {
