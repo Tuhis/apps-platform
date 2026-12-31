@@ -21,8 +21,9 @@ decisions only in the design doc.
   repo; don't quote them here. Nor describe a weakness that isn't fixed yet:
   `SECURITY.md` says where it goes.
 - **Merging to `main` is deploying.** The VM switches to it by itself. Change
-  `main` only through a pull request. The publisher is deployed when its release
-  pull request is merged, so the VM must keep working with the last release.
+  `main` only through a pull request. A `feat` or `fix` in `publisher/` is released
+  and deployed by itself some minutes later, so the VM must keep working with
+  the last release.
 - **Commit messages and PR titles are Conventional Commits**, like
   `feat(publisher): what changes`. The title becomes the commit on `main`, and
   release-please makes the publisher's releases from it: `feat`, `fix` and `!`
