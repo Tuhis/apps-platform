@@ -185,9 +185,9 @@ in
           client.wait_until_succeeds(f"{curl()}/usage | grep '\"at\"'", timeout=60)
           assert {a["name"]: a["events"] for a in usage()["apps"]} == before
 
-      with case("ten series for each app, whatever it does"):
+      with case("sixteen series for each app that was live, whatever it does"):
           metrics = client.succeed("curl -s http://${address}:9101/metrics")
-          assert metrics.count('app="loud"') == metrics.count('app="memory"') == 10, metrics
+          assert metrics.count('app="loud"') == metrics.count('app="memory"') == 16, metrics
     '';
   };
 

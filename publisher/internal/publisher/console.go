@@ -119,6 +119,9 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 	p.sharingPages(handle)
 	p.invitePages(handle)
 	p.joiningRoutes(mux)
+	if p.cfg.AccountClient != "" {
+		p.accountPages(needs)
+	}
 	handle("GET /apps/{app}/secrets/{name}/saved", p.secretNow(false))
 	handle("GET /apps/{app}/secrets/{name}/removed", p.secretNow(true))
 	handle("GET /apps/{app}/secrets/{name}/remove", p.secretRemovePage)

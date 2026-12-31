@@ -15,9 +15,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [publisher/**, internal/worker/testdata/*.json, .github/workflows/publisher.yml]
+    paths: [publisher/**, login-theme/**, internal/worker/testdata/*.json, .github/workflows/publisher.yml]
   pull_request:
-    paths: [publisher/**, internal/worker/testdata/*.json, .github/workflows/publisher.yml]
+    paths: [publisher/**, login-theme/**, internal/worker/testdata/*.json, .github/workflows/publisher.yml]
 
 permissions:
   contents: read
@@ -155,6 +155,47 @@ jobs:
         with:
           name: console-pages-${{ matrix.browser }}-${{ matrix.part }}
           path: publisher/browser/report
+          retention-days: 14
+          if-no-files-found: ignore
+
+  # From the console to the login and back, in a browser: everything is real but
+  # the authenticator. See README.md, "Your account".
+  publisher-login:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    env:
+      TEST_DATABASE_URL: postgres://postgres:x@127.0.0.1:5433/postgres
+      TEST_OPENFGA_URLS: http://127.0.0.1:8181,http://127.0.0.1:8182
+      TEST_KEYCLOAK_URL: http://127.0.0.1:8183
+      TEST_LOGIN_BROWSER: 1
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Start the servers
+        run: docker compose -f compose.test.yaml --profile proxy up -d --quiet-pull > "$RUNNER_TEMP/compose.log" 2>&1 &
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: publisher/go.mod
+          cache-dependency-path: publisher/go.sum
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - run: npm ci --ignore-scripts
+        working-directory: publisher/browser
+      - run: npx playwright install --only-shell chromium
+        working-directory: publisher/browser
+        timeout-minutes: 3
+      - run: go test -c -o /dev/null ./internal/publisher
+      - name: Wait for the servers
+        run: docker compose -f compose.test.yaml --profile proxy up -d --wait || { cat "$RUNNER_TEMP/compose.log"; exit 1; }
+      - run: go test -count=1 -run '^TestTheLoginInABrowser$' -v ./internal/publisher
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() }}
+        with:
+          name: login-pages
+          path: publisher/browser/report-login
           retention-days: 14
           if-no-files-found: ignore
 

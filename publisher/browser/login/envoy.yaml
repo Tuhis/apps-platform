@@ -1,0 +1,57 @@
+# The console's proxy as in production: it signs people in and tells the
+# publisher who they are. For tests only, and so are the secrets.
+static_resources:
+  secrets:
+    - {name: token, generic_secret: {secret: {inline_string: test-console-secret}}}
+    - {name: hmac, generic_secret: {secret: {inline_string: test-hmac-secret-of-the-proxy-32b}}}
+  listeners:
+    - address: {socket_address: {address: 127.0.0.1, port_value: 8199}}
+      filter_chains:
+        - filters:
+            - name: http
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: console
+                route_config:
+                  virtual_hosts:
+                    - name: console
+                      domains: ["*"]
+                      routes: [{match: {prefix: /}, route: {cluster: publisher}}]
+                http_filters:
+                  - name: login
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.oauth2.v3.OAuth2
+                      config:
+                        token_endpoint: {cluster: login, uri: "http://localhost:8183/realms/test/protocol/openid-connect/token", timeout: 10s}
+                        authorization_endpoint: http://localhost:8183/realms/test/protocol/openid-connect/auth
+                        end_session_endpoint: http://localhost:8183/realms/test/protocol/openid-connect/logout
+                        redirect_uri: http://localhost:8199/oauth2/callback
+                        redirect_path_matcher: {path: {exact: /oauth2/callback}}
+                        signout_path: {path: {exact: /oauth2/logout}}
+                        auth_scopes: [openid]
+                        use_refresh_token: true
+                        credentials:
+                          client_id: console
+                          token_secret: {name: token}
+                          hmac_secret: {name: hmac}
+                          cookie_names: {id_token: apps_id, bearer_token: apps_at}
+                  - name: who
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.jwt_authn.v3.JwtAuthentication
+                      providers:
+                        login:
+                          issuer: http://localhost:8183/realms/test
+                          audiences: [console]
+                          from_cookies: [apps_id]
+                          remote_jwks: {http_uri: {cluster: login, uri: "http://localhost:8183/realms/test/protocol/openid-connect/certs", timeout: 10s}}
+                          claim_to_headers:
+                            - {claim_name: sub, header_name: X-Apps-User-Id}
+                            - {claim_name: preferred_username, header_name: X-Apps-User}
+                      rules: [{match: {prefix: /}, requires: {provider_name: login}}]
+                  - name: router
+                    typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
+  clusters:
+    - name: publisher
+      load_assignment: {cluster_name: publisher, endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: 8198}}}}]}]}
+    - name: login
+      load_assignment: {cluster_name: login, endpoints: [{lb_endpoints: [{endpoint: {address: {socket_address: {address: 127.0.0.1, port_value: 8183}}}}]}]}

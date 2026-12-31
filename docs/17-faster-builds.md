@@ -53,7 +53,7 @@ An image from `scratch` with one program also has nearly nothing to write out.
 | D4 | **It has BuildKit's state with the image unpacked**, not only the image. Large layers are mounted read-only, the small rest is copied | Unpacking 20,000 files in gVisor takes longer than all else together |
 | D5 | **`FROM golang:1.27-alpine` means the prepared image**, and so do the names that the `node` and `python` templates begin with. The templates' Dockerfiles say which names those are, and Go's `go.mod` what is compiled. *Revised 2026-12-31 for `FA2`* | The Dockerfile stays an ordinary one. An app with another version is built as before |
 | D6 | **It is tried with a build before any deployment gets it** | BuildKit has to accept a state that it finds, and every build would fail if it didn't |
-| D7 | **A deployment ends the preparing**, which begins again later. It is made anew when the builder or the template changes, and after a week | Preparing takes about four minutes. The week is for updates of the image with that name |
+| D7 | **A deployment ends the preparing**, which begins again later. It is made anew when the builder or the template changes, and after a week | Preparing takes minutes. The week is for updates of the image with that name |
 | D8 | **The template writes its program to a directory of its own**, `/out/app` | To copy a file from `/`, BuildKit reads all of the image. That took 12 s |
 | D9 | **The `static` template has a small server of its own, in Go**, built on the prepared image. *Added 2026-12-31* | busybox starts a process and a connection for each request, which is slow under gVisor, and its pages weren't compressed: [the numbers](#static-pages). It builds a second or two slower |
 | D10 | **All images are in one prepared builder.** *Added 2026-12-31* | BuildKit has one state, and a Dockerfile may use two of them. The worker doesn't have to read a stranger's Dockerfile to choose. In return, one that can't be prepared holds up new versions of all: what was prepared before stays in use |
@@ -96,7 +96,7 @@ In the busier series, `FA2` with uncompressed layers took 24 s (19 to 26) and 16
   cache would save about 14 s for Node and 7 s for Python, by estimate.
 - **Downloads are not what takes long**: `npm install` took as long with them there.
 - **Preparing uncompressed layers** spares each build the conversion: "exporting layers" went
-  from 7 s to 1 s for Node. With them, `FA2` takes about 1 GB of the disk that may be lost: 0.65 GB for
+  from 7 s to 1 s for Node. Prepared each on their own, they took 0.65 GB for
   Node and 0.35 GB for Python.
 - **What is left** is 4 to 6 s in which BuildKit writes the whole image out, also if it goes to
   `/dev/null`. The base image is nearly all of it. To leave it out, the worker would have to put
@@ -151,7 +151,9 @@ BuildKit runs as before in gVisor, and nothing changes for an app that runs.
   build goes on without.
 - `internal/worker/toolchain.go`: when it is made, how it becomes an image, and which image a
   build gets.
-- It takes about 0.8 GB of the disk that may be lost.
+- All three images take about 2.2 GB of the disk that may be lost, of which Go's 0.8 GB. Preparing
+  them took four minutes in the sandbox and up to four more to add the layer, on a busy machine.
+  It may take 30 minutes, not a build's 10.
 
 ### Static pages
 

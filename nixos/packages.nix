@@ -260,7 +260,7 @@ let
     in
     pkgs.runCommand "apps-toolchain.tar.gz" { } ''
       mkdir -p a/{go,node,python}
-      cp -r ${templates}/go/{go.mod,go.sum,main.go,public} a/go/
+      cp -r ${templates + "/go"}/{go.mod,go.sum,main.go,public} a/go/
       cp ${go} a/go/Dockerfile
       printf %s ${lib.escapeShellArg (from "go")} > a/go/name
       ${lib.concatMapStrings

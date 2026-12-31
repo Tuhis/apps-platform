@@ -36,6 +36,7 @@ type Frame struct {
 	Current  string // the menu's entry for this page: "apps", "agent", "operator" or none
 	Viewer   bool   // has nothing to connect
 	Operator bool   // gets the third entry
+	Account  bool   // has a page for how one signs in
 	Bare     bool   // no menu
 	Follow   Follow // or nothing
 }

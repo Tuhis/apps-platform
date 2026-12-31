@@ -309,6 +309,7 @@ func run(log *slog.Logger) error {
 	}
 	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
 	cfg.SecretsPublicKey = os.Getenv("SECRETS_PUBLIC_KEY")       // optional
+	cfg.AccountClient = os.Getenv("ACCOUNT_CLIENT_ID")           // optional
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
