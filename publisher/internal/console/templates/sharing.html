@@ -6,7 +6,7 @@
 {{template "sharing-forms" .SharingForms}}
 {{with .Link}}{{template "sharing-link" .}}{{end}}
 <ul class="facts">
-<li>They aren’t told that you added them, so send them the app’s address.</li>
+<li>The app shows up under Apps in their console, with your username. They aren’t told that you added them, so tell them, or send them the app’s address.</li>
 <li>Someone you remove can’t load anything new. A connection that is open already ends within an hour, and what is on their screen or saved stays there.</li>
 <li>Someone is missing? They have to open this console once, at its address, and need access here from the operator.{{if .Link}} Or send them an invite link.{{end}}</li>
 </ul>
@@ -43,6 +43,7 @@
 <button class="button" name="change" value="everyone">Open it to everyone here</button>
 <p class="cancel"><a class="link" href="/apps/{{.App}}/sharing">Leave it as it is</a></p>
 </form>
-<ul class="facts"><li>You can close it again, and its guests stay on the list.</li></ul>
+<ul class="facts"><li>It shows up under Apps in everyone’s console, with your username.</li>
+<li>You can close it again, and its guests stay on the list.</li></ul>
 </div>
 {{template "bottom" .}}{{end}}

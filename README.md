@@ -277,7 +277,7 @@ join through an [invite link](#invite-links).
 |---|---|---|---|
 | Open apps | No | Those open to all viewers, and those they are a guest of | The same, and their own |
 | `/mcp`, uploads, setting secrets | No | No | Yes |
-| The console | Says why not | Can see their apps from before, and download data and source | Yes |
+| The console | Says why not | Lists the apps that they can open. Can see their own apps from before, and download data and source | Yes, and lists the apps of others that they can open |
 
 The publisher asks at each request, so a changed role counts from the next one, and it
 refuses if OpenFGA gives no answer (`internal/publisher/may.go`). `/ready` at
@@ -341,6 +341,10 @@ Operators have pages of their own there, below `/operator`: every app, people wi
 and limits, who can open an app, invite links, repairs, alarms and agents' notes. They do what the
 commands above do, except `access-init` and `secrets-adopt`. For anyone else these addresses don't
 exist. The first operator is made with `admin operator`.
+
+The Apps page also lists the apps of others that one can open
+([docs/05](docs/05-shared-with-you.md)), by name and author. The database says which apps to ask
+about, and OpenFGA answers for each as it does for the access check.
 
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one
 types a secret don't load it, and neither do refusals.

@@ -38,10 +38,10 @@ type State struct {
 // Tile is an app on a list.
 type Tile struct {
 	Name  string
-	Link  string // to the app's page here, or to the app for a viewer
+	Link  string // to the app's page here, or to the app if it is someone else's, or none
 	Open  string // the address for the round arrow, or none
-	State State  // or
-	Under string // another second line
+	By    string // the author, if it is someone else
+	State State  // or none
 	Gray  bool   // nothing is known about it
 }
 

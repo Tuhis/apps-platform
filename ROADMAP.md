@@ -21,7 +21,7 @@ change on the private side".
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA4` are done, but for closing today's apps |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | ✅ done 2026-12-31, from [`docs/03`](docs/03-invite-links.md) |
 | R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` and `NC8` are built, everyone has them, and the old pages are gone (`NC7`). Checks by hand are left |
-| R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
+| R5 | [The console for viewers](#r5--the-console-for-viewers) | 🔧 designed 2026-12-31: [`docs/05-shared-with-you.md`](docs/05-shared-with-you.md). `SW1` is built. Left: the look in production |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
 | R7 | [Resource limits that isolate apps](#r7--resource-limits-that-isolate-apps) | ✅ done 2026-12-31: [`docs/07-resource-limits.md`](docs/07-resource-limits.md) |
 | R8 | [Explore lightweight VMs](#r8--explore-lightweight-vms) | ✅ done 2026-12-30: keep what we have, gVisor in one VM. Compared on paper and in a first look, without the prototypes: [docs/08](docs/08-lightweight-vms.md) |
@@ -177,16 +177,22 @@ way back is the release before. Left:
 
 **Goal**: a viewer signs in to the console and finds the apps they can open.
 
-**Why**: the console lists only the apps you published, so a viewer would see
-an empty page and has to be sent every address.
+**Why**: the console listed only the apps you published, so a viewer saw
+an empty page and had to be sent every address.
 
-**Design**: not designed yet. To settle: what an app shows about itself (a
-description, an icon, its author), and who writes it. An app that you can't
-open isn't listed, nor is its name given away.
+**Design**: [`docs/05-shared-with-you.md`](docs/05-shared-with-you.md). The apps that others
+share with you are a viewer's whole Apps page, and a section below a creator's own apps. An app
+shows its name, its icon and its author, and opens with a tap. An app that you can't
+open isn't listed, nor is its name given away: OpenFGA is asked about each.
+
+- **SW1**: the list, for viewers and for creators.
 
 **Order**: Needs R1, R2 and R4.
 
-**Status**: 💡 proposed 2026-12-30.
+**Acceptance**: [SW1](docs/05-shared-with-you.md#chunks).
+
+**Status**: 🔧 under way. `SW1` is built. Left: that the pages work in production for a viewer, and
+for a creator with and without apps.
 
 ## R6 — Agents send feedback
 

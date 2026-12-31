@@ -269,13 +269,13 @@ func TestListWithoutTheAppServer(t *testing.T) {
 func TestListByRole(t *testing.T) {
 	e, _ := enforced(t)
 	e.publish(anna, "todo")
-	const isViewer, may, seen = "You can open the apps that people here share with you", "ask the operator to make you a creator", "Whoever publishes here can see your username"
+	const none, may, seen = "Nothing is shared with you yet.", "ask the operator to make you a creator", "Whoever publishes here can see your username"
 	for _, path := range []string{"/", "/connect"} {
 		status, text := e.browse(bob, "GET", path, nil, nil)
 		if status != 200 {
 			t.Fatal(path, status)
 		}
-		has(t, text, isViewer, may, seen, "Ask them for the address", `-href="/connect"`, "-claude plugin", "-todo", `-class="tile`, "-change these")
+		has(t, text, none, may, seen, `-href="/connect"`, "-claude plugin", "-todo", `-class="tile`, "-change these")
 		if status, text := e.browse(dave, "GET", path, nil, nil); status != 403 || strings.Contains(text, "claude plugin") {
 			t.Error(path, status)
 		}
@@ -291,10 +291,10 @@ func TestListByRole(t *testing.T) {
 	// What was hers she still finds, and gets at. What to change she isn't told.
 	e.role(anna, access.Viewer)
 	_, text = e.browse(anna, "GET", "/", nil, nil)
-	has(t, text, "crashed too often", `href="/apps/todo"`, "You can’t change these any more, but you can download their data and source.", isViewer, may, seen, "-Ask your agent", "-One more", `-href="/connect"`)
+	has(t, text, "crashed too often", `href="/apps/todo"`, "You can’t change these any more, but you can download their data and source.", may, seen, "-"+none, "-Shared with you", "-Ask your agent", "-One more", `-href="/connect"`)
 	if status, _ := e.browse(anna, "GET", "/apps/todo", nil, nil); status != 200 {
 		t.Error(status)
 	}
 	_, text = e.browse(anna, "GET", "/connect", nil, nil)
-	has(t, text, isViewer, may, seen, "-todo", "-claude plugin")
+	has(t, text, `href="/apps/todo"`, may, seen, "-claude plugin")
 }

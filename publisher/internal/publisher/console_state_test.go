@@ -130,7 +130,7 @@ func TestFollowing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := e.p.following(t.Context(), "/state", apps)
+		f, err := e.p.following(t.Context(), "/state", apps, nil)
 		if _, text := e.open(anna, "GET", "/state", nil); err != nil || f.State != text || f.Busy != busy || f.Address != "/state" {
 			t.Errorf("%v %+v, not %s", err, f, text)
 		}

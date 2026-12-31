@@ -369,7 +369,8 @@ R7 and R12 change the same code and come first. R2 is built on what they leave:
   guests, the copy and the refusal page stay. Invitations that nobody has accepted get a
   table of their own, because a guest is always a known person (D7).
 - **R5**: OpenFGA can list the apps that a person may open. In the trial it listed
-  the two that it should.
+  the two that it should. *Revised 2026-12-31: it is asked about each app instead, for
+  [the reasons there](05-shared-with-you.md#considered-and-rejected).*
 - **R9**: a group is one more kind of guest, in the table and in the model. A co-author is
   a relation beside `owner`.
 

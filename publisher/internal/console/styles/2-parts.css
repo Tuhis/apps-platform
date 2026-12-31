@@ -28,6 +28,7 @@
 .tile .picture > a { display: block; }
 .tile .text { display: block; min-height: 2.75rem; margin-top: .75rem; text-decoration: none; color: var(--soft); font-size: .906rem; }
 .tile .text b { display: block; font: 600 1.25rem/1.15 var(--head); color: var(--ink); }
+.tile .by { display: block; }
 .small .tile .text b { font-size: 1rem; }
 .tile .picture > .open { position: absolute; right: .5rem; bottom: .5rem; width: 2.75rem; height: 2.75rem; border-radius: 50%; display: grid; place-items: center; background: #fff; color: #17171a; box-shadow: 0 2px 8px #0004; }
 .open svg { width: 1.25rem; height: 1.25rem; fill: none; stroke: currentColor; stroke-width: 2.4; stroke-linecap: round; stroke-linejoin: round; }
@@ -83,6 +84,7 @@ textarea { resize: vertical; }
 .ask .about .icon { width: 3.5rem; flex: none; }
 .cancel { display: grid; justify-items: center; margin-top: .5rem; }
 .facts { margin-top: 1.4rem; display: grid; gap: .75rem; }
+.facts.section { margin-top: 2.5rem; }
 .facts li { position: relative; padding-left: 1.9rem; color: var(--soft); }
 .facts li::before { content: ""; position: absolute; left: .25rem; top: .45rem; width: .7rem; height: .4rem; border: solid var(--good); border-width: 0 0 2.5px 2.5px; transform: rotate(-45deg); }
 .facts li.mind::before { content: "!" / ""; border: 0; transform: none; top: 0; left: .5rem; font-weight: 800; color: var(--warn); }

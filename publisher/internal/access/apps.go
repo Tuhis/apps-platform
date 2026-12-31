@@ -213,3 +213,69 @@ func (c *Client) read(ctx context.Context, match map[string]string, f func(tuple
 		}
 	}
 }
+
+// perBatch is how many questions OpenFGA takes at once, unless set otherwise.
+const perBatch = 50
+
+// Opening says which of these apps someone can open, as MayOpen would for each.
+// With an error nothing is known. It is for what a page shows, so a no isn't
+// counted as a refusal.
+func (c *Client) Opening(ctx context.Context, user string, apps []string) (map[string]bool, error) {
+	if len(apps) == 0 {
+		return nil, nil
+	}
+	open, err := map[string]bool(nil), errors.New("not a user's ID")
+	if UserID.MatchString(user) {
+		open, err = c.opening(ctx, user, apps)
+	}
+	if err != nil && !left(ctx) {
+		c.failed.Add(1)
+	}
+	c.note(ctx, err)
+	return open, err
+}
+
+func (c *Client) opening(ctx context.Context, user string, apps []string) (map[string]bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	at, err := c.find(ctx)
+	if err != nil {
+		return nil, err
+	}
+	type question struct {
+		Key tuple  `json:"tuple_key"`
+		ID  string `json:"correlation_id"`
+	}
+	open := map[string]bool{}
+	for some := range slices.Chunk(apps, perBatch-1) {
+		// Each batch has both of MayOpen's questions.
+		ask := []question{{tuple{"user:" + user, string(OpenApps), platform}, "apps"}}
+		for i, app := range some {
+			ask = append(ask, question{tuple{"user:" + user, "can_open", appObject(app)}, strconv.Itoa(i)})
+		}
+		var answer struct {
+			Result map[string]struct {
+				Allowed *bool
+				Error   any
+			}
+		}
+		if err := c.call(ctx, http.MethodPost, "/stores/"+at.store+"/batch-check", map[string]any{
+			"authorization_model_id": at.model,
+			"checks":                 ask,
+			"consistency":            "HIGHER_CONSISTENCY",
+		}, &answer); err != nil {
+			return nil, err
+		}
+		for _, q := range ask {
+			if a, ok := answer.Result[q.ID]; !ok || a.Allowed == nil || a.Error != nil {
+				return nil, fmt.Errorf("OpenFGA didn't answer all questions: %.200q", fmt.Sprint(a.Error))
+			}
+		}
+		for i, app := range some {
+			if *answer.Result["apps"].Allowed && *answer.Result[strconv.Itoa(i)].Allowed {
+				open[app] = true
+			}
+		}
+	}
+	return open, nil
+}

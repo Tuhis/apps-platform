@@ -121,7 +121,8 @@ making someone an operator, are made of the same parts and aren't drawn.
 Known differences:
 
 - "Shared with you" and the viewer's list come with R5, "Who can open it" with R2.
-  Until then there is nothing in their place, not even an empty card.
+  Until then there is nothing in their place, not even an empty card. *2026-12-31: both are
+  there. [docs/05](05-shared-with-you.md) has R5's.*
 - The page for a secret doesn't claim that "your agent asked for it": anyone can make a
   link to it.
 - "Good to know" keeps the line that everyone with access here can open one's apps, until
