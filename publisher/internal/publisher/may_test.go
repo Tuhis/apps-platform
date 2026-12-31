@@ -203,7 +203,7 @@ func TestConsoleByRole(t *testing.T) {
 	}
 	// A viewer without apps isn't told about changing them.
 	e.role(as{"id-eve", "eve"}, access.Viewer)
-	if _, text := e.browse(as{"id-eve", "eve"}, "GET", "/", nil, nil); strings.Contains(text, "any more") || strings.Contains(text, "no apps yet") || !strings.Contains(text, "sk them for the address") {
+	if _, text := e.browse(as{"id-eve", "eve"}, "GET", "/", nil, nil); strings.Contains(text, "any more") || strings.Contains(text, "no apps yet") || !strings.Contains(text, "Nothing is shared with you yet.") {
 		t.Fatal(text)
 	}
 	if status, _ := e.request("GET", "/.well-known/oauth-protected-resource", nil, nil); status != 200 {

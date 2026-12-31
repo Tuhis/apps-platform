@@ -19,15 +19,19 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 	if err != nil {
 		return err
 	}
-	apps, together, err := p.Apps(r.Context(), u)
+	apps, together, shared, err := p.appsAndShared(r.Context(), u)
 	if err != nil {
 		return err
 	}
-	if f.Follow, err = p.following(r.Context(), "/state", apps); err != nil {
+	if f.Follow, err = p.following(r.Context(), "/state", apps, shared); err != nil {
 		return err
 	}
 	if len(apps) == 0 && !f.Viewer {
-		p.show(rw, http.StatusOK, &console.Connect{Frame: f})
+		pg := &console.Connect{Frame: f, Shared: p.section(shared, false)}
+		if pg.Shared != nil && shared.away {
+			pg.Shared.Note = "The app server doesn’t answer right now. " + appsAwayToo
+		}
+		p.show(rw, http.StatusOK, pg)
 		return nil
 	}
 	hits := map[string][]Event{}
@@ -36,7 +40,15 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 			return err
 		}
 	}
-	pg := &console.Apps{Frame: f, More: !f.Viewer && len(apps) < maxApps}
+	pg := &console.Apps{Frame: f, More: !f.Viewer && len(apps) < maxApps, Shared: p.section(shared, len(apps) == 0)}
+	if f.Viewer {
+		pg.Facts = []string{mayAsk, isSeen}
+	}
+	if len(apps) == 0 {
+		pg.Say = shared.alone()
+		p.show(rw, http.StatusOK, pg)
+		return nil
+	}
 	pg.Say, pg.Also = sentence(apps, hits, together, f.Viewer)
 	for i := range apps {
 		pg.Tiles = append(pg.Tiles, p.tile(&apps[i]))
@@ -63,11 +75,8 @@ func (p *Publisher) connectPage(rw http.ResponseWriter, r *http.Request, u User)
 	if err != nil {
 		return err
 	}
-	if f.Viewer {
-		f.Title, f.Current = "Your apps", ""
-		say, _ := sentence(nil, nil, nil, true)
-		p.show(rw, http.StatusOK, &console.Apps{Frame: f, Say: say})
-		return nil
+	if f.Viewer { // has nothing to connect
+		return p.appsPage(rw, r, u)
 	}
 	p.show(rw, http.StatusOK, &console.Connect{Frame: f})
 	return nil
@@ -127,7 +136,6 @@ const (
 	maxAlso = 2
 
 	formerCan = "You can't change these any more, but you can download their data and source."
-	viewerCan = "You can open the apps that people here share with you: ask them for the address."
 	mayAsk    = "To publish your own, ask the operator to make you a creator."
 	isSeen    = "Whoever publishes here can see your username, so that they can share an app with you."
 )
@@ -176,15 +184,14 @@ func troubles(apps []Status, hits map[string][]Event, t *Together) (all []troubl
 	return all
 }
 
-// sentence is what the page opens with, and the lines below it.
+// sentence is what the page opens with, and the lines below it. Someone without
+// apps gets another: see alone.
 func sentence(apps []Status, hits map[string][]Event, t *Together, viewer bool) (say console.Say, also []console.Also) {
 	name := func(app, text string) console.Phrase {
 		return console.Phrase{Name: app, Link: "/apps/" + app, Text: curly(text)}
 	}
 	all := troubles(apps, hits, t)
 	switch {
-	case len(apps) == 0: // only for a viewer: others get Your agent
-		return console.Say{Text: []console.Phrase{{Text: "You can open the apps that people here share with you."}}, Help: []string{"Ask them for the address. " + mayAsk, isSeen}}, nil
 	case len(all) == 0:
 		say.Text = calm(apps)
 	default:
@@ -227,7 +234,7 @@ func sentence(apps []Status, hits map[string][]Event, t *Together, viewer bool) 
 	}
 	if viewer {
 		// They can do nothing about what is wrong, but still get at what they had.
-		say.Help = append(say.Help, curly(formerCan), viewerCan+" "+mayAsk, isSeen)
+		say.Help = append(say.Help, curly(formerCan))
 	}
 	return say, also
 }

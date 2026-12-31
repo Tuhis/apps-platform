@@ -1,6 +1,10 @@
 package sample
 
-import "github.com/Tuhis/apps-platform/publisher/internal/console"
+import (
+	"fmt"
+
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
+)
 
 func tile(name, kind, text string) console.Tile {
 	t := console.Tile{Name: name, Link: "/apps/" + name, State: console.State{Kind: kind, Text: text}, Gray: text == "Not known"}
@@ -27,9 +31,22 @@ func together(level, warning string) []console.SharedBar {
 func init() {
 	list := frame("Your apps", "apps")
 	viewer := console.Frame{Brand: "ioio-vibe", Title: "Your apps", User: "robin", Current: "apps", Viewer: true}
-	const mayAsk = "To publish your own, ask the operator to make you a creator."
-	const isSeen = "Whoever publishes here can see your username, so that they can share an app with you."
-	former := []string{"You can’t change these any more, but you can download their data and source.", "You can open the apps that people here share with you: ask them for the address. " + mayAsk, isSeen}
+	facts := []string{"To publish your own, ask the operator to make you a creator.", "Whoever publishes here can see your username, so that they can share an app with you."}
+	former := []string{"You can’t change these any more, but you can download their data and source."}
+	theirs := func(name, by string) console.Tile {
+		return console.Tile{Name: name, By: by, Link: "https://" + name + ".apps.example.com"}
+	}
+	down := func(name, by string) console.Tile {
+		return console.Tile{Name: name, By: by, Gray: true, State: console.State{Kind: "unknown", Text: "Not running right now"}}
+	}
+	three := []console.Tile{theirs("bird-count", "sam"), theirs("pizza-poll", "robin"), theirs("song-swap", "robin")}
+	some := &console.Shared{Tiles: three}
+	alone := func(tiles ...console.Tile) *console.Shared { return &console.Shared{Tiles: tiles, Alone: true} }
+	var many []console.Tile
+	for i := range 30 {
+		many = append(many, theirs(fmt.Sprintf("%s-%d", three[i%3].Name, i/3+1), three[i%3].By))
+	}
+	const cantTell = "Which apps you can open can’t be told right now."
 	running := []console.Tile{tile("chore-wheel", "live", "Running"), tile("plant-diary", "live", "Running"), tile("quiz-night", "live", "Running"), tile("trip-split", "live", "Running")}
 	say := func(text string) console.Say { return console.Say{Text: []console.Phrase{{Text: text}}} }
 
@@ -52,16 +69,28 @@ func init() {
 		Old:   []console.OldUse{{Name: "chore-wheel", Text: "Memory 121 of 512 MB, data 3.2 of 1024 MB", Age: "12 minutes ago"}, {Name: "plant-diary", Text: "Memory 438 of 512 MB, data 96 of 1024 MB", Age: "12 minutes ago"}}})
 	add("apps-use-not-known", &console.Apps{Frame: list, Say: say("Both apps are running."), Tiles: running[:2], More: true, Unknown: console.Words{From: "The app server says", Text: "it hasn't looked yet"}})
 	add("apps-new", &console.Apps{Frame: list, Say: console.Say{Text: []console.Phrase{named("song-swap", " is on its way.")}}, Tiles: []console.Tile{{Name: "song-swap", Link: "/apps/song-swap", State: console.State{Kind: "building", Text: "Building version 1"}}}, More: true})
-	add("apps-former-creator", &console.Apps{Frame: viewer, Say: console.Say{Text: []console.Phrase{{Text: "Both apps are running."}}, Help: former}, Tiles: running[:2], Together: together("", "")})
-	add("apps-viewer", &console.Apps{Frame: viewer, Say: console.Say{Text: []console.Phrase{{Text: "You can open the apps that people here share with you."}}, Help: []string{"Ask them for the address. " + mayAsk, isSeen}}})
+	add("apps-shared", &console.Apps{Frame: list, Say: say("All four apps are running."), Tiles: running, More: true, Shared: some, Together: together("", "")})
+	add("apps-shared-not-known", &console.Apps{Frame: list, Say: say("Both apps are running."), Tiles: running[:2], More: true, Shared: &console.Shared{Note: cantTell + " Try again in a few minutes."}})
+	add("apps-former-creator", &console.Apps{Frame: viewer, Say: console.Say{Text: []console.Phrase{{Text: "Both apps are running."}}, Help: former}, Tiles: running[:2], Shared: some, Together: together("", ""), Facts: facts})
+	add("apps-viewer", &console.Apps{Frame: viewer, Say: say("Three apps are shared with you."), Shared: alone(three...), Facts: facts})
+	add("apps-viewer-stopped", &console.Apps{Frame: viewer, Say: say("Three apps are shared with you."), Shared: alone(three[0], down("pizza-poll", "robin"), three[2]), Facts: facts})
+	add("apps-viewer-many", &console.Apps{Frame: viewer, Say: say("30 apps are shared with you."), Shared: alone(many...), Facts: facts})
+	add("apps-viewer-none", &console.Apps{Frame: viewer, Say: console.Say{Text: []console.Phrase{{Text: "Nothing is shared with you yet."}}, Help: []string{"When someone here shares an app with you, it shows up on this page."}}, Facts: facts})
+	add("apps-viewer-server-away", &console.Apps{Frame: viewer, Say: console.Say{Level: "warn", Text: []console.Phrase{{Text: "The app server doesn’t answer right now."}}, Help: []string{"The apps may be away too. Nothing is lost, and there is nothing you need to do."}}, Shared: alone(three...), Facts: facts})
+	add("apps-viewer-not-known", &console.Apps{Frame: viewer, Say: console.Say{Level: "warn", Text: []console.Phrase{{Text: cantTell}}, Help: []string{"Try again in a few minutes."}}, Facts: facts})
+	awful := []console.Tile{{Name: Awful, By: Awful, Link: "https://x.apps.example.com"}, down(Awful, Awful), theirs("a-name-with-as-many-letters-as-there-are", "someone-with-a-very-long-username"), theirs("x-1", "דנה")}
+	add("awful-apps-viewer", &console.Apps{Frame: viewer, Say: say("Four apps are shared with you."), Shared: alone(awful...), Facts: facts})
 	bad := console.State{Kind: "stopped", Text: "Stopped"}
 	add("awful-apps", &console.Apps{Frame: console.Frame{Brand: "ioio-vibe", Title: "Your apps", User: Awful, Current: "apps"}, More: true,
 		Say:      console.Say{Level: "bad", Text: []console.Phrase{{Name: Awful, Link: "/apps/x", Text: " and"}, {Name: Awful, Link: "/apps/y", Text: " aren’t running, and they should be."}}},
 		Also:     []console.Also{{App: Awful, Text: " ran out of memory in the last day, and started again by itself."}},
 		Tiles:    []console.Tile{{Name: Awful, Link: "/apps/x", State: bad}, {Name: Awful, Link: "/apps/y", Open: "https://y.apps.example.com", State: bad}},
+		Shared:   &console.Shared{Tiles: awful, Note: Awful},
 		Together: []console.SharedBar{{Meter: console.Meter{Name: "Memory", Value: "655 of 2048 MB", Limited: true, Percent: 31}, Shares: []console.Share{{Name: Awful, Text: "655 MB", Color: 1, X: "0.00%", Width: "31.98%"}}}},
 		Unknown:  console.Words{From: "The app server says", Text: Awful}, Old: []console.OldUse{{Name: Awful, Text: "Memory 121 of 512 MB", Age: "2 hours ago"}}})
 
 	add("connect", &console.Connect{Frame: frame("Your agent", "agent")})
 	add("connect-first-visit", &console.Connect{Frame: list})
+	add("connect-shared", &console.Connect{Frame: list, Shared: some})
+	add("connect-shared-many", &console.Connect{Frame: list, Shared: &console.Shared{Tiles: many, Note: "The app server doesn’t answer right now. The apps may be away too. Nothing is lost, and there is nothing you need to do."}})
 }

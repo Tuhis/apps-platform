@@ -555,3 +555,90 @@ func TestHalfAnAnswerOpensNothing(t *testing.T) {
 		t.Error(apps, this, err)
 	}
 }
+
+// Opening answers for many apps what MayOpen does for each.
+func TestOpening(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := s.Client(t)
+	for user, role := range map[string]access.Role{"anna": access.Creator, "bob": access.Viewer, "carl": access.Viewer} {
+		if err := c.SetRole(t.Context(), user, role); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var apps []string
+	for i := range 110 { // three requests
+		app := fmt.Sprintf("app-%d", i)
+		apps = append(apps, app)
+		grants := [][]access.Grant{{access.Owner("anna")}, {access.Owner("anna"), access.Guest("bob"), access.Guest("dave")}, {access.Owner("anna"), access.Everyone}}[i%3]
+		none := &access.AppAccess{Revision: -1}
+		if err := errors.Join(c.ChangeApp(t.Context(), app, none, 0, nil, nil), c.ChangeApp(t.Context(), app, &access.AppAccess{}, 1, grants, nil)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	apps = append(apps, "never-was")
+	for user, want := range map[string]int{"anna": 110, "bob": 73, "carl": 36, "dave": 0, "nobody": 0} {
+		open, err := c.Opening(t.Context(), user, apps)
+		if err != nil || len(open) != want || open["never-was"] {
+			t.Errorf("%s: %d, not %d: %v", user, len(open), want, err)
+		}
+		for _, app := range []string{"app-0", "app-1", "app-2", "app-48", "app-49", "app-50", "app-108", "app-109", "never-was"} {
+			if _, ok, err := c.MayOpen(t.Context(), user, app); err != nil || ok != open[app] {
+				t.Errorf("%s, %s: MayOpen says %v, %v", user, app, ok, err)
+			}
+		}
+	}
+	if open, err := c.Opening(t.Context(), "user:*", apps); err == nil || open != nil {
+		t.Error("not a user's ID", open)
+	}
+	asked := s.Asked.Load()
+	if open, err := c.Opening(t.Context(), "bob", nil); err != nil || len(open) != 0 || s.Asked.Load() != asked {
+		t.Error("asks about nothing", open, err)
+	}
+	for _, how := range accesstest.Failures {
+		s.Fail(how)
+		start := time.Now()
+		if open, err := c.Opening(t.Context(), "bob", apps); err == nil || open != nil || time.Since(start) > 3*time.Second {
+			t.Error(how, len(open), err, time.Since(start))
+		}
+	}
+}
+
+// One answer that is missing or wrong is no answer at all.
+func TestPartOfAnAnswerListsNothing(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	s.Client(t)
+	to, _ := url.Parse(s.Config.URL)
+	proxy := httputil.NewSingleHostReverseProxy(to)
+	answer := ""
+	front := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/batch-check") {
+			io.WriteString(rw, answer)
+			return
+		}
+		proxy.ServeHTTP(rw, r)
+	}))
+	defer front.Close()
+	s.Config.URL = front.URL
+	c := access.New(s.Config, slog.New(slog.DiscardHandler))
+	const yes, no = `{"allowed":true}`, `{"allowed":false}`
+	for _, try := range []struct {
+		platform, one, two string
+		ok                 bool
+		want               int
+	}{
+		{yes, yes, yes, true, 2}, {yes, yes, no, true, 1}, {no, yes, yes, true, 0},
+		{yes, yes, `{}`, false, 0}, {yes, yes, `null`, false, 0}, {`{}`, yes, yes, false, 0},
+		{yes, yes, `{"error":{"message":"x"}}`, false, 0}, {yes, yes, `{"allowed":true,"error":{"message":"x"}}`, false, 0},
+	} {
+		answer = `{"result":{"apps":` + try.platform + `,"0":` + try.one + `,"1":` + try.two + `}}`
+		if open, err := c.Opening(t.Context(), "anna", []string{"one", "two"}); (err == nil) != try.ok || len(open) != try.want {
+			t.Error(answer, open, err)
+		}
+	}
+	answer = `{"result":{"apps":` + yes + `,"0":` + yes + `}}`
+	if open, err := c.Opening(t.Context(), "anna", []string{"one", "two"}); err == nil || open != nil {
+		t.Error("one is missing", open)
+	}
+}

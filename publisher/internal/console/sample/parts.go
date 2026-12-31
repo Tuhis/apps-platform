@@ -19,7 +19,7 @@ func parts(name, link, text string) *console.Parts {
 			{Name: "quiz-night", Link: "/apps/quiz-night", State: console.State{Kind: "building", Text: "Building version 8"}},
 			{Name: "trip-split", Link: "/apps/trip-split", State: console.State{Kind: "stopped", Text: "Stopped"}},
 			{Name: "chore-wheel", Link: "/apps/chore-wheel", State: console.State{Kind: "unknown", Text: "Not known"}, Gray: true},
-			{Name: "pizza-poll", Link: "https://pizza-poll.apps.example.com", Under: "by " + text},
+			{Name: "pizza-poll", Link: "https://pizza-poll.apps.example.com", By: text},
 		},
 		Meters: []console.Meter{
 			{Name: "Memory", Value: "438", Of: "of 512 MB", Limited: true, Percent: 86, Level: "high", Warning: "Close to the limit"},

@@ -70,8 +70,8 @@ func (p *Publisher) refused(rw http.ResponseWriter, r *http.Request, u User, sta
 
 // following is what a page that shows these apps puts into its Frame, so that the
 // script loads it again when it would look different. address is the one of
-// state that answers for the same apps.
-func (p *Publisher) following(ctx context.Context, address string, apps []Status) (console.Follow, error) {
+// state that answers for the same apps. shared is only on the list.
+func (p *Publisher) following(ctx context.Context, address string, apps []Status, shared *sharedApps) (console.Follow, error) {
 	f := console.Follow{Address: address}
 	h := sha256.New()
 	// Nothing that changes all the time, such as what an app uses.
@@ -90,6 +90,7 @@ func (p *Publisher) following(ctx context.Context, address string, apps []Status
 		}
 		f.Busy = f.Busy || s.shown().Kind == "building"
 	}
+	shared.differs(h)
 	f.State = hex.EncodeToString(h.Sum(nil))[:16]
 	return f, nil
 }
@@ -103,14 +104,24 @@ func (p *Publisher) state(rw http.ResponseWriter, r *http.Request, u User) error
 			return err
 		}
 	}
-	apps, _, err := p.Apps(r.Context(), u)
+	var apps []Status
+	var shared *sharedApps
+	var err error
+	if app == "" {
+		apps, _, shared, err = p.appsAndShared(r.Context(), u)
+	} else {
+		apps, _, err = p.Apps(r.Context(), u)
+	}
 	if err != nil {
 		return err
+	}
+	if shared != nil && shared.unknown {
+		return errCantAsk // a page that has a list keeps it
 	}
 	if app != "" {
 		apps = slices.DeleteFunc(apps, func(s Status) bool { return s.Name != app })
 	}
-	f, err := p.following(r.Context(), r.URL.Path, apps)
+	f, err := p.following(r.Context(), r.URL.Path, apps, shared)
 	if err != nil {
 		return err
 	}

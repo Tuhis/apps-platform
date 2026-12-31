@@ -6,12 +6,23 @@
 {{range .Tiles}}<li>{{template "tile" .}}</li>
 {{end}}{{if .More}}<li><a class="more" href="/connect"><span class="ghost" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><b>One more</b><span>Ask your agent</span></a></li>{{end}}
 </ul>{{end}}
+{{with .Shared}}{{template "shared-with-you" .}}{{end}}
 {{if .Together}}<section class="section" id="together"><h2>All your apps together</h2>
 <div class="cards">{{range .Together}}{{template "shared" .}}{{end}}</div></section>{{end}}
 {{if or .Unknown.Text .Old}}<section class="section"><h2>What your apps use</h2>
 {{if .Unknown.Text}}<p class="soft unknown">This isn’t known right now.</p>{{template "words" .Unknown}}{{end}}
 {{if .Old}}<div class="card"><h3>Measured last</h3><ul class="rows">{{range .Old}}<li><span>{{template "name" .Name}}<small>{{.Text}}</small></span><span class="soft">{{.Age}}</span></li>{{end}}</ul></div>{{end}}</section>{{end}}
+{{with .Facts}}<ul class="facts section">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{template "bottom" .}}{{end}}
+
+{{define "shared-with-you"}}{{if .Alone}}<ul class="tiles" aria-label="Shared with you">{{template "shared-tiles" .}}</ul>
+{{else}}<section class="section" id="shared"><h2>Shared with you</h2>
+{{with .Note}}<p class="soft unknown">{{.}}</p>{{end}}
+{{if .Tiles}}<ul class="tiles small">{{template "shared-tiles" .}}</ul>{{end}}</section>{{end}}{{end}}
+
+{{define "shared-tiles"}}{{range .Tiles}}
+<li>{{template "tile" .}}</li>{{end}}
+{{end}}
 
 {{define "shared"}}<div class="card three shared"><h3>{{.Name}}</h3>
 <p>{{.Value}} {{.Of}}{{with .Warning}} <em>{{.}}</em>{{end}}</p>

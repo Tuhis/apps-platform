@@ -1,6 +1,7 @@
 {{define "connect"}}{{template "top" .}}
 <section class="say"><h1><span>Connect your agent,</span> <span>then ask it to make something.</span></h1><p>Apps are made by your agent, not here. When one is published, it shows up under Apps.</p></section>
-<div class="cards">
+{{with .Shared}}{{template "shared-with-you" .}}{{end}}
+<div class="cards{{if .Shared}} section{{end}}">
 <section class="card three"><h2>Claude Code</h2>
 <ol class="steps">
 <li>Run these once in a terminal:{{template "copy" "claude plugin marketplace add Tuhis/apps-platform\nclaude plugin install ioio-vibe@ioio-vibe"}}</li>
