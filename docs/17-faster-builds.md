@@ -1,7 +1,7 @@
 # R17 — Faster builds
 
 **Scope**: how long a build takes in the VM, and what builds may find ready when they
-begin. The worker, its builder image, the plugin's Go template. No change to the
+begin. The worker, its builder image, the plugin's templates. No change to the
 publisher, and nothing is needed from the private side.
 
 **Builds on**: the sandbox for builds, `internal/worker/build.go`.
@@ -40,8 +40,8 @@ An image from `scratch` with one program also has nearly nothing to write out.
 
 | # | Question | Recommendation | Answer |
 |---|---|---|---|
-| OD1 | Should each person also get a build cache of their own, limited in size? | **No, and do `FA2` now instead** *(updated 2026-12-31, after [measuring it](#a-cache-for-each-person-measured))*. With the base images prepared, a cache saves about 8 s more for Node and 4 s for Python, and only if no dependency changed. For that, a build that was taken over once, by a bad package for example, could leave files in that app's later builds, also after the package is gone. It also needs a limit, a way to empty it, and disk for every app. The first version of this row said that a cache doesn't shorten the writing out. It does, in part, but so does `FA2` | Open |
-| OD2 | May `FA2` begin before there are times from production? | **Yes** *(added 2026-12-31)*. It was to wait for them. Measured here, it takes 21 s off Node's builds and 12 s off Python's, first ones too, and keeps nothing of anyone's | Open |
+| OD1 | Should each person also get a build cache of their own, limited in size? | **No, and do `FA2` now instead** *(updated 2026-12-31, after [measuring it](#a-cache-for-each-person-measured))*. With the base images prepared, a cache saves about 8 s more for Node and 4 s for Python, and only if no dependency changed. For that, a build that was taken over once, by a bad package for example, could leave files in that app's later builds, also after the package is gone. It also needs a limit, a way to empty it, and disk for every app. The first version of this row said that a cache doesn't shorten the writing out. It does, in part, but so does `FA2` | **No, not for now** (2026-12-31). [The metrics](#what-is-measured) are there to decide again |
+| OD2 | May `FA2` begin before there are times from production? | **Yes** *(added 2026-12-31)*. It was to wait for them. Measured here, it takes 21 s off Node's builds and 12 s off Python's, first ones too, and keeps nothing of anyone's | **Yes** (2026-12-31) |
 
 ## Decisions
 
@@ -51,11 +51,14 @@ An image from `scratch` with one program also has nearly nothing to write out.
 | D2 | **It is a layer on the builder's own image.** A build runs in a new container of that image | No new mount and no shared directory. Whatever a build does to its files ends with its container |
 | D3 | **The worker prepares it in the sandbox that every build has**, and Docker unpacks only files, directories and links from it, below one directory | A public base image and public packages run there. They get no more trust than in a build |
 | D4 | **It has BuildKit's state with the image unpacked**, not only the image. Large layers are mounted read-only, the small rest is copied | Unpacking 20,000 files in gVisor takes longer than all else together |
-| D5 | **`FROM golang:1.27-alpine` means the prepared image.** The template's Dockerfile says which name that is, and its `go.mod` what is compiled | The Dockerfile stays an ordinary one. An app with another Go version is built as before |
+| D5 | **`FROM golang:1.27-alpine` means the prepared image**, and so do the names that the `node` and `python` templates begin with. The templates' Dockerfiles say which names those are, and Go's `go.mod` what is compiled. *Revised 2026-12-31 for `FA2`* | The Dockerfile stays an ordinary one. An app with another version is built as before |
 | D6 | **It is tried with a build before any deployment gets it** | BuildKit has to accept a state that it finds, and every build would fail if it didn't |
 | D7 | **A deployment ends the preparing**, which begins again later. It is made anew when the builder or the template changes, and after a week | Preparing takes about four minutes. The week is for updates of the image with that name |
 | D8 | **The template writes its program to a directory of its own**, `/out/app` | To copy a file from `/`, BuildKit reads all of the image. That took 12 s |
 | D9 | **The `static` template has a small server of its own, in Go**, built on the prepared image. *Added 2026-12-31* | busybox starts a process and a connection for each request, which is slow under gVisor, and its pages weren't compressed: [the numbers](#static-pages). It builds a second or two slower |
+| D10 | **All images are in one prepared builder.** *Added 2026-12-31* | BuildKit has one state, and a Dockerfile may use two of them. The worker doesn't have to read a stranger's Dockerfile to choose. In return, one that can't be prepared holds up new versions of all: what was prepared before stays in use |
+| D11 | **Images that apps run on are prepared with uncompressed layers**, so Node's and Python's, but not Go's. *Added 2026-12-31* | An app's image has them uncompressed, and each build would convert them: 7 s for Node. A Go app's image has nothing of Go's |
+| D12 | **The worker measures each app's builds from the outside**, and keeps the times with the app. *Added 2026-12-31* | What a build prints is the app's word. The worker restarts with each update, and an app may be deployed once in a month |
 
 ## Considered and rejected
 
@@ -143,7 +146,7 @@ BuildKit runs as before in gVisor, and nothing changes for an app that runs.
 
 ## Design
 
-- `apps-build` in `nixos/packages.nix`: `prepare` builds the source and writes `/ready` out as a
+- `apps-build` in `nixos/packages.nix`: `prepare` builds the images and writes `/ready` out as a
   tar, `check` tries it, and a build uses it if it is there. If BuildKit doesn't start with it, the
   build goes on without.
 - `internal/worker/toolchain.go`: when it is made, how it becomes an image, and which image a
@@ -186,12 +189,28 @@ The prepared image was used in all six. The other 4 to 7 s go into what is aroun
 as starting the sandbox, loading the image and starting the app. The logs don't say how much
 each takes.
 
+### What is measured
+
+At `:9101/metrics` of the VM, for each app:
+
+| Metric | What it says |
+|---|---|
+| `apps_app_last_deployment_seconds{phase="wait"}`, `"build"`, `"start"` | The last deployment that went live: how long it waited for other builds, how long the build took until Docker had the image, and the rest until the app answered |
+| `apps_app_build_seconds_total` | All good builds together, without the waiting. Divided by the next one it is the mean |
+| `apps_app_builds_total{result="good"}`, `"failed"` | How many. An app whose image was built but didn't start counts as good |
+
+The worker's log line "deploy finished" has the same three times for every deployment, failed
+ones too. How long a step such as `npm install` took is in the deployment's log only.
+
+A cache is worth another look if apps are often deployed again and their builds stay long: what it
+would save is the install step, if no dependency changed.
+
 ## Chunks
 
 | Chunk | What | Accepted when |
 |---|---|---|
 | `FA1` | The prepared Go image, and the Go template | The tests above pass. In production, after the log says "prepared the builder", the template deploys within 15 s, also with a package that it didn't have |
-| `FA2` | Node's and Python's images, unpacked as Go's, with uncompressed layers. `apps-build` prepares one image today and has to learn several | OD2 is answered. Both templates build at least 10 s faster, and `worker-toolchain` covers each image |
+| `FA2` | Node's and Python's images, unpacked as Go's, with uncompressed layers. And the times of each app's builds as metrics | Both templates build at least 10 s faster than without. `worker-toolchain` has an app that runs on a prepared image, one build that uses two, a hostile build on each, and the metrics. In production, both templates deploy, and their times are among the metrics |
 
 ## Out of scope
 

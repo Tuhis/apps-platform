@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -62,6 +63,9 @@ type Deployment struct {
 	Output  string `json:"output,omitempty"` // the app's, if it didn't start
 	asked   Asked
 	log     *lockedTail
+
+	// The last two are zero if it didn't get that far.
+	accepted, began, built time.Time
 }
 
 // Asked is what the publisher says about an app, from its own record.
@@ -396,7 +400,7 @@ func (w *Worker) mayDeploy(e *entry, version int) error {
 func (w *Worker) accept(ctx context.Context, name string, version int, asked Asked) (*entry, *Deployment, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	d := &Deployment{Version: version, State: "queued", asked: asked, log: &lockedTail{tail: tail{max: int(w.cfg.MaxLog)}}}
+	d := &Deployment{Version: version, State: "queued", accepted: time.Now(), asked: asked, log: &lockedTail{tail: tail{max: int(w.cfg.MaxLog)}}}
 	e := w.apps[name]
 	if err := w.mayDeploy(e, version); err != nil {
 		return nil, nil, err
@@ -457,6 +461,7 @@ func (w *Worker) deploy(ctx context.Context, e *entry, d *Deployment, archive st
 	name := w.get(e).Name
 	log := w.log.With("app", name, "version", d.Version)
 	err := w.buildAndSwitch(ctx, e, d, archive)
+	took := w.countBuild(e, d, err == nil)
 	w.mu.Lock()
 	d.State = "live"
 	if err != nil {
@@ -464,7 +469,43 @@ func (w *Worker) deploy(ctx context.Context, e *entry, d *Deployment, archive st
 	}
 	w.counters[d.State]++
 	w.mu.Unlock()
-	log.Info("deploy finished", "state", d.State, "err", err)
+	log.Info("deploy finished", "state", d.State, "err", err, "wait", took.Wait, "build", took.Build, "start", took.Start)
+}
+
+// countBuild keeps how long a deployment took that has just ended.
+func (w *Worker) countBuild(e *entry, d *Deployment, live bool) (took Took) {
+	if d.began.IsZero() {
+		return took // refused before
+	}
+	seconds := func(from, to time.Time) float64 { return math.Round(to.Sub(from).Seconds()*10) / 10 }
+	now := time.Now()
+	took.Wait = seconds(d.accepted, d.began)
+	if d.built.IsZero() {
+		took.Build = seconds(d.began, now)
+	} else {
+		took.Build, took.Start = seconds(d.began, d.built), seconds(d.built, now)
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.apps[e.app.Name] != e {
+		return took // deleted meanwhile, and there may be a new one of that name
+	}
+	next := copyApp(e.app)
+	if d.built.IsZero() {
+		next.Builds.Failed++
+	} else {
+		next.Builds.Good++
+		next.Builds.Seconds += took.Build
+	}
+	if live {
+		next.Builds.Last = &took
+	}
+	if err := w.save(&next); err != nil {
+		w.log.Warn("keeping how long a build took", "app", next.Name, "err", err)
+		return took
+	}
+	e.app = next
+	return took
 }
 
 func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, archive string) error {
@@ -478,8 +519,10 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 		if err := w.needRoom(); err != nil {
 			return "", err
 		}
+		d.began = time.Now()
 		id, err := w.build(ctx, archive, d.log)
 		if err == nil {
+			d.built = time.Now()
 			// From here on it is only removed by this name: another app may
 			// have the very same image.
 			err = w.docker.tag(ctx, id, "apps/"+name, strconv.Itoa(d.Version))

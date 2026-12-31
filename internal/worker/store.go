@@ -37,6 +37,23 @@ type App struct {
 	Owner    int              `json:"owner,omitempty"`   // the publisher's number for a person, 0 if it hasn't told
 	Crashed  bool             `json:"crashed,omitempty"` // stopped because it kept dying
 	Set      *Limits          `json:"set,omitempty"`     // as told, 0 for a default; nil before the publisher sent any
+	Builds   Builds           `json:"builds,omitzero"`
+}
+
+// Builds is how long an app's builds took. It is kept with the app, as the worker
+// restarts with each update and an app may be built once in a month.
+type Builds struct {
+	Good    int     `json:"good"`
+	Failed  int     `json:"failed"`
+	Seconds float64 `json:"seconds"` // of the good ones together
+	Last    *Took   `json:"last,omitempty"`
+}
+
+// Took is the parts of the last deployment that went live, in seconds.
+type Took struct {
+	Wait  float64 `json:"wait"`  // for other builds
+	Build float64 `json:"build"` // until Docker has the image
+	Start float64 `json:"start"` // until it answers
 }
 
 type Version struct {
