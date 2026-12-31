@@ -102,8 +102,11 @@ jobs:
       fail-fast: false
       matrix:
         browser: [chromium, webkit]
-        part: [1, 2, 3]
+        part: [1, 2, 3, 4]
+        exclude: # it is faster
+          - { browser: chromium, part: 4 }
     env:
+      PARTS: ${{ matrix.browser == 'webkit' && 4 || 3 }}
       BROWSER: ${{ matrix.browser }}
       PART: ${{ matrix.part }}
     steps:
@@ -144,7 +147,7 @@ jobs:
         if: matrix.browser == 'webkit'
         run: |
           timeout 120 sh -c 'until nc -z 127.0.0.1 3111; do sleep 0.5; done' || { cat "$RUNNER_TEMP/webkit.log"; exit 1; }
-      - run: npx playwright test --project "$BROWSER" --shard "$PART/3"
+      - run: npx playwright test --project "$BROWSER" --shard "$PART/$PARTS"
         working-directory: publisher/browser
       # With a picture of every page, for whoever reviews a change.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
