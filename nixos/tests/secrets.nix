@@ -171,9 +171,12 @@ in
           client.succeed(f"curl -sS --fail-with-body -m 10 {ALICE} {link[1]} | grep '<form method=\"post\"'")
           out = client.succeed(
               f"curl -sS -m 150 {ALICE} -H 'Origin: {PUBLISHER}' -H 'Sec-Fetch-Site: same-origin' --data-urlencode {shlex.quote('value=' + value)}"
-              f" -o /tmp/page -w '%{{http_code}} %{{redirect_url}}' {link[1]}")
+              f" -o /tmp/page -w '%{{http_code}} %header{{set-cookie}}' {link[1]}")
           assert out.startswith("303 "), out + client.succeed("cat /tmp/page")
-          return urllib.parse.parse_qs(urllib.parse.urlsplit(out.split()[1]).query)["done"][0]
+          # What the next page says is in a cookie, after the app's name.
+          of, said = urllib.parse.unquote_plus(out.split("=", 1)[1].split(";")[0]).split(" ", 1)
+          assert of == app, out
+          return said
 
       def admin(command):
           return client.succeed(f"publisher admin {command}")
