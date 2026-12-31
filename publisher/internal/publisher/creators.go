@@ -164,9 +164,10 @@ func (p *Publisher) mayBecomeCreator(ctx context.Context, user string) (*standin
 	}
 	s, err := p.mayJoin(ctx, user)
 	if err == nil {
+		// Up to what s saw: the same form may just now have made them one.
 		var was bool
-		if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit WHERE event = $1 AND split_part(detail, ' ', 1) = $2 AND split_part(detail, ' ', 2) = 'creator')`,
-			roleChanged, user).Scan(&was); err != nil {
+		if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM audit WHERE event = $1 AND split_part(detail, ' ', 1) = $2 AND split_part(detail, ' ', 2) = 'creator' AND id <= $3)`,
+			roleChanged, user, s.lastRole).Scan(&was); err != nil {
 			return nil, cantNow(err)
 		}
 		if was {
