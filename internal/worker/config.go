@@ -40,6 +40,7 @@ type Config struct {
 
 	StartTimeout  Duration
 	LookEvery     Duration // at what apps use
+	SettleEvery   Duration // what failed is tried again, and the trash emptied
 	BuildTimeout  Duration
 	TrashFor      Duration
 	KeepVersions  int

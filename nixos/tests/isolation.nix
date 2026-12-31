@@ -171,6 +171,15 @@ in
       def port(host, number):
           return f"nc -z -w 3 {host} {number}"
 
+      def refused(*commands, control=in_app(port("${internet}", 80))):
+          """None of them succeeds. Each waits for seconds, so they run beside each
+          other, and beside a request like them that must succeed: the VM isn't just
+          too busy to answer."""
+          started = "".join(f"({c}) >/dev/null 2>&1 & p{i}=$!; " for i, c in enumerate(commands))
+          ended = "".join(f"if wait $p{i}; then echo {i}; fi; " for i in range(len(commands)))
+          reached = vm.succeed(f"{started}({control}) >/dev/null 2>&1 & control=$!; {ended}wait $control").split()
+          assert not reached, [commands[int(i)] for i in reached]
+
       with subtest("containers run under gVisor without asking for it"):
           # The kernel's own answer. dmesg needs a capability that apps don't have.
           assert "gvisor" in vm.succeed("docker exec app1 cat /proc/version")
@@ -205,34 +214,35 @@ in
           internet.succeed("nft delete table ip small")
 
       with subtest("an app reaches no other port on the internet"):
-          vm.fail(in_app(port("${internet}", 8000)))
-          vm.fail(in_app(port("${internet}", 22)))
-          vm.fail(in_app("nslookup example.com 8.8.8.8"))
+          refused(
+              in_app(port("${internet}", 8000)),
+              in_app(port("${internet}", 22)),
+              in_app("nslookup example.com 8.8.8.8"),
+          )
 
       with subtest("an app reaches nothing private"):
           internet.succeed("curl -s http://${lan}/ | grep private")
-          vm.fail(in_app(port("${lan}", 80)))
-          vm.fail(in_app(port("${lan}", 8000)))
+          refused(in_app(port("${lan}", 80)), in_app(port("${lan}", 8000)))
 
       with subtest("an app does not reach the VM"):
           lan.succeed(port("${vm}", 22), port("${vm}", 9100))
-          for host in [gateway("app1"), "${vm}", "203.0.113.1", gateway("app3")]:
-              for number in [22, 9100, 20001]:
-                  vm.fail(in_app(port(host, number)))
+          for number in [22, 9100, 20001]:
+              refused(*[in_app(port(host, number)) for host in [gateway("app1"), "${vm}", "203.0.113.1", gateway("app3")]])
 
       with subtest("an app does not reach another container"):
           vm.succeed(port(ip("app3"), 8080), port(ip("app2"), 8080))
-          vm.fail(in_app(port(ip("app3"), 8080)))
-          vm.fail(in_app(port(ip("app2"), 8080)))
+          refused(in_app(port(ip("app3"), 8080)), in_app(port(ip("app2"), 8080)))
 
       with subtest("neither does the outside"):
           lan.succeed(f"ip route add {ip('app3')}/32 via ${vm}")
           lan.fail(port(ip("app3"), 8080))
 
       with subtest("the VM itself opens nothing to private addresses"):
-          vm.succeed("curl -sf -m 4 http://${internet}/ | grep public")
-          vm.fail("curl -sf -m 4 http://${lan}/")
-          vm.fail("curl -sf -m 4 http://${internet}:8000/")
+          refused(
+              "curl -sf -m 4 http://${lan}/",
+              "curl -sf -m 4 http://${internet}:8000/",
+              control="curl -sf -m 4 http://${internet}/ | grep public",
+          )
 
       with subtest("the kernel doesn't load drivers that nothing needs"):
           vm.succeed("modprobe fuse")

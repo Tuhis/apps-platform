@@ -58,6 +58,26 @@
         baseName = "apps";
         copyChannel = false;
       };
+
+      # The VMs of the tests don't wait for the Go tests in the packages: they run
+      # beside them, see .github/workflows/vm.yml.
+      quick = pkgs.extend (_: _: { withoutGoTests = true; });
+      test =
+        name: file:
+        quick.testers.runNixOSTest {
+          imports = [ file ];
+          inherit name;
+          defaults = ./tests/clock.nix;
+        };
+      # A file with several, by their names.
+      tests =
+        file:
+        nixpkgs.lib.mapAttrs test (
+          import file {
+            pkgs = quick;
+            inherit (nixpkgs) lib;
+          }
+        );
     in
     {
       nixosConfigurations = { inherit apps; };
@@ -65,6 +85,11 @@
       packages.${system} = {
         inherit diskImage;
         inherit (import ./packages.nix { inherit pkgs; }) publisher; # for a test, not for the VM
+        # As checks.system, without the Go tests. For CI, which runs those beside it.
+        quickSystem =
+          (apps.extendModules {
+            modules = [ { nixpkgs.overlays = [ (_: _: { withoutGoTests = true; }) ]; } ];
+          }).config.system.build.toplevel;
         # containerDisk layout (/disk/<file>), which CDI's registry import
         # reads. The VM never boots from the container itself.
         containerDisk = pkgs.dockerTools.buildImage {
@@ -80,11 +105,11 @@
       # isolation and the worker hold in a booted VM.
       checks.${system} = {
         system = apps.config.system.build.toplevel;
-        isolation = pkgs.testers.runNixOSTest ./tests/isolation.nix;
-        worker = pkgs.testers.runNixOSTest ./tests/worker.nix;
-        limits = pkgs.testers.runNixOSTest ./tests/limits.nix;
-        network-limits = pkgs.testers.runNixOSTest ./tests/network-limits.nix;
-        secrets = pkgs.testers.runNixOSTest ./tests/secrets.nix;
-      };
+        isolation = test "isolation" ./tests/isolation.nix;
+        secrets = test "secrets" ./tests/secrets.nix;
+      }
+      // tests ./tests/worker.nix
+      // tests ./tests/limits.nix
+      // tests ./tests/network-limits.nix;
     };
 }

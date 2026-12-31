@@ -11,10 +11,18 @@ import (
 	"os/exec"
 	"sort"
 	"strconv"
+	"sync"
+	"sync/atomic"
 	"time"
 )
 
 var kept [][]byte
+
+// What runs until its time is over, or until /calm.
+var (
+	loads sync.WaitGroup
+	calm  atomic.Int64 // how often there was one
+)
 
 func main() {
 	switch {
@@ -58,10 +66,7 @@ func serve() {
 	order("/burn", func(r *http.Request) any { // n threads, for s seconds
 		s, _ := strconv.Atoi(r.FormValue("s"))
 		for range n(r) {
-			go func() {
-				for t := time.Now(); time.Since(t) < time.Duration(s)*time.Second; {
-				}
-			}()
+			forSeconds(s, func() {})
 		}
 		return "burning"
 	})
@@ -83,17 +88,17 @@ func serve() {
 	})
 	order("/fill", func(r *http.Request) any { return write("/data/fill", make([]byte, 1<<20), n(r), true) })
 	order("/write", func(r *http.Request) any { // files of 32 MB, synced, for n seconds
-		go forSeconds(n(r), func() { write("/data/big", make([]byte, 1<<20), 32, true) })
+		forSeconds(n(r), func() { write("/data/big", make([]byte, 1<<20), 32, true) })
 		return "writing"
 	})
 	order("/syncs", func(r *http.Request) any { // small ones, by 8 at a time
 		for i := range 8 {
-			go forSeconds(n(r), func() { write(fmt.Sprint("/data/small", i), make([]byte, 4096), 1, true) })
+			forSeconds(n(r), func() { write(fmt.Sprint("/data/small", i), make([]byte, 4096), 1, true) })
 		}
 		return "syncing"
 	})
 	order("/read", func(r *http.Request) any { // what /fill wrote: more than fits in its memory
-		go forSeconds(n(r), func() {
+		forSeconds(n(r), func() {
 			f, err := os.Open("/data/fill")
 			if err == nil {
 				io.CopyBuffer(struct{ io.Writer }{io.Discard}, struct{ io.Reader }{f}, make([]byte, 1<<20))
@@ -102,6 +107,7 @@ func serve() {
 		})
 		return "reading"
 	})
+	order("/calm", func(*http.Request) any { calm.Add(1); loads.Wait(); return "calm" })
 	order("/exit", func(r *http.Request) any { os.Exit(n(r)); return nil })
 	order("/print", func(r *http.Request) any { fmt.Println(r.FormValue("text")); return "printed" })
 	networkOrders()
@@ -109,9 +115,12 @@ func serve() {
 }
 
 func forSeconds(n int, f func()) {
-	for t := time.Now(); time.Since(t) < time.Duration(n)*time.Second; {
-		f()
-	}
+	begin, turn := time.Now(), calm.Load()
+	loads.Go(func() {
+		for time.Since(begin) < time.Duration(n)*time.Second && calm.Load() == turn {
+			f()
+		}
+	})
 }
 
 func write(name string, b []byte, times int, sync bool) error {

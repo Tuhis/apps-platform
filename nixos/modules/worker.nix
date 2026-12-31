@@ -90,6 +90,7 @@ let
 
     StartTimeout = "30s";
     LookEvery = "15s";
+    SettleEvery = "1m";
     BuildTimeout = "10m";
     TrashFor = "336h"; # 14 days
     KeepVersions = 3;
@@ -145,7 +146,7 @@ let
 in
 {
   options.apps.worker.settings = lib.mkOption {
-    type = lib.types.attrs;
+    type = lib.types.attrsOf lib.types.anything;
     default = { };
     description = "Overrides, for the tests.";
   };
@@ -243,7 +244,9 @@ in
         # apps back. The very first time there is none yet.
         ExecStart = pkgs.writeShellScript "apps-caddy" ''
           config=/var/lib/apps-caddy/config.json
-          [ -s "$config" ] || config=${pkgs.writeText "empty.json" (builtins.toJSON { admin.listen = "unix//run/apps-caddy/admin.sock"; })}
+          [ -s "$config" ] || config=${
+            pkgs.writeText "empty.json" (builtins.toJSON { admin.listen = "unix//run/apps-caddy/admin.sock"; })
+          }
           exec ${lib.getExe pkgs.caddy} run --config "$config"
         '';
         Restart = "always";
