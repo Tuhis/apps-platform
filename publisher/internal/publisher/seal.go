@@ -52,6 +52,7 @@ type savedSet struct {
 	Secrets  map[string]savedSecret
 
 	unconfirmed bool // see sendBack
+	resealing   bool // the worker may have the same values sealed for another key: see rekey.go
 }
 
 type savedSecret struct {

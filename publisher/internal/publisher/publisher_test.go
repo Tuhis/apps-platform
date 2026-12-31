@@ -527,6 +527,10 @@ func (f *fakeWorker) sealAll(rw http.ResponseWriter, r *http.Request, name strin
 		}
 		has = &secretSet{Revision: order.Revision, Secrets: map[string]sealedSecret{}}
 		for n, v := range values {
+			if old != nil && old.Secrets[n].Key == order.Key { // stays as it is
+				has.Secrets[n] = old.Secrets[n]
+				continue
+			}
 			b, _ := hpke.Seal(key.PublicKey(), hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("apps-platform secret v1\x00"+name+"\x00"+n), []byte(v))
 			has.Secrets[n] = sealedSecret{order.Key, b}
 		}

@@ -43,10 +43,11 @@ func (a workerApp) plaintext() bool { return a.SecretsRevision == 0 && len(a.Sec
 func (a workerApp) unreadable() bool { return a.SecretsRevision == 0 && a.SecretsError != "" }
 
 // ahead says that the worker has a set that the database never had, or no longer
-// has since it was restored from a backup. Nothing overwrites it by itself.
+// has since it was restored from a backup. Nothing overwrites it by itself. What
+// it sealed again for another key, without us hearing of it, is the same as ours.
 func (a workerApp) ahead(ours *savedSet) bool {
 	return a.SecretsRevision > ours.Revision ||
-		a.SecretsRevision > 0 && a.SecretsRevision == ours.Revision && a.SecretsDigest != "" && a.SecretsDigest != ours.digest()
+		a.SecretsRevision > 0 && a.SecretsRevision == ours.Revision && !ours.resealing && a.SecretsDigest != "" && a.SecretsDigest != ours.digest()
 }
 
 // behind says that the worker needs the set from the database. An app that has
@@ -114,7 +115,13 @@ func (w *workerState) secretsNote(app string, ours *savedSet) string {
 // savedSecrets reads the sets of these apps, or of all, without the values: the
 // newest row of each name. Deleted apps are left out.
 func (p *Publisher) savedSecrets(ctx context.Context, apps ...string) (map[string]*savedSet, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT apps.name, secrets_revision, secrets_unconfirmed, s.name, s.key, s.sum FROM apps LEFT JOIN
+	return savedIn(ctx, p.db, apps...)
+}
+
+func savedIn(ctx context.Context, q interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+}, apps ...string) (map[string]*savedSet, error) {
+	rows, err := q.QueryContext(ctx, `SELECT apps.name, secrets_revision, secrets_unconfirmed, secrets_revision > 0 AND secrets_resealing = secrets_revision, s.name, s.key, s.sum FROM apps LEFT JOIN
 		(SELECT DISTINCT ON (app, name) app, name, key, sum FROM secrets ORDER BY app, name, revision DESC, key) AS s ON s.app = apps.name
 		WHERE deleted IS NULL AND ($1::text[] IS NULL OR apps.name = ANY($1))`, apps)
 	if err != nil {
@@ -127,7 +134,7 @@ func (p *Publisher) savedSecrets(ctx context.Context, apps ...string) (map[strin
 		var name, key sql.NullString
 		var sum []byte
 		s := &savedSet{Secrets: map[string]savedSecret{}}
-		if err := rows.Scan(&app, &s.Revision, &s.unconfirmed, &name, &key, &sum); err != nil {
+		if err := rows.Scan(&app, &s.Revision, &s.unconfirmed, &s.resealing, &name, &key, &sum); err != nil {
 			return nil, err
 		}
 		if all[app] == nil {
@@ -219,6 +226,9 @@ func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string,
 			return err
 		}
 		if value != nil {
+			if err := p.keyRetired(ctx, tx); err != nil {
+				return err
+			}
 			var others int
 			if err := tx.QueryRowContext(ctx, `SELECT count(DISTINCT name) FROM secrets WHERE app = $1`, app).Scan(&others); err != nil {
 				return err
@@ -417,6 +427,9 @@ type adopted struct {
 // set. It returns nil if the database has the same already. It needs the app's
 // lock. The app isn't restarted. If it worked, sendBack is next.
 func (p *Publisher) adopt(ctx context.Context, u User, app string, w *workerState) (*adopted, error) {
+	if err := p.keyRetired(ctx, p.db); err != nil {
+		return nil, err
+	}
 	there := w.apps[app]
 	ours, err := p.savedOf(ctx, app)
 	if err != nil {
@@ -430,39 +443,17 @@ func (p *Publisher) adopt(ctx context.Context, u User, app string, w *workerStat
 			return nil, err
 		}
 	}
-	nonsense := func(what string) error {
-		p.log.Error("the worker's answer about secrets makes no sense", "app", app, "what", what)
-		return refuse("the app server gave an answer about secrets that makes no sense: %s. Nothing was changed. Tell the operator", what)
-	}
 	if there.SecretsRevision > ours.Revision+maxJump {
-		return nil, nonsense(fmt.Sprintf("revision %d, where ours is %d", there.SecretsRevision, ours.Revision))
+		return nil, p.nonsense(app, fmt.Sprintf("revision %d, where ours is %d", there.SecretsRevision, ours.Revision))
 	}
 	next := max(there.SecretsRevision, ours.Revision) + 1
-	theirs, err := p.worker.sealSecrets(ctx, app, p.sealer.id, next)
+	theirs, err := p.sealThere(ctx, app, there.Secrets, next)
 	if err != nil {
 		return nil, err
 	}
-	// It isn't trusted. A false value can't be told from a true one, but what
-	// isn't even a set must not replace ours.
 	// If there was nothing to seal, it is the set that the worker had.
 	if theirs.Revision != next && (theirs.Revision < 1 || theirs.Revision != there.SecretsRevision) {
-		return nil, nonsense(fmt.Sprintf("revision %d, where %d was asked for", theirs.Revision, next))
-	}
-	if len(theirs.Secrets) > maxSecrets {
-		return nil, nonsense(fmt.Sprintf("%d secrets", len(theirs.Secrets)))
-	}
-	for name, s := range theirs.Secrets {
-		switch size := len(s.Sealed); {
-		case !validSecretName(name):
-			return nil, nonsense("a bad name")
-		case s.Key != p.sealer.id:
-			return nil, nonsense(name + " is sealed for another key")
-		case size < sealOverhead || size > sealOverhead+maxSecret:
-			return nil, nonsense(fmt.Sprintf("%s has %d bytes", name, size))
-		}
-	}
-	if !slices.Equal(theirs.names(), slices.Sorted(slices.Values(there.Secrets))) {
-		return nil, nonsense("other names than it listed")
+		return nil, p.nonsense(app, fmt.Sprintf("revision %d, where %d was asked for", theirs.Revision, next))
 	}
 	taken := theirs.saved()
 	if taken.digest() == ours.digest() {
@@ -507,6 +498,9 @@ func (p *Publisher) adopt(ctx context.Context, u User, app string, w *workerStat
 		detail += ", not taken: " + strings.Join(did.ours, " ")
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if err := p.keyRetired(ctx, tx); err != nil {
+			return err
+		}
 		r, err := tx.ExecContext(ctx, `UPDATE apps SET secrets_revision = $1, secrets_unconfirmed = true WHERE name = $2 AND deleted IS NULL AND secrets_revision = $3`, revision, app, ours.Revision)
 		if err != nil {
 			return err
@@ -542,6 +536,38 @@ func (p *Publisher) adopt(ctx context.Context, u User, app string, w *workerStat
 		p.log.Warn("the database and the worker may have had different values of an app's secrets, and one of each was given up", "app", app, "replaced", did.replaced, "removed", did.dropped, "not_taken", did.ours)
 	}
 	return did, nil
+}
+
+// sealThere has the worker seal what it has for our key: secrets with these names.
+// The answer isn't trusted. A false value can't be told from a true one, but what
+// isn't even a set must not replace ours. The revision is for the caller to check.
+func (p *Publisher) sealThere(ctx context.Context, app string, names []string, revision int64) (*secretSet, error) {
+	theirs, err := p.worker.sealSecrets(ctx, app, p.sealer.id, revision)
+	if err != nil {
+		return nil, err
+	}
+	if len(theirs.Secrets) > maxSecrets {
+		return nil, p.nonsense(app, fmt.Sprintf("%d secrets", len(theirs.Secrets)))
+	}
+	for name, s := range theirs.Secrets {
+		switch size := len(s.Sealed); {
+		case !validSecretName(name):
+			return nil, p.nonsense(app, "a bad name")
+		case s.Key != p.sealer.id:
+			return nil, p.nonsense(app, name+" is sealed for another key")
+		case size < sealOverhead || size > sealOverhead+maxSecret:
+			return nil, p.nonsense(app, fmt.Sprintf("%s has %d bytes", name, size))
+		}
+	}
+	if !slices.Equal(theirs.names(), slices.Sorted(slices.Values(names))) {
+		return nil, p.nonsense(app, "other names than it listed")
+	}
+	return theirs, nil
+}
+
+func (p *Publisher) nonsense(app, what string) error {
+	p.log.Error("the worker's answer about secrets makes no sense", "app", app, "what", what)
+	return refuse("the app server gave an answer about secrets that makes no sense: %s. Nothing was changed. Tell the operator", what)
 }
 
 func validSecretName(name string) bool { return secretRE.MatchString(name) && name != "PORT" }
@@ -702,27 +728,33 @@ func (p *Publisher) allApps(ctx context.Context) ([]string, error) {
 // and settles the apps of which it has others than the database. It goes on if
 // the caller leaves, and can be repeated.
 func (p *Publisher) adminSecretsAdopt(rw http.ResponseWriter, r *http.Request) {
+	p.eachApp(rw, r, p.adoptOne, func(context.Context, func(string, ...any)) {})
+}
+
+// eachApp runs a command for secrets, app by app, and says how each went.
+func (p *Publisher) eachApp(rw http.ResponseWriter, r *http.Request, one func(ctx context.Context, app string) (string, error), last func(ctx context.Context, say func(format string, args ...any))) {
 	if p.sealer == nil {
 		http.Error(rw, "SECRETS_PUBLIC_KEY is not set, so nothing was done for any app: only the worker keeps secrets", http.StatusConflict)
 		return
 	}
-	unlock, err := p.tryLock(r.Context(), "secrets-adopt")
-	if errors.Is(err, errLocked) {
-		http.Error(rw, "this runs already", http.StatusConflict)
-		return
-	} else if err != nil {
-		http.Error(rw, err.Error(), http.StatusInternalServerError)
+	unlock, err := p.secretsLock(r.Context())
+	if err != nil {
+		http.Error(rw, err.Error(), http.StatusConflict)
 		return
 	}
 	defer unlock()
 	ctx := context.WithoutCancel(r.Context())
+	if err := p.ownKeyRetired(ctx, p.db); err != nil {
+		http.Error(rw, "nothing was done for any app: "+err.Error(), http.StatusConflict)
+		return
+	}
 	w, err := p.worker.state(ctx)
 	if err != nil {
 		http.Error(rw, "nothing was done for any app: the worker doesn't answer: "+err.Error(), http.StatusBadGateway)
 		return
 	}
 	if !w.keys[p.sealer.id] {
-		http.Error(rw, "nothing was done for any app: the worker doesn't hold the private key for SECRETS_PUBLIC_KEY, which is "+p.sealer.id, http.StatusConflict)
+		http.Error(rw, "nothing was done for any app: "+lacksOurKey+p.sealer.id, http.StatusConflict)
 		return
 	}
 	apps, err := p.allApps(ctx)
@@ -730,19 +762,23 @@ func (p *Publisher) adminSecretsAdopt(rw http.ResponseWriter, r *http.Request) {
 		http.Error(rw, err.Error(), http.StatusInternalServerError)
 		return
 	}
+	say := func(format string, args ...any) {
+		fmt.Fprintf(rw, format+"\n", args...)
+		http.NewResponseController(rw).Flush()
+	}
 	for _, app := range apps {
-		text, err := p.adoptOne(ctx, app)
+		text, err := one(ctx, app)
 		if err != nil {
 			text = "nothing done: " + err.Error()
 		}
-		fmt.Fprintf(rw, "%s: %s\n", app, text)
-		http.NewResponseController(rw).Flush()
+		say("%s: %s", app, text)
 		delete(w.apps, app)
 	}
 	for _, app := range slices.Sorted(maps.Keys(w.apps)) {
-		fmt.Fprintf(rw, "%.60q: nothing done: not in the record\n", app)
+		say("%.60q: nothing done: not in the record", app)
 	}
-	fmt.Fprintln(rw, "done")
+	last(ctx, say)
+	say("done")
 }
 
 // adoptOne returns what the operator should read about an app.
@@ -798,8 +834,8 @@ func (p *Publisher) adoptOne(ctx context.Context, app string) (string, error) {
 		return "nothing done: it has no secrets", nil
 	case !there.ahead(ours):
 		for _, s := range ours.Secrets {
-			if s.Key != p.sealer.id { // asking would replace the key, and restart nothing, but that isn't for here
-				return "nothing done: its secrets are sealed for another key, " + s.Key, nil
+			if s.Key != p.sealer.id {
+				return "nothing done: its secrets are sealed for another key, " + s.Key + ". secrets-rekey replaces it", nil
 			}
 		}
 	}

@@ -104,8 +104,10 @@ func command(args []string) (method, path string) {
 		method, path = http.MethodGet, "/list"
 	case len(args) == 2 && args[0] == "admin" && args[1] == "rebuild-all":
 		path = "/rebuild-all"
-	case len(args) == 2 && args[0] == "admin" && args[1] == "secrets-adopt":
-		path = "/secrets-adopt"
+	case len(args) == 2 && args[0] == "admin" && (args[1] == "secrets-adopt" || args[1] == "secrets-rekey"):
+		path = "/" + args[1]
+	case len(args) == 3 && args[0] == "admin" && args[1] == "secrets-retire":
+		path = "/secrets-retire/" + url.PathEscape(args[2])
 	case len(args) == 3 && args[0] == "admin" && (args[1] == "stop" || args[1] == "release" || args[1] == "delete"):
 		path = "/" + args[1] + "/" + url.PathEscape(args[2])
 	case len(args) == 2 && args[0] == "admin" && args[1] == "users":
@@ -151,7 +153,7 @@ func command(args []string) (method, path string) {
 func admin(args []string) error {
 	method, path := command(args)
 	if path == "" {
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | secrets-adopt | users | role <username or ID> creator|viewer|none | operator <username or ID> on|off | access-init | feedback | feedback-delete <note> |\n" +
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | secrets-adopt | secrets-rekey | secrets-retire <key ID> | users | role <username or ID> creator|viewer|none | operator <username or ID> on|off | access-init | feedback | feedback-delete <note> |\n" +
 			"  access <app> [everyone | invited | add <who> | remove <who>] | access-compare [give <app> [<who>] | drop <app> [<who>]] | access-ask-all | access-close-all |\n" +
 			"  alarms | alarm-ack <alarm> | alarm-test |\n" +
 			"  limits <app> [default | memory=<MB> cpu=<thousandths of a core> data=<MB>] |\n" +

@@ -17,6 +17,12 @@ func TestAdminCommands(t *testing.T) {
 		"admin alarm-ack 7":   "POST /alarm-ack/7",
 		"admin alarm-test":    "POST /alarm-test",
 
+		"admin secrets-adopt":                   "POST /secrets-adopt",
+		"admin secrets-rekey":                   "POST /secrets-rekey",
+		"admin secrets-retire 0123456789abcdef": "POST /secrets-retire/0123456789abcdef",
+		"admin secrets-retire":                  "",
+		"admin secrets-rekey todo":              "",
+
 		"admin limits todo":                              "POST /limits?app=todo",
 		"admin limits todo memory=1024 data=5120":        "POST /limits?app=todo&set=memory%3D1024&set=data%3D5120",
 		"admin limits todo default":                      "POST /limits?app=todo&set=default",
