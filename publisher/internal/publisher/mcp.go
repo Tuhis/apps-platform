@@ -31,14 +31,29 @@ func userFrom(h http.Header) (User, bool) {
 		return User{}, false
 	}
 	u := User{ID: ids[0], Name: noName}
-	if len(names) == 1 {
-		// It ends up in notifications.
-		name := strings.Join(strings.Fields(clean(names[0])), " ")
-		if name != "" && len(name) <= 100 {
-			u.Name = name
-		}
+	if name := oneName(names); name != "" { // it ends up in notifications
+		u.Name = name
 	}
 	return u, true
+}
+
+// fullNameFrom reads the first and last name, which the proxy sets for the
+// console alone. People choose them, so they never tell who someone is without
+// the username beside them.
+func fullNameFrom(h http.Header) string {
+	return strings.TrimSpace(oneName(h.Values("X-Apps-First-Name")) + " " + oneName(h.Values("X-Apps-Last-Name")))
+}
+
+// oneName is a header's one value, or empty if it can't be shown.
+func oneName(values []string) string {
+	if len(values) != 1 {
+		return ""
+	}
+	name := strings.Join(strings.Fields(clean(values[0])), " ")
+	if len(name) > 100 {
+		return ""
+	}
+	return name
 }
 
 // untrusted marks text that friends' code wrote. The boundary is random, so

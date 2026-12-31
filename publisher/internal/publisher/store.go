@@ -343,6 +343,10 @@ CREATE TABLE secrets_ran (
 	said   text NOT NULL DEFAULT '', -- for the page, so without secrets' names
 	PRIMARY KEY (run, app)
 );
+`, `
+-- First and last name as the login has them, for authors who add guests. ''
+-- until the person has opened the console with them.
+ALTER TABLE users ADD COLUMN full_name text NOT NULL DEFAULT '';
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

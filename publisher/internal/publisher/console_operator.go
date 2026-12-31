@@ -27,7 +27,7 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 			http.Error(rw, "sign in first", http.StatusUnauthorized)
 			return u, false
 		}
-		if err := p.Seen(r.Context(), u); err != nil {
+		if err := p.seenHere(r, u); err != nil {
 			p.failPage(rw, r, u, err)
 			return u, false
 		}

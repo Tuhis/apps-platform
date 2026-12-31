@@ -27,6 +27,14 @@ func (p *Publisher) console() http.Handler {
 	return h
 }
 
+// seenHere notes who visits the console, and what they are called now.
+func (p *Publisher) seenHere(r *http.Request, u User) error {
+	if err := p.Seen(r.Context(), u); err != nil {
+		return err
+	}
+	return p.Called(r.Context(), u, fullNameFrom(r.Header))
+}
+
 // consoleRoutes also returns the pattern of every route, for the tests.
 func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 	mux := http.NewServeMux()
@@ -39,7 +47,7 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 				http.Error(rw, "sign in first", http.StatusUnauthorized)
 				return
 			}
-			err := p.Seen(r.Context(), u)
+			err := p.seenHere(r, u)
 			if err == nil {
 				err = p.may(r.Context(), u, q, r.Pattern)
 			}

@@ -715,6 +715,10 @@ func (p *Publisher) joiningRoutes(mux *http.ServeMux) {
 		if err := p.JoinAs(context.WithoutCancel(r.Context()), u, app, secret); err != nil {
 			return err
 		}
+		// They may never open the console. Without it they are only shown by username.
+		if err := p.Called(r.Context(), u, fullNameFrom(r.Header)); err != nil {
+			p.log.Error("a name wasn't noted", "user", u.ID, "err", err)
+		}
 		// Not a redirect: browsers apply form-action to where a form leads in the end.
 		to := p.appURL(app)
 		rw.Header().Set("Refresh", "0; url="+to)

@@ -289,12 +289,13 @@ func (p *Publisher) runningApps(ctx context.Context, user string) ([]string, err
 
 type person struct {
 	id, name  string
+	full      string // first and last name, if we know it
 	firstSeen time.Time
 	apps      int
 }
 
 func (p *Publisher) people(ctx context.Context) ([]person, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, users.name, first_seen, count(apps.name) FILTER (WHERE deleted IS NULL)
+	rows, err := p.db.QueryContext(ctx, `SELECT id, users.name, full_name, first_seen, count(apps.name) FILTER (WHERE deleted IS NULL)
 		FROM users LEFT JOIN apps ON owner = id GROUP BY id ORDER BY users.name, id`)
 	if err != nil {
 		return nil, err
@@ -304,7 +305,7 @@ func (p *Publisher) people(ctx context.Context) ([]person, error) {
 	for rows.Next() {
 		var u person
 		var seen int64
-		if err := rows.Scan(&u.id, &u.name, &seen, &u.apps); err != nil {
+		if err := rows.Scan(&u.id, &u.name, &u.full, &seen, &u.apps); err != nil {
 			return nil, err
 		}
 		u.firstSeen = time.Unix(seen, 0).UTC()

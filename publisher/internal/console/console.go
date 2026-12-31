@@ -21,10 +21,11 @@ var templates embed.FS
 // No function here may return template.HTML or one of its kin: text from
 // elsewhere is on every page.
 var pages = template.Must(template.New("").Funcs(template.FuncMap{
-	"asset": Asset,
-	"icon":  newIcon,
-	"utc":   func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04") + " UTC" },
-	"iso":   func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
+	"asset":  Asset,
+	"icon":   newIcon,
+	"utc":    func(t time.Time) string { return t.UTC().Format("2 Jan 2006, 15:04") + " UTC" },
+	"marked": marked,
+	"iso":    func(t time.Time) string { return t.UTC().Format(time.RFC3339) },
 }).ParseFS(templates, "templates/*.html"))
 
 // Frame is what every page has around it.

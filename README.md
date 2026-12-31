@@ -127,12 +127,12 @@ and a change to it doesn't restart the worker.
 
 | Path | Login |
 |---|---|
-| `/`, the console | The proxy signs the browser in and sets `X-Apps-User-Id` and `X-Apps-User` |
+| `/`, the console | The proxy signs the browser in and sets `X-Apps-User-Id` and `X-Apps-User`, and here alone also `X-Apps-First-Name` and `X-Apps-Last-Name`, which may be missing |
 | `/mcp` | The proxy checks the OAuth token and sets the same two headers |
 | `/uploads/<id>`, `/downloads/<id>` | A token in a header, good for one request within 10 minutes |
 | `/.well-known/oauth-protected-resource` | None. Tells agents where to sign in |
 
-**It trusts those two headers.** The proxy in front must remove them from every
+**It trusts those headers.** The proxy in front must remove them from every
 request before it sets its own, and nothing else may be able to connect.
 
 **Run as many copies as you like.** They share a Postgres database and a

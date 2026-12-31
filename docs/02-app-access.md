@@ -63,7 +63,7 @@ author can only choose between showing them to everyone here and not publishing 
 | D11 | **The check becomes stricter before anyone can make an app invite-only** (OA2 before OA4). From then on, no older access check may run. | An older one ignores the choice, and opens every invite-only app to all viewers. The other order would promise something that isn't kept. |
 | D12 | **A username is never given to someone else.** The operator sees to that, in the login. | The publisher learns of a new name only when its owner visits. Whoever picks or types the name would add the person who had it before. R1 accepted this for the operator's own command, which prints the ID. A creator couldn't tell. |
 | D13 | **Today's apps are closed with one command, right after OA4**, except those that someone has set by then, and those of former creators. Authors are told beforehand. | OD2. Closing them earlier would lock people out while no author can share anything. A former creator can't share at all, so the operator settles their apps one by one. |
-| D14 | **The list shows creators the usernames of everyone who has a role and has opened the console.** Viewers don't see it, and agents don't get it: they need the exact username. | OD7. An agent passes on what it reads to its provider, and it needs one name, not everyone's. |
+| D14 | **The list shows creators the usernames of everyone who has a role and has opened the console.** Viewers don't see it, and agents don't get it: they need the exact username. | OD7. An agent passes on what it reads to its provider, and it needs one name, not everyone's. *Revised 2026-12-31, as the owner asked:* creators see first and last names too, as "First Last (username)", and search in all of them. The proxy gives these names to the console alone. Agents still get only usernames, and apps get no full names. People choose their full name themselves, so it never stands without the username, which they can't change. |
 
 ## Considered and rejected
 
@@ -239,7 +239,7 @@ new page:
 
 With a link to the console. A viewer who has only ever opened apps isn't in the
 publisher's record, and this visit is what puts them there. The console tells viewers that
-creators here can see their username.
+creators here can see their name and username.
 
 Accepted: a creator who tries to use a taken name still learns that it is taken, now or
 before. Two apps can't have one address.
@@ -272,7 +272,10 @@ built, and adds them to today's as plain pages if that is the one:
   whether the last change is in force.
 - **Open to all viewers**: a confirmation that says "everyone who has a role here, now or
   later". **Make invite-only**: a click, which says who will still get in.
-- **Add a guest**: a list of everyone who can be added, by username (D14). If two people have
+- **Add a guest**: a list of everyone who can be added, by full name and username (D14), and
+  a field that searches in both. Case, accents and the order of the words don't matter, and
+  what matches is in bold. Someone who hasn't opened the console since 2026-12-31 is there
+  by username alone. If two people have
   the same one, it also shows when each first visited. What is sent is the ID, and the
   publisher checks that this person can be added. Someone who isn't on the list has to open
   the console once, or has no role. **Remove a guest**: a click.

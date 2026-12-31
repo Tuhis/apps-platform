@@ -23,14 +23,19 @@
 {{else}}<p>{{if .Guests}}Guests get in as long as they have access here.{{else}}Nobody else gets in.{{end}}</p>
 <a class="button quiet" href="{{.To}}/everyone">Open it to everyone here</a>{{end}}</section>
 <section class="card share"><h2>Guests</h2>
-{{if .Guests}}<ul class="rows">{{range .Guests}}<li><span>{{template "name" .Name}}{{with .Shown}}<small class="mono">{{template "name" .}}</small>{{end}}{{range .Notes}}<small>{{.}}</small>{{end}}</span>
-<form method="post" action="{{$to}}"><input type="hidden" name="who" value="{{.ID}}"><button class="link" name="change" value="remove" aria-label="Remove {{.Name}}">Remove</button></form></li>
+{{if .Guests}}<ul class="rows">{{range .Guests}}<li><span>{{template "person" .}}{{with .Shown}}<small class="mono">{{template "name" .}}</small>{{end}}{{range .Notes}}<small>{{.}}</small>{{end}}</span>
+<form method="post" action="{{$to}}"><input type="hidden" name="who" value="{{.ID}}"><button class="link" name="change" value="remove" aria-label="Remove {{with .Full}}{{.}} {{end}}{{.Name}}">Remove</button></form></li>
 {{end}}</ul>
 {{else}}<p>None yet.</p>{{end}}
 {{if .Most}}<p class="help">That is the most an app can have.</p>
-{{else if .CanAdd}}<form method="post" action="{{.To}}">
-<label for="who">Add someone</label>
-<select id="who" name="who" required><option value="">Choose…</option>{{range .CanAdd}}<option value="{{.ID}}">{{.Name}}{{with .Shown}} ({{.}}){{end}}</option>{{end}}</select>
+{{else if .CanAdd}}{{$find := .Find}}{{$found := .Found}}<form class="picker" id="add" method="post" action="{{.To}}">
+<label for="find">Add someone</label>
+<div class="find"><input id="find" type="search" name="find" value="{{.Find}}" placeholder="Search by name" maxlength="100" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search">
+<button class="button quiet" formmethod="get" formaction="{{.To}}#add" formnovalidate>Search</button></div>
+<p class="help" role="status">{{if .Find}}{{if eq $found 0}}Nobody matches.{{else if eq $found 1}}1 person matches.{{else}}{{$found}} people match.{{end}}{{end}}</p>
+<fieldset{{if eq $found 0}} hidden{{end}}><legend class="unseen">Whom to add</legend>{{range .CanAdd}}
+<label{{if not (.Found $find)}} hidden{{end}}><input type="radio" name="who" value="{{.ID}}" required><span>{{with .Full}}<bdi class="name">{{template "marked" marked $find .}}</bdi> ({{end}}<bdi class="name">{{template "marked" marked $find .Name}}</bdi>{{if .Full}}){{end}}{{with .Shown}}<small class="mono">{{template "name" .}}</small>{{end}}</span></label>{{end}}
+</fieldset>
 <button class="button" name="change" value="add">Add</button>
 </form>
 {{else}}<p class="help">There is nobody else to add.</p>{{end}}</section>{{end}}
@@ -47,3 +52,7 @@
 <li>You can close it again, and its guests stay on the list.</li></ul>
 </div>
 {{template "bottom" .}}{{end}}
+
+{{define "person"}}{{if .Full}}{{template "name" .Full}} ({{template "name" .Name}}){{else}}{{template "name" .Name}}{{end}}{{end}}
+
+{{define "marked"}}{{range .}}{{if .Hit}}<mark>{{.Text}}</mark>{{else}}{{.Text}}{{end}}{{end}}{{end}}

@@ -872,6 +872,7 @@ func (p *Publisher) operatorSharing(rw http.ResponseWriter, r *http.Request, u U
 	}
 	page.Author = console.OperatorWho{ID: s.Owner, Name: names[s.Owner]}.Shown()
 	page.NotYet = s.notInForce(untilDecided)
+	page.Find = lookedFor(r)
 	for i := range page.Guests {
 		g := &page.Guests[i]
 		g.Shown = g.ID
