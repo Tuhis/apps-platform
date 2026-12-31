@@ -41,8 +41,8 @@ Leave out a section that has nothing to say, except **What "done" means**,
 - **The number is the item's:** R7 is `07-short-slug.md`. Gaps are fine.
 - **Chunks have a two-letter prefix** that no other doc uses, such as `DV1`,
   `DV2`. `AP` was the first version's.
-- **Every merge to `main` deploys**, so a chunk must leave the running system
-  working without the next one.
+- **Every merge to `main` deploys** the VM, and every release the publisher, so a
+  chunk must leave the running system working without the next one.
 - **Decisions are revised in place with a dated note**, not silently rewritten.
 - **These docs are public.** No secrets, internal addresses, hostnames or cluster
   layout, and nothing quoted from the private repo. If a design needs a change

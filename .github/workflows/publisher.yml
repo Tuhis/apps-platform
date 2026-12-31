@@ -1,18 +1,17 @@
-# Tests the publisher (publisher/) and builds its image.
-#
-# main pushes the image as ghcr.io/tuhis/apps-publisher:<UTC time>. Unlike the
-# VM, nothing here deploys it: the private repo decides which tag runs.
+# Tests the publisher (publisher/), and that its image builds. release.yml pushes
+# the image, and runs all of this before it does.
 #
 # GitHub's own runners, never self-hosted ones: this repo is public, so anyone
 # can open a pull request that changes what runs here.
 #
 # The sealed values in the worker's testdata are read by the tests here too.
 #
-# It should take at most 90 seconds. So nothing waits for anything but the last
-# job, and the slow tests are divided over several runners.
+# It should take at most 90 seconds. So nothing waits for anything, and the slow
+# tests are divided over several runners.
 name: publisher
 
 on:
+  workflow_call:
   workflow_dispatch:
   push:
     branches: [main]
@@ -24,7 +23,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: publisher-${{ github.ref }}
+  # The caller's name too: a release and the push that made it run side by side.
+  group: publisher-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 defaults:
@@ -158,53 +158,11 @@ jobs:
           retention-days: 14
           if-no-files-found: ignore
 
-  # Beside the tests, to save time. What main pushes has no tag, so nobody finds
-  # it, until publisher-publish gives it one.
   publisher-image:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
-    permissions:
-      contents: read
-      packages: write
-    outputs:
-      digest: ${{ steps.build.outputs.digest }}
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - id: build
-        env:
-          MAIN: ${{ github.ref == 'refs/heads/main' }}
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ACTOR: ${{ github.actor }}
-        run: |
-          if [ "$MAIN" != true ]; then
-            docker build .
-            exit
-          fi
-          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker buildx create --use
-          docker buildx build --provenance=false \
-            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
-            --output type=image,name=ghcr.io/tuhis/apps-publisher,push-by-digest=true,name-canonical=true,push=true \
-            --metadata-file "$RUNNER_TEMP/image.json" .
-          jq -r '"digest=" + ."containerimage.digest"' "$RUNNER_TEMP/image.json" | tee -a "$GITHUB_OUTPUT"
-
-  publisher-publish:
-    if: github.ref == 'refs/heads/main'
-    needs: [publisher-test, publisher-browser, publisher-image]
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      packages: write
-    steps:
-      - working-directory: .
-        env:
-          GHCR_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ACTOR: ${{ github.actor }}
-          DIGEST: ${{ needs.publisher-image.outputs.digest }}
-        run: |
-          image=ghcr.io/tuhis/apps-publisher:$(date -u +%Y%m%d%H%M%S)
-          echo "$GHCR_TOKEN" | docker login ghcr.io -u "$ACTOR" --password-stdin
-          docker buildx imagetools create -t "$image" "ghcr.io/tuhis/apps-publisher@$DIGEST"
-          echo "Pushed \`$image\`" >> "$GITHUB_STEP_SUMMARY"
+      - run: docker build .

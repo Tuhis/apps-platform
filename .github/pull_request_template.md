@@ -1,6 +1,8 @@
 <!--
 PRs land by squash merge, so the title becomes the commit subject on main.
-Write it as `area: what changes`, for example `nixos: ...` or `ci: ...`.
+Write it as a Conventional Commit, `type(area): what changes`, for example
+`fix(nixos): ...`. For a change in publisher/, the type decides whether it is
+released: `feat`, `fix` or a `!` is, and anything else waits for the next one.
 Merging to main deploys the VM. This repo is public.
 -->
 

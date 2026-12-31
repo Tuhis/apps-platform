@@ -1,0 +1,13 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "bootstrap-sha": "e85a2faaa6e64d4322597ac07d0643887b811f38",
+  "packages": {
+    "publisher": {
+      "release-type": "go",
+      "component": "publisher",
+      "package-name": "publisher",
+      "tag-separator": "/",
+      "initial-version": "1.0.0"
+    }
+  }
+}

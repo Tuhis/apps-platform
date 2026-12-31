@@ -22,6 +22,9 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/registrar"
 )
 
+// The release, which the image's build sets.
+var version = "dev"
+
 // Loopback: the admin commands have no login.
 const adminListen = "127.0.0.1:9091"
 
@@ -200,7 +203,7 @@ func probe(log *slog.Logger) error {
 	failed := make(chan error, 1)
 	go func() { failed <- publisher.Server(listen, mux).ListenAndServe() }()
 	go p.Run(ctx)
-	log.Info("probing", "url", cfg.URL)
+	log.Info("probing", "version", version, "url", cfg.URL)
 	select {
 	case err := <-failed:
 		return err
@@ -227,7 +230,7 @@ func accessCheck(log *slog.Logger) error {
 	failed := make(chan error, 2)
 	go func() { failed <- s.ListenAndServe() }()
 	go func() { failed <- publisher.Server(status, check.Status(c)).ListenAndServe() }()
-	log.Info("answering", "listen", listen)
+	log.Info("answering", "version", version, "listen", listen)
 	select {
 	case err := <-failed:
 		return err
@@ -256,7 +259,7 @@ func makeAccounts(log *slog.Logger) error {
 	failed := make(chan error, 2)
 	go func() { failed <- s.ListenAndServe() }()
 	go func() { failed <- publisher.Server(status, g.Status()).ListenAndServe() }()
-	log.Info("answering", "listen", listen)
+	log.Info("answering", "version", version, "listen", listen)
 	select {
 	case err := <-failed:
 		return err
@@ -324,7 +327,7 @@ func run(log *slog.Logger) error {
 	go func() { failed <- s.ListenAndServe() }()
 	go func() { failed <- publisher.Server(metrics, p.MetricsHandler()).ListenAndServe() }()
 	go func() { failed <- publisher.Server(adminListen, p.AdminHandler()).ListenAndServe() }()
-	log.Info("serving", "listen", listen)
+	log.Info("serving", "version", version, "listen", listen)
 	select {
 	case err := <-failed:
 		return err
