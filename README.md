@@ -370,7 +370,7 @@ go run ./gallery          # http://127.0.0.1:8090/gallery
 ```
 
 The browser tests open the same pages in Chromium and WebKit. They look for what doesn't fit
-the screen, can't be read or used, or is refused by the content policy. CI keeps pictures of
+the screen, can't be read or used, or is refused by the content policy. CI keeps a picture of
 every page with the run.
 
 Operators have pages of their own there, below `/operator`: every app, people with their roles
