@@ -424,6 +424,14 @@ public, with PKCE (`S256`), no scopes, and `<PUBLIC_URL>/account/done` as its on
 to. **Don't call it `account`**: Keycloak has one of that name. Without the setting there is no such
 page. Make the client before setting it.
 
+`/account/passkeys` lists one's passkeys, and leads to the login to remove one. The registrar gets
+the list, so it needs a second client, named in the publisher's `ACCOUNT_KEYS_CLIENT_ID` and the
+registrar's `KEYCLOAK_KEYS_CLIENT_ID`, and the registrar needs `PUBLIC_URL` too. The client is like
+the first one, but returns to `<PUBLIC_URL>/account/passkeys/list`, and its token is good for one
+thing: looking at one's own account. `account-keys` in `keycloaktest/realm.json` has all of it: the
+role `view-profile` of the client `account` as its only scope, three mappers, no refresh tokens and a
+minute to live. Without these settings the page leads to the login's own list.
+
 The login's pages have the console's look from `login-theme/ioio-vibe`, a theme for Keycloak: a
 stylesheet and texts, no templates. After a change there, count up the `v=` in its
 `theme.properties`, and copy it to the private side. `messages_en.properties` names the shortest
@@ -531,8 +539,9 @@ It is apart from the publisher because of its credential, which has rights over 
 in one group and over no others: a test for each of them is in
 `internal/registrar/login_test.go`.
 
-It takes one order from whoever has its key: `POST /accounts` with a `username` and a
-one-time `password`. The answer's `result` is `made`, with the account's `id`, or `in use`,
+It takes two orders from whoever has its key. `POST /keys` lists somebody's own passkeys, without that
+credential: see [Your account](#your-account). `POST /accounts` takes a `username` and a one-time
+`password`. The answer's `result` is `made`, with the account's `id`, or `in use`,
 `refused` or `failed`, after which nothing was made, or `unknown`: the login's answer was
 lost, so the account may be there. It never tries twice. It makes at most 100 accounts in 24
 hours, by a count that a restart sets back. `names.go` has the names that nobody gets.

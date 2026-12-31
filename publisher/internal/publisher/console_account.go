@@ -20,42 +20,62 @@ const accountCookie = "__Host-account"
 // accountActions are what the login calls the things that one can do there.
 var accountActions = map[string]string{"passkey": "webauthn-register-passwordless", "password": "UPDATE_PASSWORD"}
 
+// removal is the third: it needs a passkey's ID.
+const removal = "removal"
+
 func (p *Publisher) accountPages(needs func(q access.Question, pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error)) {
 	needs(access.OpenApps, "GET /account", func(rw http.ResponseWriter, r *http.Request, u User) error {
 		f, err := p.frame(r.Context(), u, "Your account", "")
 		if err != nil {
 			return err
 		}
-		p.show(rw, http.StatusOK, &console.Account{Frame: f, Keys: p.cfg.Issuer + "/account/account-security/signing-in"})
+		keys := p.loginsList()
+		if p.listsKeys() {
+			keys = "/account/passkeys"
+		}
+		p.show(rw, http.StatusOK, &console.Account{Frame: f, Keys: keys})
 		return nil
 	})
 	for what, action := range accountActions {
 		needs(access.OpenApps, "GET /account/"+what, func(rw http.ResponseWriter, r *http.Request, u User) error {
-			state := rand.Text()
-			// Lax, as it has to come along when the login sends the browser back.
-			setAccount(rw, state+"."+what, 3600)
-			http.Redirect(rw, r, p.accountAt(u, action, state), http.StatusSeeOther)
+			p.leaveFor(rw, r, u, what, action)
 			return nil
 		})
 	}
 	needs(access.OpenApps, "GET /account/done", p.accountDone)
+	if p.listsKeys() {
+		p.keysPages(needs)
+	}
 }
 
-func setAccount(rw http.ResponseWriter, value string, seconds int) {
-	http.SetCookie(rw, &http.Cookie{Name: accountCookie, Value: value, Path: "/", MaxAge: seconds, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
+func (p *Publisher) leaveFor(rw http.ResponseWriter, r *http.Request, u User, what, action string) {
+	state := rand.Text()
+	setAccount(rw, accountCookie, state+"."+what, 3600)
+	http.Redirect(rw, r, p.accountAt(u, action, state), http.StatusSeeOther)
+}
+
+// setAccount sets a cookie that has to come along when the login sends the
+// browser back, so it is Lax.
+func setAccount(rw http.ResponseWriter, name, value string, seconds int) {
+	http.SetCookie(rw, &http.Cookie{Name: name, Value: value, Path: "/", MaxAge: seconds, HttpOnly: true, Secure: true, SameSite: http.SameSiteLaxMode})
 }
 
 // accountAt is the login's address for one action. The login gives a code with
 // its answer, which is of no use here. Nobody can redeem it, as what the
 // challenge is made from is forgotten at once.
 func (p *Publisher) accountAt(u User, action, state string) string {
-	challenge := sha256.Sum256([]byte(rand.Text() + rand.Text()))
-	return p.cfg.Issuer + "/protocol/openid-connect/auth?" + url.Values{
-		"client_id": {p.cfg.AccountClient}, "response_type": {"code"}, "scope": {"openid"},
-		"redirect_uri": {p.cfg.PublicURL + "/account/done"}, "state": {state}, "login_hint": {u.Name},
+	q := p.loginAt(u, p.cfg.AccountClient, "/account/done", state, rand.Text()+rand.Text())
+	q.Set("kc_action", action)
+	return p.cfg.Issuer + "/protocol/openid-connect/auth?" + q.Encode()
+}
+
+func (p *Publisher) loginAt(u User, client, back, state, verifier string) url.Values {
+	challenge := sha256.Sum256([]byte(verifier))
+	return url.Values{
+		"client_id": {client}, "response_type": {"code"}, "scope": {"openid"},
+		"redirect_uri": {p.cfg.PublicURL + back}, "state": {state}, "login_hint": {u.Name},
 		"code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}, "code_challenge_method": {"S256"},
-		"kc_action": {action},
-	}.Encode()
+	}
 }
 
 // accountDone is where the login sends people back to. Only an answer to what
@@ -67,11 +87,11 @@ func (p *Publisher) accountDone(rw http.ResponseWriter, r *http.Request, u User)
 	if c, err := r.Cookie(accountCookie); err == nil {
 		state, what, _ = strings.Cut(c.Value, ".")
 	}
-	if state == "" || q.Get("state") != state || accountActions[what] == "" {
+	if state == "" || q.Get("state") != state || accountActions[what] == "" && what != removal {
 		http.Redirect(rw, r, "/account", http.StatusSeeOther)
 		return nil
 	}
-	page := &console.AccountDone{What: what}
+	page := &console.AccountDone{What: what, Lists: p.listsKeys()}
 	title := "That didn’t work"
 	switch status := q.Get("kc_action_status"); {
 	case q.Has("error"):
@@ -87,7 +107,7 @@ func (p *Publisher) accountDone(rw http.ResponseWriter, r *http.Request, u User)
 	if page.Frame, err = p.frame(r.Context(), u, title, ""); err != nil {
 		return err
 	}
-	setAccount(rw, "", -1)
+	setAccount(rw, accountCookie, "", -1)
 	p.show(rw, http.StatusOK, page)
 	return nil
 }

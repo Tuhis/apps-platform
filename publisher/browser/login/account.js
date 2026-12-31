@@ -100,7 +100,7 @@ async function onlyForThis(page, login, codes) {
 }
 
 test('someone new gets a password, a passkey and another password', async ({ page, context }, info) => {
-  test.setTimeout(120_000);
+  test.setTimeout(180_000);
   const cdp = await context.newCDPSession(page);
   await cdp.send('WebAuthn.enable');
   // Presence is only simulated while a passkey is asked for, as the login also
@@ -195,4 +195,54 @@ test('someone new gets a password, a passkey and another password', async ({ pag
   await expect(page.getByText('don\'t belong together')).toBeVisible();
   await signIn(page, second);
   await inConsole(page);
+
+  // The list, and removing. With a password, also the only passkey can go.
+  const keys = async () => { await account(page); await page.getByRole('link', { name: 'See or remove your passkeys' }).click(); await title(page, 'Your passkeys.'); };
+  const rows = page.locator('.keys li');
+  await keys();
+  await expect(rows).toHaveCount(1);
+  await expect(rows).toContainText('My phone');
+  await expect(page.getByText('also sign in with your password')).toBeVisible();
+  // Loading it again asks the login again.
+  await page.reload();
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('link', { name: 'Remove My phone' }).click();
+  await title(page, 'Remove this passkey?');
+  await expect(page.getByText('“My phone” can\'t sign in')).toBeVisible();
+  await look(page, info, 'removal');
+  await page.getByRole('button', { name: 'Keep it' }).click();
+  await title(page, 'Nothing was changed.');
+  await page.getByRole('link', { name: 'Your passkeys' }).click();
+  await expect(rows).toHaveCount(1);
+  await page.getByRole('link', { name: 'Remove My phone' }).click();
+  await page.getByRole('button', { name: 'Remove it' }).click();
+  await title(page, 'Your passkey is removed.');
+  await page.getByRole('link', { name: 'Your passkeys' }).click();
+  await expect(page.getByText('You have none yet')).toBeVisible();
+
+  // The authenticator still has it, and the login takes it no more.
+  await signOut(page);
+  await touch(true);
+  await page.getByRole('link', { name: 'Sign in with Passkey' }).click();
+  const unknown = page.getByText('doesn\'t know this passkey');
+  await expect(unknown).toBeVisible();
+  // This page offers passkeys again by itself, and the authenticator may have
+  // answered that already.
+  await touch(false);
+  await page.waitForTimeout(1000);
+  await expect(unknown).toBeVisible();
+  await look(page, info, 'removed-passkey');
+
+  // Signed in to the login as somebody else, one gets nobody's list.
+  await page.goto('/');
+  await signIn(page, second);
+  await inConsole(page);
+  await context.clearCookies({ domain: 'localhost', path: '/realms/test/' });
+  await page.goto('/account/passkeys');
+  await title(page, 'Sign in.');
+  await page.locator('#username').fill(process.env.E2E_OTHER);
+  await page.locator('#password').fill(first);
+  await page.getByRole('button', { name: 'Sign in', exact: true }).click();
+  await title(page, 'The login has another account.');
+  await expect(rows).toHaveCount(0);
 });

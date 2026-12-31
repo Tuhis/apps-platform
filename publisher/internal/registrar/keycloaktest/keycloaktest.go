@@ -6,6 +6,8 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -31,6 +33,10 @@ const (
 
 	secret   = "test-registrar-secret"
 	callback = "http://app.invalid/callback"
+
+	// The client for listing one's own passkeys, and where it returns to.
+	KeysClient = "account-keys"
+	KeysReturn = "http://localhost:8199/account/passkeys/list"
 )
 
 // Server is the Keycloak of ../../../compose.test.yaml. All tests share its
@@ -216,13 +222,14 @@ func NewUser(name, password string, groups ...string) map[string]any {
 		"credentials": []any{map[string]any{"type": "password", "value": password, "temporary": true}}}
 }
 
-// Browser signs in like a person, to the client "app".
+// Browser signs in like a person.
 type Browser struct {
 	t    testing.TB
 	http *http.Client
 	page string // the last one
 	// Back is set when the login sent the browser back to the app.
 	Back bool
+	Code string // which came along
 }
 
 // jar sends cookies marked as Secure over plain HTTP too, as browsers do for
@@ -236,8 +243,21 @@ func (j jar) SetCookies(u *url.URL, cookies []*http.Cookie) {
 	j.Jar.SetCookies(u, cookies)
 }
 
-// Open returns a new browser at the login's first page.
+// Open returns a new browser at the login's first page, on the way to the client
+// "app".
 func (s *Server) Open(t testing.TB) *Browser {
+	t.Helper()
+	return s.open(t, "app", callback, nil)
+}
+
+// OpenKeys is the same for the client that lists one's passkeys.
+func (s *Server) OpenKeys(t testing.TB, verifier string) *Browser {
+	t.Helper()
+	challenge := sha256.Sum256([]byte(verifier))
+	return s.open(t, KeysClient, KeysReturn, url.Values{"code_challenge_method": {"S256"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(challenge[:])}})
+}
+
+func (s *Server) open(t testing.TB, client, back string, q url.Values) *Browser {
 	t.Helper()
 	cookies, err := cookiejar.New(nil)
 	if err != nil {
@@ -245,14 +265,20 @@ func (s *Server) Open(t testing.TB) *Browser {
 	}
 	b := &Browser{t: t}
 	b.http = &http.Client{Jar: jar{cookies}, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
-		if strings.HasPrefix(r.URL.String(), callback) {
-			b.Back = r.URL.Query().Get("code") != "" && r.URL.Query().Get("state") == "test-state"
+		if strings.HasPrefix(r.URL.String(), back) {
+			b.Code = r.URL.Query().Get("code")
+			b.Back = b.Code != "" && r.URL.Query().Get("state") == "test-state"
 			return http.ErrUseLastResponse
 		}
 		return nil
 	}}
-	b.read(b.http.Get(s.URL + "/realms/" + Realm + "/protocol/openid-connect/auth?" + url.Values{
-		"client_id": {"app"}, "response_type": {"code"}, "scope": {"openid"}, "redirect_uri": {callback}, "state": {"test-state"}}.Encode()))
+	if q == nil {
+		q = url.Values{}
+	}
+	for name, v := range map[string]string{"client_id": client, "response_type": "code", "scope": "openid", "redirect_uri": back, "state": "test-state"} {
+		q.Set(name, v)
+	}
+	b.read(b.http.Get(s.URL + "/realms/" + Realm + "/protocol/openid-connect/auth?" + q.Encode()))
 	return b
 }
 
