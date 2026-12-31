@@ -253,7 +253,7 @@ it.
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
 | `/assets/<hash>/<file>` | D11 | New. `/console.css` is for the pages of an invite link only: they work without a login, so they load one file, whose address never changes and which names no fonts |
-| `/join/<app>/<secret>`, and `/new` below it; `/joining` | What an invite link opens. For strangers too, so without the menu and without a script | From R3, in the new look since 2026-12-31 |
+| `/join/<app>/<secret>`, and `/new` below it; `/joining` | What an invite link opens. For strangers too, so without the menu, and without a script but on `/joining`, which needs the login | From R3, in the new look since 2026-12-31 |
 | `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means. The app's invite link (R3) is there too | From R2, in the new look since 2026-12-31 |
 
 The menu has two entries, Apps and Your agent, and a third for the operator: at the bottom on a phone, at the top on a
