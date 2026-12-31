@@ -14,6 +14,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -640,5 +641,58 @@ func TestPartOfAnAnswerListsNothing(t *testing.T) {
 	answer = `{"result":{"apps":` + yes + `,"0":` + yes + `}}`
 	if open, err := c.Opening(t.Context(), "anna", []string{"one", "two"}); err == nil || open != nil {
 		t.Error("one is missing", open)
+	}
+}
+
+// A write waits for the database's standby, which now and then takes seconds.
+func TestASlowWriteIsNoFailure(t *testing.T) {
+	t.Parallel()
+	s := accesstest.New(t)
+	c := s.Client(t)
+	app := func() *access.AppAccess {
+		a, err := c.App(t.Context(), "todo")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return a
+	}
+	if err := c.ChangeApp(t.Context(), "todo", app(), 0, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	from := app()
+	s.Fail("slow writes")
+	s.Writes.Store(0)
+	writes := map[string]func() error{
+		"SetRole":     func() error { return c.SetRole(t.Context(), "anna", access.Creator) },
+		"SetOperator": func() error { return c.SetOperator(t.Context(), "olga", true) },
+		"AddViewer":   func() error { return c.AddViewer(t.Context(), "bob") },
+		"ChangeApp": func() error {
+			return c.ChangeApp(t.Context(), "todo", from, 1, []access.Grant{access.Owner("anna")}, nil)
+		},
+	}
+	var all sync.WaitGroup
+	for name, write := range writes {
+		all.Go(func() {
+			if err := write(); err != nil {
+				t.Errorf("%s: %v", name, err)
+			}
+		})
+	}
+	// What others ask meanwhile doesn't wait.
+	start := time.Now()
+	if ok, err := c.May(t.Context(), "carl", access.OpenApps); ok || err != nil || time.Since(start) > accesstest.SlowWrite/2 {
+		t.Error(ok, err, time.Since(start))
+	}
+	all.Wait()
+	if n := s.Writes.Load(); n != int64(len(writes)) {
+		t.Errorf("%d requests for %d writes", n, len(writes))
+	}
+	if now, err := c.Standing(t.Context()); err != nil {
+		t.Error(err)
+	} else if now.Roles["anna"] != access.Creator || now.Roles["bob"] != access.Viewer || !now.Operators["olga"] {
+		t.Error(now)
+	}
+	if apps, this, err := c.MayOpen(t.Context(), "anna", "todo"); !apps || !this || err != nil {
+		t.Error(apps, this, err)
 	}
 }

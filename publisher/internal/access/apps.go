@@ -120,21 +120,7 @@ func (c *Client) ChangeApp(ctx context.Context, app string, from *AppAccess, to 
 	for _, g := range remove {
 		deletes = append(deletes, tuple{g.user, g.relation, object})
 	}
-	at, err := c.find(ctx)
-	if err != nil {
-		return err
-	}
-	// By default, removing what isn't there is an error, and so is adding what is.
-	body := map[string]any{"authorization_model_id": at.model, "writes": map[string]any{"tuple_keys": writes}}
-	if deletes != nil {
-		body["deletes"] = map[string]any{"tuple_keys": deletes}
-	}
-	err = c.once(ctx, http.MethodPost, "/stores/"+at.store+"/write", body, nil)
-	var s *status
-	if errors.As(err, &s) && (s.code == http.StatusConflict || strings.Contains(s.text, "write_failed_due_to_invalid_input")) {
-		return ErrChanged
-	}
-	return err
+	return c.write(ctx, writes, deletes, true)
 }
 
 // ErrChanged is for something else having been written meanwhile.

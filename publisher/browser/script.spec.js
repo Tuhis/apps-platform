@@ -133,6 +133,85 @@ test.describe('in Helsinki', () => {
   });
 });
 
+// slow makes the page's forms take so long, and tells what happens to a button
+// before the next page: the class is noted where that page can read it.
+const slow = (page, of, takes) => page.evaluate(([of, takes]) => {
+  sessionStorage.removeItem('changed');
+  for (const f of document.querySelectorAll('form')) f.action = `/gallery/slow?of=${of}&takes=${takes}`;
+  new MutationObserver(() => sessionStorage.setItem('changed', 'yes')).observe(document.querySelector('main'), { subtree: true, childList: true, characterData: true, attributes: true });
+}, [of, takes]);
+// Without waiting for the next page.
+const press = (page, name) => page.getByRole('button', { name }).click({ noWaitAfter: true });
+
+test('a form that is answered quickly changes nothing on the page', async ({ page }, info) => {
+  await page.goto('/gallery/script');
+  await slow(page, mine(info), '200ms');
+  await press(page, 'Save it');
+  await expect(page.getByText('sent main, 1')).toBeVisible();
+  expect(await page.evaluate(() => sessionStorage.getItem('changed'))).toBe(null);
+});
+
+// What the page looks like while the browser waits for the answer. It is one
+// script in the page, as Playwright itself would wait for the next page.
+// "then" is what one does after that: press again, or stop it.
+const during = (page, name, then) => page.evaluate(async ([name, then]) => {
+  const look = () => {
+    const b = document.querySelector('button.sending');
+    return b && { name: b.textContent, animation: getComputedStyle(b, '::after').animationName, said: document.querySelector('main > [role=status]').textContent };
+  };
+  const boxes = () => JSON.stringify([...document.querySelectorAll('main button, main .card')].map((e) => { const r = e.getBoundingClientRect(); return [r.x, r.y, r.width, r.height]; }));
+  const button = [...document.querySelectorAll('button')].find((b) => b.textContent === name);
+  const before = boxes();
+  button.click();
+  const first = look();
+  await new Promise((done) => { setTimeout(done, 1500); });
+  const seen = { first, later: look(), moved: boxes() !== before };
+  if (then === 'press') button.click();
+  if (then === 'stop') {
+    stop();
+    document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    seen.stopped = look();
+  }
+  return seen;
+}, [name, then]);
+
+for (const [name, sent] of [['Save it', 'main'], ['Remove', 'small']]) {
+  test(`a form that takes long says so in its button, where nothing moves: ${name}`, async ({ page }, info) => {
+    await page.goto('/gallery/script');
+    await slow(page, mine(info), '4s');
+    expect(await during(page, name, 'press')).toEqual({ first: null, later: { name, animation: 'turn', said: 'Still working on it' }, moved: false });
+    await expect(page.getByText(`sent ${sent}, 1`)).toBeVisible(); // pressing again didn't send it twice
+  });
+}
+
+test('the answer to a form isn’t dropped when something else changes meanwhile', async ({ page, request }, info) => {
+  const of = mine(info);
+  await set(request, of, 'a');
+  await page.goto(`/gallery/script?of=${of}&busy`);
+  await slow(page, of, '7s');
+  await press(page, 'Save it');
+  await set(request, of, 'b'); // asked for every 5 seconds
+  await expect(page.getByText('sent main, 1')).toBeVisible({ timeout: 12_000 });
+});
+
+test('a form that one has stopped can be sent again', async ({ page }, info) => {
+  await page.goto('/gallery/script');
+  await slow(page, mine(info), '4s');
+  expect(await during(page, 'Save it', 'stop')).toMatchObject({ later: { name: 'Save it' }, stopped: null });
+  await expect(page.locator('main > [role=status]')).toHaveText('');
+  await press(page, 'Save it');
+  await expect(page.getByText('sent main, 2')).toBeVisible();
+});
+
+test.describe('with less motion', () => {
+  test.use({ contextOptions: { reducedMotion: 'reduce' } });
+  test('nothing turns', async ({ page }, info) => {
+    await page.goto('/gallery/script');
+    await slow(page, mine(info), '4s');
+    expect(await during(page, 'Save it')).toMatchObject({ later: { animation: 'breathe' } });
+  });
+});
+
 test('copying', async ({ page }) => {
   await page.addInitScript(() => {
     Object.defineProperty(navigator, 'clipboard', { value: { writeText: async (t) => { if (window.refuse) throw new Error('no'); window.copied = t; } } });

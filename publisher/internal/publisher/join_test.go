@@ -1055,7 +1055,13 @@ func TestThePagesOfALinkLoadOnlyWhatIsThere(t *testing.T) {
 	check(e.browse(as{}, "GET", link+"/new", nil, nil))
 	check(e.register(link, e.form(link), "x"))
 	check(e.browse(as{}, "GET", link+"x", nil, nil))
-	check(e.joining(dave, "GET", link))
+	// This one needs the login, so it can load the script as well.
+	status, text := e.joining(dave, "GET", link)
+	ours := `<script type="module" src="` + console.Asset("console.js") + `"></script>`
+	if strings.Count(text, ours) != 1 {
+		t.Error("the page of someone who has an account doesn't load the script")
+	}
+	check(status, strings.Replace(text, ours, "", 1))
 	check(e.joining(dave, "POST", link))
 	check(e.register(link, e.form(link), "zoe"))
 	status, styles := e.browse(as{}, "GET", console.JoinStyles, nil, nil)

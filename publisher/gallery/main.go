@@ -12,6 +12,8 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
+	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 	"github.com/Tuhis/apps-platform/publisher/internal/console/sample"
@@ -56,6 +58,20 @@ func handler() http.Handler {
 			return
 		}
 		fmt.Fprint(rw, stateOf(r))
+	})
+	// The script's page sends its forms here. An answer takes as long as a test
+	// says, and tells what was sent and how often.
+	var sent sync.Map
+	mux.HandleFunc("POST /gallery/slow", func(rw http.ResponseWriter, r *http.Request) {
+		of := r.URL.Query().Get("of")
+		n, _ := sent.LoadOrStore(of, new(atomic.Int64))
+		times := n.(*atomic.Int64).Add(1)
+		takes, _ := time.ParseDuration(r.URL.Query().Get("takes"))
+		select {
+		case <-r.Context().Done():
+		case <-time.After(min(takes, time.Minute)):
+		}
+		fmt.Fprintf(rw, "sent %s, %d", r.FormValue("change"), times)
 	})
 	mux.HandleFunc("POST /gallery/state", func(_ http.ResponseWriter, r *http.Request) {
 		states.Store(r.URL.Query().Get("of"), r.URL.Query().Get("is"))

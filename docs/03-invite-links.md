@@ -216,7 +216,9 @@ a name, and then went back to where it had started.
 
 - **An app's page**: make a link, see it, end it, replace it. Beside each guest: whether they
   came through a link, and when. R4's console has a place for it.
-- **The page with a one-time password** loads no script, as those for secrets.
+- **The page with a one-time password** loads no script, as those for secrets. *Added
+  2026-12-31:* of the link's pages only `/joining` loads the console's, to show that joining
+  takes a moment. It needs the login, and has nothing secret.
 - **`invite_link`**, a new tool, makes an app's link or returns the one there is. It says that
   whoever has it can join, how many more can, and that it works until it is ended. It can also
   end it. Removing a person with **`restrict_app`** ends it too (D7), making the app
