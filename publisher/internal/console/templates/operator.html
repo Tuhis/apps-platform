@@ -55,6 +55,9 @@
 </div>
 {{template "bottom" .}}{{end}}
 
+{{define "operator-run"}}<section class="section"><h2>{{.Heading}}</h2><div class="card"><p>Started {{if .By}}by {{template "name" .By}}{{else}}with the command{{end}}, {{template "time" .Started}}.{{if not .Ended.IsZero}} Ended {{template "time" .Ended}}.{{end}}{{if .UnderWay}} It goes on when you leave. Load the page again to see how far it is.{{end}}</p>
+{{if .Apps}}<ul class="entries">{{range .Apps}}<li>{{template "icon" .Name}}<div><b>{{template "name" .Name}}</b><small>{{template "state" .State}}</small>{{with .Why}}<small><bdi>{{.}}</bdi></small>{{end}}{{if .Lost}}<small>{{if eq .Lost 1}}One secret is lost{{else}}{{.Lost}} secrets are lost{{end}}. Its author has to set {{if eq .Lost 1}}it{{else}}them{{end}} again.</small>{{end}}</div></li>{{end}}</ul>{{else}}<p>{{or .None "There was no app to bring back."}}</p>{{end}}</div></section>{{end}}
+
 {{define "operator-repairs"}}{{template "operator-top" .}}
 {{template "say" .Say}}
 {{if .Differences}}<section class="card" aria-label="Differences"><ul class="entries">{{range .Differences}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>{{.Text}}</small></div><a class="link" href="/operator/apps/{{.App}}" aria-label="Manage {{.App}}">Manage</a></li>{{end}}</ul></section>{{end}}
@@ -62,12 +65,30 @@
 <ul class="entries">{{range .Access}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>{{.Whom}}{{with .Who}} {{template "name" .Shown}}{{end}}</small>{{with .Who}}<small class="mono">{{template "name" .ID}}</small>{{end}}</div><span class="links"><a class="link" href="{{.Give}}" aria-label="Let in: {{.Whom}}{{with .Who}} {{.Shown}}{{end}}, {{.App}}">Let in</a>{{if .Drop}}<a class="link" href="{{.Drop}}" aria-label="Take out: {{.Whom}}{{with .Who}} {{.Shown}}{{end}}, {{.App}}">Take out</a>{{end}}</span></li>{{end}}</ul></div></section>{{end}}
 {{if .People}}<section class="section"><h2>Roles and operators</h2><div class="card"><p>What OpenFGA has counts. If it is wrong, set the right one.</p>
 <ul class="entries">{{range .People}}<li>{{template "face" .Who}}<div>{{template "operator-who" .Who}}<small>{{.Text}}</small></div><a class="link" href="/operator/people/{{.Who.ID}}" aria-label="Manage {{.Who.Shown}}">Manage</a></li>{{end}}</ul></div></section>{{end}}
-{{with .Run}}<section class="section"><h2>{{.Heading}}</h2><div class="card"><p>Started {{if .By}}by {{template "name" .By}}{{else}}with the command{{end}}, {{template "time" .Started}}.{{if not .Ended.IsZero}} Ended {{template "time" .Ended}}.{{end}}{{if .UnderWay}} It goes on when you leave. Load the page again to see how far it is.{{end}}</p>
-{{if .Apps}}<ul class="entries">{{range .Apps}}<li>{{template "icon" .Name}}<div><b>{{template "name" .Name}}</b><small>{{template "state" .State}}</small>{{with .Why}}<small><bdi>{{.}}</bdi></small>{{end}}{{if .Lost}}<small>{{if eq .Lost 1}}One secret is lost{{else}}{{.Lost}} secrets are lost{{end}}. Its author has to set {{if eq .Lost 1}}it{{else}}them{{end}} again.</small>{{end}}</div></li>{{end}}</ul>{{else}}<p>There was no app to bring back.</p>{{end}}</div></section>{{end}}
+{{with .Run}}{{template "operator-run" .}}{{end}}
 {{if not (and .Run .Run.UnderWay)}}<section class="section"><h2>Bring back what is lost</h2><div class="card"><p>If the app server has lost its disk, this deploys every app that is missing there from its kept source. The data and secrets don’t come back with it.</p><a class="button quiet" href="/operator/repairs/rebuild">Rebuild all apps</a></div></section>{{end}}
 <section class="section"><h2>Who gets into apps</h2><div class="card"><ul class="rows">
 <li><span>Ask about everyone and every app<small>What the access check would answer now</small></span><a class="link" href="/operator/repairs/ask">Ask</a></li>
 <li><span>Apps from before their authors could choose<small>Make those invite-only that nobody has set</small></span><a class="link" href="/operator/repairs/close" aria-label="See apps from before their authors could choose">See</a></li></ul></div></section>
+<section class="section"><h2>Apps’ secrets</h2><div class="card"><ul class="rows">
+<li><span>The key that they are sealed for<small>Take over what only the app server has, and replace the key</small></span><a class="link" href="/operator/repairs/key" aria-label="See the key that apps’ secrets are sealed for">See</a></li></ul></div></section>
+{{template "bottom" .}}{{end}}
+
+{{define "operator-blocks"}}<ul class="entries">{{range .}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small><bdi>{{.Text}}</bdi></small></div>{{if .Known}}<a class="link" href="/operator/apps/{{.App}}" aria-label="Manage {{.App}}">Manage</a>{{end}}</li>{{end}}</ul>{{end}}
+
+{{define "operator-keys"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .Keys}}<section class="section"><h2>Keys</h2><div class="card"><ul class="entries">{{range .Keys}}<li><div><b>{{.Name}}</b><small class="mono">{{.ID}}</small>{{range .Text}}<small>{{.}}</small>{{end}}</div>{{if .Link}}<a class="link" href="{{.Link}}" aria-label="{{.Do}}: {{.ID}}">{{.Do}}</a>{{end}}</li>{{end}}</ul></div></section>{{end}}
+{{if .Unlike}}<section class="section"><h2>Not the same on the app server</h2><div class="card">{{template "operator-blocks" .Unlike}}</div></section>{{end}}
+{{with .Run}}{{template "operator-run" .}}{{end}}
+{{if .Steps}}<section class="section"><h2>What you can do</h2><div class="card"><ul class="rows">{{range .Steps}}
+<li><span>{{.Text}}<small>{{.Now}}</small></span><a class="link" href="{{.Link}}" aria-label="{{.Do}}: {{.Text}}">{{.Do}}</a></li>{{end}}</ul></div></section>{{end}}
+{{template "bottom" .}}{{end}}
+
+{{define "operator-cant"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .Apps}}<section class="card" aria-label="Apps in the way">{{template "operator-blocks" .Apps}}</section>{{end}}
+<p class="cancel"><a class="link" href="{{.Back}}">Back</a></p>
 {{template "bottom" .}}{{end}}
 
 {{define "operator-sharing"}}{{template "operator-top" .}}

@@ -1,6 +1,7 @@
 package publisher
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -35,10 +36,13 @@ func counted(n int, one, more string) string {
 func phrase(text string) console.Phrase { return console.Phrase{Text: text} }
 
 // shortName is for a name that the app server made up.
-func shortName(s string) string {
+func shortName(s string) string { return short(s, 60) }
+
+// short is one line of at most n letters and a sign that more was cut.
+func short(s string, n int) string {
 	s = strings.Join(strings.Fields(clean(s)), " ")
-	if r := []rune(s); len(r) > 60 {
-		return string(r[:60]) + "…"
+	if r := []rune(s); len(r) > n {
+		return string(r[:n]) + "…"
 	}
 	return s
 }
@@ -509,14 +513,17 @@ func (p *Publisher) operatorRepairs(rw http.ResponseWriter, r *http.Request, u U
 	return nil
 }
 
+// startedBy is empty for a command.
+func startedBy(u User) string {
+	if u.ID == operator.ID {
+		return ""
+	}
+	return cmp.Or(u.Name, u.ID)
+}
+
 func rebuildPage(s *rebuildState) *console.OperatorRebuild {
 	page := &console.OperatorRebuild{Heading: "The last rebuild", Started: s.started, Ended: s.ended, UnderWay: s.underWay}
-	if s.by.ID != operator.ID {
-		page.By = s.by.Name
-		if page.By == "" {
-			page.By = s.by.ID
-		}
-	}
+	page.By = startedBy(s.by)
 	cut := !s.underWay && s.ended.IsZero()
 	switch {
 	case s.underWay:
