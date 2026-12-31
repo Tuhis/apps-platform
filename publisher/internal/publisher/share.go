@@ -296,15 +296,17 @@ const sharingChanged = "Who can open it is changed."
 
 // notInForce says so on a page, or is empty.
 func (s *Shared) notInForce() string {
+	var all []string
 	switch {
 	case s.Unknown:
-		return "Whether the last change is in force can’t be told right now."
+		all = append(all, "Whether the last change is in force can’t be told right now.")
 	case !s.InForce:
-		return "The last change is saved, but not in force yet. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds."
-	case s.Left != nil:
-		return "Not let in until the operator has looked at it: " + strings.Join(s.Left, ", ") + "."
+		all = append(all, "The last change is saved, but not in force yet. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds.")
 	}
-	return ""
+	if s.Left != nil {
+		all = append(all, "Not let in until the operator has looked at it: "+strings.Join(s.Left, ", ")+".")
+	}
+	return strings.Join(all, " ")
 }
 
 // sharingForms are what the author and an operator choose from.

@@ -167,9 +167,9 @@ it has an app's owner or limits wrong, the publisher tells it again.
 
 The leader keeps what it hears for 30 days, a point for each app and ten minutes
 (`history.go`). The console shows it to the app's creator beside the limits, in
-SVG charts that the publisher draws (`charts.go`). The pages have no scripts and
-no inline styles, and their content policy allows neither. The new console has one
-script: see below.
+SVG charts that the publisher draws (`charts.go`). The pages have no inline
+styles, and their content policy allows none. The console has one script:
+[see below](#the-console).
 
 What the operator wants to know (a first sign-in, a published app and its
 deletion, the first limit someone reaches in 24 hours, an app that hits its own
@@ -218,7 +218,7 @@ The operator's commands run in the publisher's container:
 
 /publisher admin users           # name, ID, role, first visit, apps, whether an operator
 /publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
-/publisher admin operator <who> on    # may use the operator's pages in the new console. Or off
+/publisher admin operator <who> on    # may use the operator's pages in the console. Or off
 /publisher admin access-init     # loads the model into OpenFGA; can be repeated
 
 /publisher admin access <app>             # who can open it, and whether that is in force

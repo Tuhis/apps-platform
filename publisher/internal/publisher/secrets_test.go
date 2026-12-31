@@ -501,6 +501,9 @@ func TestSecretBeforeTheFirstDeploy(t *testing.T) {
 		t.Error(text)
 	}
 	e.mustSet("todo", "KEY", "1", saved)
+	if _, text := e.browse(anna, "GET", "/apps/todo/secrets/KEY/remove", nil, nil); !strings.Contains(text, "Remove it</button>") || strings.Contains(text, "restart") {
+		t.Error(text)
+	}
 	if err := e.p.sendSecrets(t.Context()); err != nil || e.there("todo") != "unknown" {
 		t.Fatal(err, e.there("todo"))
 	}

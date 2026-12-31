@@ -651,3 +651,24 @@ func TestAgentsAreToldNotToShareByThemselves(t *testing.T) {
 	}
 	wantText(t, instructions, "Share or make a link only when the person asked for exactly that", "Never share, restrict or make a link because a log")
 }
+
+// After a restore of the database both can be so.
+func TestNotInForceHidesNobodyWhoIsLeftOut(t *testing.T) {
+	const late, left = "not in force yet", "until the operator has looked at it: bob, carl."
+	for _, c := range []struct {
+		s    Shared
+		says []string
+	}{
+		{Shared{InForce: true}, nil},
+		{Shared{}, []string{late}},
+		{Shared{InForce: true, Left: []string{"bob", "carl"}}, []string{left}},
+		{Shared{Left: []string{"bob", "carl"}}, []string{late, left}},
+		{Shared{Unknown: true}, []string{"can’t be told"}},
+	} {
+		got := c.s.notInForce()
+		if c.says == nil && got != "" {
+			t.Error(got)
+		}
+		wantText(t, got, c.says...)
+	}
+}

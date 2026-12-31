@@ -9,6 +9,7 @@ func init() {
 	add("secret-new", &console.Secret{Frame: f, App: app, Name: name, New: true})
 	add("secret-replace", &console.Secret{Frame: f, App: app, Name: name, Set: true})
 	add("secret-remove", &console.SecretRemove{Frame: f, App: app, Name: name})
+	add("secret-remove-new", &console.SecretRemove{Frame: f, App: app, Name: name, New: true})
 
 	add("secret-saved", &console.SecretNow{Frame: f, App: app, Name: name, Known: true, Set: true, Open: address})
 	add("secret-saved-waiting", &console.SecretNow{Frame: f, App: app, Name: name, Known: true, Set: true, Waiting: true, Open: address})
