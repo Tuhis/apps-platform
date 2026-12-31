@@ -7,7 +7,7 @@
   ...
 }:
 let
-  inherit (import ../packages.nix { inherit pkgs; }) worker builderImage;
+  inherit (import ../packages.nix { inherit pkgs; }) worker builderImage toolchain;
   cfg = config.apps.worker;
   inherit (config.virtualisation.docker.daemon.settings.runtimes) runsc;
 
@@ -84,6 +84,11 @@ let
     Cgroups = "/sys/fs/cgroup";
     RuntimeVersion = runsc.path;
     BuilderImage = "apps-builder:${builderImage.imageTag}";
+    Toolchain = {
+      inherit (toolchain) name;
+      source = "${toolchain.source}";
+      refresh = "168h"; # for updates of the image that has this name
+    };
 
     FirstPort = 20001;
     LastPort = 20200;

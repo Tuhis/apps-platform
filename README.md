@@ -46,7 +46,11 @@ What keeps an app contained, from the inside out:
 4. A network policy outside the VM, which holds even if someone gets root in it.
 
 Builds run code nobody has read too, so BuildKit runs inside the same kind of
-gVisor container, a new one for each build (`internal/worker/build.go`).
+gVisor container, a new one for each build (`internal/worker/build.go`). Builds keep
+nothing for each other. What they find ready is the plugin's Go image with its libraries
+compiled, which the worker itself prepares in such a container, after an update of it or
+of the builder and once a week (`internal/worker/toolchain.go`,
+[`docs/17`](docs/17-faster-builds.md)).
 
 ## The worker
 

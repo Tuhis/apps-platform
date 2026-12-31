@@ -154,9 +154,10 @@ func (d *docker) removeNetwork(ctx context.Context, name string) error {
 }
 
 type imageInfo struct {
-	ID     string `json:"Id"`
-	Size   int64
-	Config struct {
+	ID      string `json:"Id"`
+	Size    int64
+	Created time.Time
+	Config  struct {
 		Env     []string
 		Volumes map[string]struct{}
 	}
@@ -175,21 +176,45 @@ func (d *docker) tag(ctx context.Context, id, repo, tag string) error {
 	return d.call(ctx, "POST", "/images/"+id+"/tag?"+q.Encode(), nil, nil)
 }
 
+// addLayer makes an image of base and the files in the archive, and returns its
+// ID. It has no name yet. No program runs for it.
+func (d *docker) addLayer(ctx context.Context, base, container string, files io.Reader) (string, error) {
+	if err := d.call(ctx, "POST", "/containers/create?name="+container, m{"Image": base}, nil); err != nil {
+		return "", err
+	}
+	defer d.remove(context.WithoutCancel(ctx), container)
+	res, err := d.do(ctx, "PUT", "/containers/"+container+"/archive?path=/", files, "application/x-tar")
+	if err != nil {
+		return "", err
+	}
+	res.Body.Close()
+	var made struct {
+		ID string `json:"Id"`
+	}
+	err = d.call(ctx, "POST", "/commit?container="+container, m{}, &made)
+	return made.ID, err
+}
+
 func (d *docker) removeImage(ctx context.Context, ref string) error {
 	return ignore(d.call(ctx, "DELETE", "/images/"+ref, nil, nil), 404)
 }
 
 // apps/<name>:<version> of every image that has such a name.
 func (d *docker) appImages(ctx context.Context) ([]string, error) {
+	return d.tags(ctx, "apps/*", "apps/")
+}
+
+// tags returns the names of images that match a pattern and begin with prefix.
+func (d *docker) tags(ctx context.Context, pattern, prefix string) ([]string, error) {
 	var images []struct{ RepoTags []string }
-	q := url.Values{"filters": {`{"reference":["apps/*"]}`}}
+	q := url.Values{"filters": {`{"reference":["` + pattern + `"]}`}}
 	if err := d.call(ctx, "GET", "/images/json?"+q.Encode(), nil, &images); err != nil {
 		return nil, err
 	}
 	var tags []string
 	for _, i := range images {
 		for _, t := range i.RepoTags {
-			if strings.HasPrefix(t, "apps/") {
+			if strings.HasPrefix(t, prefix) {
 				tags = append(tags, t)
 			}
 		}

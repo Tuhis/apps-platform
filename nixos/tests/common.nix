@@ -124,6 +124,8 @@ in
       BuildDisk = 512 * 1024 * 1024;
       BuildMemory = 1024 * 1024 * 1024;
       SystemMemory = 1024 * 1024 * 1024;
+      # It would come from the internet. worker-toolchain has a stand-in.
+      Toolchain = lib.mkDefault { };
       # So low that any runner's disk is faster.
       AppSpeed = {
         ReadBytes = 20 * 1024 * 1024;

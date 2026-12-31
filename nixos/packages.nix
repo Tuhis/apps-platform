@@ -70,6 +70,11 @@ let
 
   # Runs one build (internal/worker/build.go): the source as .tar.gz on stdin,
   # the image on stdout, the log on stderr. /work is disk-backed and limited.
+  #
+  # `prepare <name>` makes what builds start from (internal/worker/toolchain.go,
+  # docs/17): it builds the source, and writes /ready to stdout as a tar. That has
+  # the image, which `FROM <name>` then means, and BuildKit's state with the image
+  # unpacked. `check` tries /ready with a build that has no output.
   buildScript = pkgs.writeTextFile {
     name = "apps-build";
     executable = true;
@@ -78,6 +83,10 @@ let
       #!/bin/sh
       set -eu
       export HOME=/tmp TMPDIR=/work/tmp
+      state=/work/buildkit
+      snapshots=runc-overlayfs/snapshots/snapshots
+      blobs=runc-overlayfs/content/blobs/sha256
+      addr=unix:///run/buildkit/buildkitd.sock
       mkdir -p /work/src /work/tmp /run/buildkit
       if ! tar -xzf - -C /work/src; then
         echo "The upload is not a complete .tar.gz archive." >&2
@@ -88,29 +97,104 @@ let
         exit 1
       fi
 
-      addr=unix:///run/buildkit/buildkitd.sock
       # Steps share this container's network, which the VM's firewall treats
       # like any app's. crun is what the tests cover. runc 1.4 failed under
       # gVisor 20260406, and works under 20261207. --oci-worker=true, because by
       # default BuildKit looks for runc and gives up without it.
-      buildkitd --config /etc/buildkitd.toml --addr "$addr" --root /work/buildkit \
-        --containerd-worker=false --oci-worker=true --oci-worker-binary=${lib.getExe pkgs.crun} --oci-worker-snapshotter=overlayfs --oci-worker-net=host \
-        >/work/buildkitd.log 2>&1 &
-      i=0
-      until buildctl --addr "$addr" debug workers >/dev/null 2>&1; do
-        i=$((i + 1))
-        if [ $i -gt 100 ] || ! kill -0 $! 2>/dev/null; then
-          echo "The builder did not start:" >&2
-          tail -20 /work/buildkitd.log >&2
-          exit 1
+      start() {
+        buildkitd --config /etc/buildkitd.toml --addr "$addr" --root "$state" \
+          --containerd-worker=false --oci-worker=true --oci-worker-binary=${lib.getExe pkgs.crun} --oci-worker-snapshotter=overlayfs --oci-worker-net=host \
+          >/work/buildkitd.log 2>&1 &
+        daemon=$!
+        i=0
+        until buildctl --addr "$addr" debug workers >/dev/null 2>&1; do
+          i=$((i + 1))
+          if [ $i -gt 100 ] || ! kill -0 $daemon 2>/dev/null; then
+            echo "The builder did not start:" >&2
+            tail -20 /work/buildkitd.log >&2
+            return 1
+          fi
+          sleep 0.3
+        done
+      }
+      stop() {
+        kill $daemon 2>/dev/null || true
+        wait $daemon || true
+      }
+      # The directory of the source, then buildctl's other arguments.
+      build() {
+        dir=$1
+        shift
+        buildctl --addr "$addr" build --progress=plain --frontend dockerfile.v0 \
+          --local context="$dir" --local dockerfile="$dir" "$@"
+      }
+      # Where the prepared image is.
+      prepared() {
+        echo "--oci-layout toolchain=$1/layout --opt context:$(cat "$1/name")=oci-layout://toolchain@$(cat "$1/digest")"
+      }
+
+      # The large layers are only mounted, and read-only. Unpacking them is what
+      # takes long. BuildKit writes to the rest, so each build has a copy.
+      unprepare() {
+        for n in $(ls /ready/layers); do
+          umount "$state/$snapshots/$n/fs" 2>/dev/null || true
+        done
+        rm -rf "$state"
+      }
+      seed() {
+        cp -a /ready/state "$state" || return 1
+        for n in $(ls /ready/layers); do
+          mkdir -p "$state/$snapshots/$n/fs" &&
+            mount --bind "/ready/layers/$n" "$state/$snapshots/$n/fs" &&
+            mount -o remount,bind,ro "$state/$snapshots/$n/fs" || return 1
+        done
+      }
+
+      if [ "''${1:-}" = prepare ]; then
+        out=/work/ready
+        mkdir -p $out/layers $out/blobs /work/use
+        start
+        build /work/src --output type=oci,tar=false,dest=$out/layout >&2
+        stop
+        # From an empty state, or it would keep the steps that made the image.
+        rm -rf "$state"
+        printf %s "$2" > $out/name
+        grep -o 'sha256:[0-9a-f]*' $out/layout/index.json | head -n 1 > $out/digest
+        printf 'FROM %s\nCOPY Dockerfile /\n' "$2" > /work/use/Dockerfile
+        start
+        build /work/use $(prepared $out) >&2
+        stop
+        for d in "$state/$snapshots"/*/fs; do
+          [ "$(du -sm "$d" | cut -f1)" -gt 5 ] || continue
+          mv "$d" "$out/layers/$(basename "$(dirname "$d")")"
+        done
+        # Both name what they hold by its hash, so once is enough.
+        for f in "$state/$blobs"/* $out/layout/blobs/sha256/*; do
+          mv "$f" $out/blobs/
+          ln -s "/ready/blobs/$(basename "$f")" "$f"
+        done
+        mv "$state" $out/state
+        exec tar -cf - -C /work ready
+      fi
+
+      from=
+      if [ -d /ready ]; then
+        if seed && start; then
+          from=$(prepared /ready)
+        else
+          echo "Building without what was prepared." >&2
+          [ "''${1:-}" != check ] || exit 1
+          unprepare
         fi
-        sleep 0.3
-      done
+      fi
+      [ -n "$from" ] || start
+      if [ "''${1:-}" = check ]; then
+        build /work/src $from >&2
+        exit
+      fi
       # No name: the worker refuses an image that has one (imagetar.go).
       # Uncompressed, so that the size it counts is the size on disk.
-      exec buildctl --addr "$addr" build --progress=plain --frontend dockerfile.v0 \
-        --local context=/work/src --local dockerfile=/work/src \
-        --output type=docker,compression=uncompressed,force-compression=true
+      build /work/src $from --output type=docker,compression=uncompressed,force-compression=true
     '';
   };
 
@@ -134,12 +218,36 @@ let
     extraCommands = "mkdir -p tmp run work";
     config.Entrypoint = [ "/bin/apps-build" ];
   };
+
+  # The base image of the plugin's Go template, with what the template needs
+  # downloaded and compiled. The template says which versions.
+  toolchain = rec {
+    template = ../plugin/templates/go;
+    name = lib.head (
+      builtins.match ".*\nFROM ([^ \n]+) AS build\n.*" (
+        "\n" + builtins.readFile (template + "/Dockerfile")
+      )
+    );
+    source = pkgs.runCommand "apps-toolchain.tar.gz" { } ''
+      mkdir a
+      cp -r ${template}/{go.mod,go.sum,main.go,public} a/
+      cp ${pkgs.writeText "Dockerfile" ''
+        FROM ${name}
+        # The archives aren't needed once they are unpacked.
+        RUN --mount=type=bind,target=/template,rw cd /template \
+          && CGO_ENABLED=0 go build -mod=mod -ldflags="-s -w" -o /dev/null . \
+          && find /go/pkg/mod/cache/download -name '*.zip' -delete
+      ''} a/Dockerfile
+      tar czf $out --owner=0 --group=0 --mtime=@0 --sort=name -C a .
+    '';
+  };
 in
 {
   inherit
     worker
     publisher
     builderImage
+    toolchain
     runscOutput
     ;
 }

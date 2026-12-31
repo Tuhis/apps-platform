@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Notes</title>
+<style>
+  body { font: 1.1rem system-ui; max-width: 40rem; margin: 3rem auto; padding: 0 1rem }
+  .mine { font-weight: bold }
+</style>
+<h1>Notes</h1>
+<form><input name="text" maxlength="500" aria-label="Note" required> <button>Add</button></form>
+<ul></ul>
+<script type="module">
+  // A 401 means that the login has ended. Loading the page logs in again.
+  async function api(options) {
+    const res = await fetch('/api/notes', options)
+    if (res.status === 401) location.reload()
+    if (!res.ok) throw new Error((await res.json()).error)
+    return res.json()
+  }
+  async function show() {
+    const items = (await api()).map(note => {
+      const li = document.createElement('li')
+      li.textContent = `${note.user}: ${note.text}`
+      li.className = note.mine ? 'mine' : ''
+      return li
+    })
+    document.querySelector('ul').replaceChildren(...items)
+  }
+  document.querySelector('form').addEventListener('submit', async event => {
+    event.preventDefault()
+    const form = event.target
+    await api({
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: form.text.value }),
+    })
+    form.reset()
+    await show()
+  })
+  await show()
+</script>
+</html>

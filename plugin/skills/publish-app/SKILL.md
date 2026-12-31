@@ -29,8 +29,9 @@ change it there:
 | `static` | Pages without a server: games, calculators, anything that needs no shared data |
 | `node` | An app with data that its users share. Express and SQLite |
 | `python` | The same with Flask |
+| `go` | The same in Go. By far the fastest to deploy: seconds instead of about a minute |
 
-The `node` and `python` templates show how to read who is calling, and how to
+The `node`, `python` and `go` templates show how to read who is calling, and how to
 keep data in `/data`. Replace their notes example, don't build beside it, but keep
 its `users` table: the ID in `X-Apps-User-Id` never changes, so everything a person
 makes is stored under it. Their name can change, and is only known while they visit.
@@ -41,8 +42,14 @@ Show people by their first and last name, from `X-Apps-First-Name` and
 People choose their full name and two can have the same, so where it matters who
 someone is, show the username too, and never decide by a name what they may do.
 Names come as UTF-8, which Node and Flask read as Latin-1, so that "Mäkinen" turns
-into "MÃ¤kinen". The templates have a function that puts it right: use it for every
-name.
+into "MÃ¤kinen". Their templates have a function that puts it right: use it for every
+name. Go reads them right.
+
+The `go` template puts the pages in `public` into the program, which is the only file in
+its image: there is no shell. Keep `FROM golang:1.27-alpine` as it is, because the server
+has that image ready with SQLite compiled, and building with another takes minutes. You don't need
+Go here: upload the sources, and the server compiles them. A package that `go.mod`
+doesn't list yet only needs its `import`.
 
 ## An app that already exists
 
