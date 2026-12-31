@@ -31,7 +31,10 @@ change it there:
 | `python` | The same with Flask |
 
 The `node` and `python` templates show how to read who is calling, and how to
-keep data in `/data`. Replace their notes example, don't build beside it.
+keep data in `/data`. Replace their notes example, don't build beside it, but keep
+its `users` table: the ID in `X-Apps-User-Id` never changes, so everything a person
+makes is stored under it. Their name can change, and is only known while they visit.
+It is kept once, in that table, to show it to others.
 
 ## An app that already exists
 
@@ -39,7 +42,12 @@ If it is published already and its source isn't here, get that with
 `download_source` first. Keep its language and framework. Compare it with what the server's instructions
 ask of an app, and fix what differs before you deploy. What usually does: no
 Dockerfile, a server that listens on localhost or another port, data written
-outside `/data`, its own login, and secrets in the source.
+outside `/data`, its own login, data kept by username or email instead of
+`X-Apps-User-Id`, and secrets in the source.
+
+If the published app already has data kept by name, changing the code isn't enough: the
+old rows need the ID too. The app learns a person's ID only when they visit, and a name
+may have changed since. So ask the person before you match old rows to IDs by name.
 
 ## Before you deploy
 

@@ -1248,6 +1248,8 @@ func TestAgentsAreToldToReadLogs(t *testing.T) {
 	if !strings.Contains(text, "call get_logs") {
 		t.Error("the instructions don't mention get_logs, and tools' descriptions may not be loaded")
 	}
+	// An app that keeps data by name loses it, or mixes it up, when a name changes.
+	wantText(t, text, "Key users and their data by the X-Apps-User-Id header", "never changes")
 	// Claude Code cuts off what is longer.
 	if len(text) > 4096 {
 		t.Errorf("the instructions have %d characters", len(text))

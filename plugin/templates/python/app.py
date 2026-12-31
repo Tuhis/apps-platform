@@ -1,7 +1,7 @@
 import os
 import sqlite3
 
-from flask import Flask, request
+from flask import Flask, g, request
 from waitress import serve
 
 app = Flask(__name__, static_folder="public", static_url_path="")
@@ -14,9 +14,10 @@ def db():
     return connection
 
 
-db().execute(
+db().executescript(
+    "CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL);"
     "CREATE TABLE IF NOT EXISTS notes"
-    " (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL, user TEXT NOT NULL, text TEXT NOT NULL)"
+    " (id INTEGER PRIMARY KEY, user_id TEXT NOT NULL REFERENCES users(id), text TEXT NOT NULL);"
 )
 
 
@@ -26,13 +27,28 @@ def index():
 
 
 # Everybody who gets here has logged in. X-Apps-User-Id never changes, so use it
-# as the key. X-Apps-User is for showing.
+# as the key. X-Apps-User is for showing, and can change. A request has only the
+# caller's own name, so keep the latest one here to show it to others.
+@app.before_request
+def remember_user():
+    if not request.path.startswith("/api/"):
+        return
+    g.user_id = request.headers.get("X-Apps-User-Id", "")
+    db().execute(
+        "INSERT INTO users (id, name) VALUES (?, ?)"
+        " ON CONFLICT (id) DO UPDATE SET name = excluded.name WHERE name <> excluded.name",
+        (g.user_id, request.headers.get("X-Apps-User", "someone")),
+    )
+
+
 @app.get("/api/notes")
 def notes():
-    mine = request.headers.get("X-Apps-User-Id", "")
-    rows = db().execute("SELECT * FROM notes ORDER BY id DESC LIMIT 100")
+    rows = db().execute(
+        "SELECT notes.id, user_id, name, text FROM notes JOIN users ON users.id = user_id"
+        " ORDER BY notes.id DESC LIMIT 100"
+    )
     return [
-        {"id": r["id"], "user": r["user"], "text": r["text"], "mine": r["user_id"] == mine}
+        {"id": r["id"], "user": r["name"], "text": r["text"], "mine": r["user_id"] == g.user_id}
         for r in rows
     ]
 
@@ -43,9 +59,7 @@ def add_note():
     text = str(body.get("text", "") if isinstance(body, dict) else "").strip()[:500]
     if not text:
         return {"error": "Write something first."}, 400
-    user_id = request.headers.get("X-Apps-User-Id", "")
-    user = request.headers.get("X-Apps-User", "someone")
-    db().execute("INSERT INTO notes (user_id, user, text) VALUES (?, ?, ?)", (user_id, user, text))
+    db().execute("INSERT INTO notes (user_id, text) VALUES (?, ?)", (g.user_id, text))
     return {}, 201
 
 
