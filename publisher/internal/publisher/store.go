@@ -235,6 +235,89 @@ CREATE TABLE rebuilt (
 	lost    integer NOT NULL DEFAULT 0, -- how many secrets
 	PRIMARY KEY (run, app)
 );
+`, `
+-- Apps' secrets, sealed so that only the worker can open them. An app's set is
+-- the newest row of each name.
+CREATE TABLE secrets (
+	app      text COLLATE "C" NOT NULL REFERENCES apps(name),
+	name     text COLLATE "C" NOT NULL,
+	key      text   NOT NULL, -- the ID of the one it is sealed for
+	sealed   bytea  NOT NULL,
+	revision bigint NOT NULL, -- of the app, when this was written
+	sum      bytea  NOT NULL GENERATED ALWAYS AS (sha256(sealed)) STORED, -- spares reading them
+	PRIMARY KEY (app, name, key)
+);
+-- The keys that the worker held when the leader last saw it.
+CREATE TABLE secret_keys (id text PRIMARY KEY);
+-- Grows with each change of an app's secrets, also over a deletion.
+ALTER TABLE apps ADD COLUMN secrets_revision bigint NOT NULL DEFAULT 0;
+-- Secrets were adopted, and the worker hasn't confirmed yet that it got them
+-- back. Until then it refuses a set that lacks one of them.
+ALTER TABLE apps ADD COLUMN secrets_unconfirmed boolean NOT NULL DEFAULT false;
+-- A trigger, because the release before this one deletes apps too.
+CREATE FUNCTION forget_secrets() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+	DELETE FROM secrets WHERE app = NEW.name;
+	NEW.secrets_revision := NEW.secrets_revision + 1;
+	NEW.secrets_unconfirmed := false;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER forget_secrets BEFORE UPDATE OF deleted ON apps
+	FOR EACH ROW WHEN (OLD.deleted IS NULL AND NEW.deleted IS NOT NULL) EXECUTE FUNCTION forget_secrets();
+`, `
+-- An app's link: see invites.go. A row is the newest one, also after it ended.
+CREATE TABLE invites (
+	app    text COLLATE "C" PRIMARY KEY REFERENCES apps(name),
+	number text NOT NULL UNIQUE, -- random. The link is computed from it
+	key    text NOT NULL,        -- which key it belongs to
+	made   bigint NOT NULL,
+	ended  bigint,
+	why    text NOT NULL DEFAULT '' -- if its author didn't end it
+);
+
+-- Who joined through a link: see join.go.
+CREATE TABLE joins (
+	id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	app      text COLLATE "C" NOT NULL REFERENCES apps(name),
+	number   text NOT NULL, -- of the link, and its key
+	key      text NOT NULL,
+	user_id  text NOT NULL DEFAULT '', -- '' until there is an account
+	name     text NOT NULL,
+	form     text NOT NULL DEFAULT '', -- the hash of a new person's form, '' for those who had an account
+	taken    bigint NOT NULL,          -- when the place was
+	at       bigint,                   -- when they became a guest
+	state    text NOT NULL,            -- ordered, recorded, done, closed, lost
+	role_set bigint NOT NULL DEFAULT 0 -- the change of role in the audit log, 0 if they had one
+);
+CREATE UNIQUE INDEX joins_form ON joins(form) WHERE form <> '';
+CREATE INDEX joins_app ON joins(app, user_id);
+CREATE INDEX joins_user ON joins(user_id);
+
+-- However a guest is removed, they could come back through the link.
+CREATE FUNCTION guests_removed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	UPDATE invites SET ended = unixepoch(), why = 'removed' WHERE app = OLD.app AND ended IS NULL;
+	RETURN NULL;
+END $$;
+CREATE TRIGGER guests_removed AFTER DELETE ON guests FOR EACH ROW EXECUTE FUNCTION guests_removed();
+
+-- Nor may someone who lost their role come back with a new account. invites.go does
+-- this first, and tells: this is for a release from before there were links.
+CREATE FUNCTION audit_role_none() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	UPDATE invites SET ended = unixepoch(), why = 'role' WHERE ended IS NULL
+		AND app IN (SELECT app FROM guests WHERE user_id = split_part(NEW.detail, ' ', 1));
+	RETURN NULL;
+END $$;
+CREATE TRIGGER audit_role_none AFTER INSERT ON audit FOR EACH ROW
+	WHEN (NEW.event = 'role.changed' AND split_part(NEW.detail, ' ', 2) = 'none') EXECUTE FUNCTION audit_role_none();
+
+CREATE FUNCTION apps_invites() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	DELETE FROM invites WHERE app = NEW.name;
+	RETURN NULL;
+END $$;
+CREATE TRIGGER apps_invites AFTER UPDATE ON apps FOR EACH ROW
+	WHEN ((OLD.deleted IS NULL) <> (NEW.deleted IS NULL)) EXECUTE FUNCTION apps_invites();
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

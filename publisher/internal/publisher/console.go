@@ -12,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
 )
@@ -108,6 +109,8 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		return p.secretDone(rw, r, u, false, p.SetSecret(r.Context(), u, app, name, &value))
 	})
 	p.sharingPages(handle)
+	p.invitePages(handle)
+	p.joiningRoutes(mux)
 	handle("GET /apps/{app}/secrets/{name}/saved", p.secretNow(false))
 	handle("GET /apps/{app}/secrets/{name}/removed", p.secretNow(true))
 	handle("GET /apps/{app}/secrets/{name}/remove", p.secretRemovePage)
@@ -231,24 +234,40 @@ func (p *Publisher) recent(ctx context.Context, app string) ([]recentVersion, er
 	return all, rows.Err()
 }
 
-// SetSecret passes the value to the worker, which keeps it. Here it is neither
-// stored nor logged. A nil value removes the secret.
+// SetSecret saves a value, or removes the secret if it is nil. The value itself is
+// neither stored nor logged here: with a public key, it is sealed first (see
+// saveSecret), and without one only the worker keeps it.
 func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, value *string) error {
 	if _, err := p.RequestSecret(ctx, u, app, name); err != nil {
 		return err
 	}
-	if value != nil && (*value == "" || len(*value) > maxSecret || strings.ContainsRune(*value, 0)) {
+	if value != nil && (*value == "" || len(*value) > maxSecret) {
 		return refuse("the value is empty, or longer than %d KB", maxSecret>>10)
+	}
+	// The app gets it as an environment variable, by way of JSON.
+	if value != nil && (!utf8.ValidString(*value) || strings.ContainsRune(*value, 0)) {
+		return refuse("the value isn't text. Encode it, for example in base64, and have the app decode it")
 	}
 	unlock, err := p.lock(ctx, app)
 	if err != nil {
 		return err
 	}
 	defer unlock()
-	if _, err := changeable(ctx, p.db, u, app); err != nil {
+	a, err := changeable(ctx, p.db, u, app)
+	if err != nil {
 		return err
 	}
 	ctx = context.WithoutCancel(ctx)
+	if p.sealer != nil {
+		return p.saveSecret(ctx, u, a, name, value)
+	}
+	// Only the worker would get the change, and what is sealed here would replace
+	// it once the public key is back.
+	if saved, err := p.savedOf(ctx, app); err != nil {
+		return err
+	} else if len(saved.Secrets) > 0 {
+		return refuse("nothing was changed: the secrets of %s are sealed here, and there is no key for that now. Tell the operator", app)
+	}
 	event := "secret.set"
 	if value == nil {
 		event = "secret.removed"
@@ -297,6 +316,7 @@ func (p *Publisher) failure(r *http.Request, err error) (status int, why failed)
 		case http.StatusNotFound:
 			why.title = "Not found"
 		}
+		why.title = cmp.Or(told.title, why.title)
 	}
 	if told == nil || err != error(told) {
 		p.log.Error("request failed", "method", r.Method, "path", r.URL.Path, "err", err)

@@ -305,16 +305,24 @@ func setEveryone(ctx context.Context, tx *sql.Tx, app string, everyone bool, rev
 	return detail, err
 }
 
-// addGuest doesn't ask whether they have a role.
-func addGuest(ctx context.Context, tx *sql.Tx, s *sharing, user string, rev int64) (detail string, err error) {
+// addGuest doesn't ask whether they have a role. joining says that they hold a
+// place, as whoever comes through the link does.
+func addGuest(ctx context.Context, tx *sql.Tx, s *sharing, user string, rev int64, joining bool) (detail string, err error) {
 	if !access.UserID.MatchString(user) {
 		return "", errors.New("not a user's ID")
 	}
 	if user == s.Owner {
 		return "", refuse("%s is theirs already", s.App)
 	}
-	if len(s.Guests) >= maxGuests && !slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == user }) {
-		return "", refuse("%s has %d guests, which is the most an app can have. Remove one first", s.App, len(s.Guests))
+	if !slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == user }) {
+		if len(s.Guests) >= maxGuests {
+			return "", refuse("%s has %d guests, which is the most an app can have. Remove one first", s.App, len(s.Guests))
+		}
+		if n, err := room(ctx, tx, s.App); err != nil {
+			return "", err
+		} else if n == 0 && !joining {
+			return "", refuse("%s has %d guests, and the last places are held for people who are joining through its link. Try again in ten minutes", s.App, len(s.Guests))
+		}
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO guests (app, user_id, rev, added) VALUES ($1, $2, $3, $4)
 		ON CONFLICT (app, user_id) DO UPDATE SET rev = excluded.rev`, s.App, user, rev, time.Now().Unix())
@@ -719,7 +727,7 @@ func (p *Publisher) setSharing(ctx context.Context, by User, app, what, user str
 	return p.changeSharingAnd(ctx, by, app, message, func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
 		switch what {
 		case "add":
-			return addGuest(ctx, tx, s, user, rev)
+			return addGuest(ctx, tx, s, user, rev, false)
 		case "remove":
 			return removeGuest(ctx, tx, s, user)
 		}
@@ -859,7 +867,7 @@ func (p *Publisher) settle(ctx context.Context, by User, app, what string, all b
 			case g == access.Owner(id):
 				_, err = tx.ExecContext(ctx, `UPDATE apps SET owner_rev = $1 WHERE name = $2`, rev, app)
 			case what == "give":
-				_, err = addGuest(ctx, tx, s, id, rev)
+				_, err = addGuest(ctx, tx, s, id, rev, false)
 			default:
 				_, err = removeGuest(ctx, tx, s, id)
 			}

@@ -197,6 +197,15 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 					return
 				}
 				continue
+			} else if errors.Is(err, errNotNow) {
+				// Not an attempt: the worker wasn't asked.
+				if !errors.Is(err, errLocked) && ctx.Err() == nil {
+					log.Warn("sending secrets before a deployment", "err", err)
+				}
+				if !pause(ctx, p.poll) {
+					return
+				}
+				continue
 			} else if refused := (*workerError)(nil); errors.As(err, &refused) && refused.status != http.StatusConflict {
 				d = &workerDeployment{State: "failed", Error: refused.text}
 			} else {
@@ -279,6 +288,7 @@ func pause(ctx context.Context, d time.Duration) bool {
 	}
 }
 
+// send brings the worker the app's secrets, if it is behind, and the source.
 func (p *Publisher) send(ctx context.Context, app string, version int) (orders, error) {
 	f, err := os.Open(p.sourcePath(app, version))
 	if errors.Is(err, os.ErrNotExist) {
@@ -287,6 +297,9 @@ func (p *Publisher) send(ctx context.Context, app string, version int) (orders, 
 		return orders{}, err
 	}
 	defer f.Close()
+	if err := p.secretsFirst(ctx, app); err != nil {
+		return orders{}, err
+	}
 	o, err := p.orders(ctx, app)
 	if err != nil {
 		return orders{}, err

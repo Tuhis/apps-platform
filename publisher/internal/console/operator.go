@@ -152,6 +152,7 @@ type OperatorPersonDiffers struct {
 type OperatorSharing struct {
 	OperatorFrame
 	SharingForms
+	Link bool // it has an open invite link
 }
 
 func (*OperatorSharing) template() string { return "operator-sharing" }
@@ -184,6 +185,31 @@ func (*OperatorClose) template() string { return "operator-close" }
 
 // OperatorUnset is an app there.
 type OperatorUnset struct{ App, By, Text string }
+
+// OperatorLinks is about invite links. It has no field for a link: whoever has
+// one can join.
+type OperatorLinks struct {
+	OperatorFrame
+	Say   Say
+	Links []OperatorLink
+	Joins []OperatorJoin // that aren't finished
+}
+
+func (*OperatorLinks) template() string { return "operator-links" }
+
+type OperatorLink struct {
+	App    string
+	By     OperatorWho
+	Made   Time
+	Joined string // how many, in our words
+}
+
+// OperatorJoin is someone who is joining. The ID is empty until it is known.
+type OperatorJoin struct {
+	App, Name, ID string
+	Since         Time
+	Text          string
+}
 
 // OperatorAlarms is what looked like a breakout from the VM.
 type OperatorAlarms struct {

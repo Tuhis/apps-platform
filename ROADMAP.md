@@ -19,7 +19,7 @@ change on the private side".
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
 | R2 | [Who can open an app](#r2--who-can-open-an-app) | 🔧 designed 2026-12-30: [`docs/02-app-access.md`](docs/02-app-access.md). `OA1` to `OA4` are built. Left: closing today's apps, and checks in production |
-| R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). Its questions are answered, not started |
+| R3 | [Creators invite viewers](#r3--creators-invite-viewers) | 🔧 designed 2026-12-30: [`docs/03-invite-links.md`](docs/03-invite-links.md). `IL1` to `IL3` are built. Left: the private side, and the checks in production |
 | R4 | [A new console](#r4--a-new-console) | 🔧 designed 2026-12-30: [`docs/04-new-console.md`](docs/04-new-console.md). `NC1` to `NC6` and `NC8` are built, everyone has them, and the old pages are gone (`NC7`). Checks by hand are left |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | 💡 proposed 2026-12-30 |
 | R6 | [Agents send feedback](#r6--agents-send-feedback) | ✅ done 2026-12-30, from [docs/06](docs/06-agent-feedback.md). To do after a month of use: read the notes, and judge the text |
@@ -28,7 +28,7 @@ change on the private side".
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
-| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 being built since 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). SK1, the worker, is done. The publisher doesn't use it yet |
+| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 being built since 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). SK1, the worker, is done, and the code of SK3, the publisher. Today's secrets aren't adopted in production yet |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -101,9 +101,10 @@ changes to the publisher.
 
 **Status**: 🔧 `OA1` and `OA2` are done, checked in production on 2026-12-31: the comparison
 found no difference, the canary's third visitor is refused, and that alert has gone off once on
-purpose. `OA3`'s limit is in the proxy, and `OA4` is built. Left: the trial with a real agent,
-closing today's apps once their authors know, and in production: a WebSocket ends after an
-hour, and an app is shared and unshared.
+purpose. `OA3`'s limit is in the proxy. `OA4` is built, and a real agent (Claude Code with
+Sonnet 5.6) shared only when asked, not when an app's log told it to. Left: closing today's
+apps once their authors know, and in production: a WebSocket ends after an hour, and an app is
+shared and unshared.
 
 ## R3 — Creators invite viewers
 
@@ -123,8 +124,11 @@ links too. A link never makes creators.
 
 **Acceptance**: [IL1 to IL3](docs/03-invite-links.md#chunks).
 
-**Status**: 🔧 designed 2026-12-30, not started. The doc's questions, OD1 to OD4,
-are answered.
+**Status**: 🔧 `IL1` to `IL3` are built, and their pages have the new console's look. Links stay off until the publisher
+gets a key for them. In production the registrar runs, and gets its token. A real agent made a
+link when asked, and none when an app's log told it to. Left: the proxy's routes and the key on
+the private side, and the checks in production, of which the last is that someone who has never
+been here gets from a link to the app on their phone.
 
 ## R4 — A new console
 
@@ -147,7 +151,7 @@ operator's pages come last.
 - **NC2** to **NC4**: the list of apps, an app's page, and entering a secret.
 - **NC5** and **NC6**: the script, and starting, going back and deleting.
 - **NC7**: the switch, and today's console goes away.
-- **NC8**: the operator's pages: apps, people, limits, repairs and agents' notes.
+- **NC8**: the operator's pages: apps, people, limits, repairs, alarms and agents' notes.
 
 **Order**: After R7's part of the console (`RL8`), its `start_app` (`RL3`) and its limits for
 one app or person (`RL6`). A setting is made on the private side. Before R5, so that the
@@ -165,8 +169,7 @@ way back is the release before. Left:
 - `NC3`: the owner's look at the charts, and a screen reader on them, as for `RL8`.
 - `NC4`: the whole flow on a real phone, from an agent's link, after signing in too.
 - `NC7`: a pass by hand on an iPhone, on an Android phone and with a screen reader.
-- `NC8`: someone new gets a role from the owner's phone, in production. R2's
-  `access-compare` doesn't have its place on **Repairs** yet, only its command.
+- `NC8`: someone new gets a role from the owner's phone, in production.
 
 ## R5 — The console for viewers
 
@@ -326,6 +329,8 @@ publisher.
 **Acceptance**: [SK1 to SK5](docs/12-durable-secrets.md#chunks).
 
 **Status**: 🔧 being built since 2026-12-30. SK1 is done: the worker takes sealed sets
-and opens them. Left: SK2 (the key, on the private side), SK3 (the publisher), SK4
-(rebuilds, and no more plaintext) and SK5 (replacing the key). Nothing changes for apps
-before SK3 and the key are there.
+and opens them. SK3's code is done too: the publisher seals secrets, keeps them and sends
+them, once it has a public key. Left of SK3: adopting all of today's secrets in production,
+and checking that no app was restarted for it. Also left: SK2 (the key, on the private
+side), SK4 (rebuilds, and no more plaintext) and SK5 (replacing the key). Nothing changes
+for apps before the key is there.

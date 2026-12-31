@@ -748,9 +748,22 @@ func (p *Publisher) askRole(ctx context.Context, r *http.Request) (*console.Oper
 		return nil, err
 	}
 	if len(apps) > 0 {
-		page.Facts = append(page.Facts, mind(phrase("They are still a guest of "+counted(len(apps), "app", "apps")+". With nothing they can’t open any, but could again with a role.")))
+		page.Facts = append(page.Facts, mind(phrase("They are still a guest of "+counted(len(apps), "app", "apps")+". With nothing they can’t open any, but could again with a role. It also ends those apps’ invite links.")))
+	}
+	if now != "Creator" {
+		return page, p.mindMadeByLink(ctx, page, "Before you make them a creator")
 	}
 	return page, nil
+}
+
+// mindMadeByLink says what to do before someone gets more rights than a viewer
+// has. The command says it too: warnMadeByLink.
+func (p *Publisher) mindMadeByLink(ctx context.Context, page *console.OperatorChange, before string) error {
+	made, err := p.madeByLink(ctx, page.Who.ID)
+	if made {
+		page.Facts = append(page.Facts, mind(phrase("This account was made through an invite link. "+before+", take it out of the group for such accounts in the login’s administration. Until then, the registrar’s credential can take it over.")))
+	}
+	return err
 }
 
 func (p *Publisher) askOperator(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
@@ -776,6 +789,9 @@ func (p *Publisher) askOperator(ctx context.Context, r *http.Request) (*console.
 	}
 	page.Danger = true
 	page.Facts = append(page.Facts, fact(phrase("It counts from the next request.")), notified)
+	if !who.Operator {
+		return page, p.mindMadeByLink(ctx, page, "Before you make them an operator")
+	}
 	return page, nil
 }
 
@@ -797,10 +813,14 @@ func (p *Publisher) askUserLimits(ctx context.Context, r *http.Request) (*consol
 }
 
 func (p *Publisher) askRebuild(context.Context, *http.Request) (*console.OperatorChange, error) {
+	lost := "Data and secrets don’t come back with it."
+	if p.sealer != nil {
+		lost = "Data doesn’t come back with it, and neither do secrets that only the app server had."
+	}
 	return &console.OperatorChange{OperatorFrame: console.OperatorFrame{Tab: "repairs"}, Heading: []console.Phrase{phrase("Rebuild all apps?")},
 		Lines:  [][]console.Phrase{{phrase("Every app that is missing on the app server is deployed again from its kept source, one after another. One that is there is left alone.")}},
 		Button: []console.Phrase{phrase("Start the rebuild")}, Back: "/operator/repairs",
-		Facts: []console.OperatorFact{mind(phrase("Data and secrets don’t come back with it.")), fact(phrase("It goes on when you leave the page.")),
+		Facts: []console.OperatorFact{mind(phrase(lost)), fact(phrase("It goes on when you leave the page.")),
 			fact(phrase("If it is cut short, it can be started again.")), notified}}, nil
 }
 
@@ -864,6 +884,11 @@ func (p *Publisher) operatorSharing(rw http.ResponseWriter, r *http.Request, u U
 	for i := range page.CanAdd {
 		page.CanAdd[i].Shown = page.CanAdd[i].ID
 	}
+	links, err := p.openLinks(r.Context(), nil, app)
+	if err != nil {
+		return err
+	}
+	page.Link = len(links) > 0
 	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: who can open "+app, "apps"); err != nil {
 		return err
 	}
@@ -880,6 +905,82 @@ func (p *Publisher) askEveryone(ctx context.Context, r *http.Request) (*console.
 	page.Lines = [][]console.Phrase{{phrase("Everyone who has a role here, now or later, can open it then.")}}
 	page.Button, page.Back = []console.Phrase{phrase("Open it to everyone here")}, operatorApp(page.App)+"/access"
 	page.Facts = []console.OperatorFact{fact(phrase("It can be closed again, and its guests stay on the list.")), notified}
+	return page, nil
+}
+
+// operatorLinks is about invite links, and never shows one.
+func (p *Publisher) operatorLinks(rw http.ResponseWriter, r *http.Request, u User) error {
+	key, err := p.inviteKey()
+	off := err != nil
+	if off {
+		p.logKey(err)
+	}
+	links, err := p.openLinks(r.Context(), key, "")
+	if err != nil {
+		return err
+	}
+	joins, err := p.openJoins(r.Context())
+	if err != nil {
+		return err
+	}
+	page := &console.OperatorLinks{}
+	page.Say.Text = []console.Phrase{phrase("No open invite links.")}
+	if len(links) > 0 {
+		page.Say.Text = []console.Phrase{phrase(capital(counted(len(links), "invite link is", "invite links are")) + " open.")}
+		page.Say.Help = []string{"Whoever has one can join that app until its link ends."}
+	}
+	if off {
+		page.Say = console.Say{Level: "warn", Text: []console.Phrase{phrase("Invite links are switched off.")}, Help: []string{"There is no key for them that works, so nobody can join, and links that were open let nobody in."}}
+	}
+	for _, l := range links {
+		page.Links = append(page.Links, linkPage(l))
+	}
+	for _, j := range joins {
+		one := console.OperatorJoin{App: j.app, Name: j.name, Since: time.Unix(j.taken, 0), Text: "Their account is being made"}
+		if access.UserID.MatchString(j.user) {
+			one.ID = j.user
+		}
+		if j.state == joinRecorded {
+			one.Text = "Waits for the role"
+		}
+		if off || j.key != key.id() {
+			one.Text += ", and stays so, as the key for links isn’t the one from then. Give them a role, or none"
+		}
+		page.Joins = append(page.Joins, one)
+	}
+	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: invite links", "apps"); err != nil {
+		return err
+	}
+	p.show(rw, http.StatusOK, page)
+	return nil
+}
+
+func linkPage(l openLink) console.OperatorLink {
+	page := console.OperatorLink{App: l.app, By: console.OperatorWho{ID: l.owner, Name: l.name}, Made: l.made, Joined: "Nobody has joined through it"}
+	if l.joined > 0 {
+		page.Joined = capital(counted(l.joined, "person has", "people have")) + " joined through it"
+	}
+	if l.other {
+		page.Joined += ". It is of another key, so it lets nobody in"
+	}
+	return page
+}
+
+func (p *Publisher) askEndLink(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
+	_, page, err := p.asksAbout(ctx, r, true)
+	if err != nil {
+		return nil, err
+	}
+	links, err := p.openLinks(ctx, nil, page.App)
+	if err != nil {
+		return nil, err
+	} else if len(links) == 0 {
+		return nil, refuse("%s has no invite link", page.App)
+	}
+	page.Heading = []console.Phrase{phrase("End the invite link of"), {Name: page.App, Text: "?"}}
+	page.Lines = [][]console.Phrase{{phrase("Nobody can join through it any more. Its author can make a new one.")}}
+	page.Button, page.Back = []console.Phrase{phrase("End the link")}, "/operator/links"
+	page.Facts = []console.OperatorFact{fact(phrase("Whoever joined through it stays a guest.")), notified}
 	return page, nil
 }
 

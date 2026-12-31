@@ -248,11 +248,12 @@ it.
 | `/apps/<app>/versions/<n>/go-back` | Go back to a version | New |
 | `/apps/<app>/delete` | Delete an app | New |
 | `/connect` | Connect an agent | The same |
-| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/repairs`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
+| `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/links`, `/operator/repairs`, `/operator/alarms`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
-| `/assets/<hash>/<file>` | D11 | New. `/console.css` stayed as long as today's pages |
-| `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means | From R2, in the new look since 2026-12-31 |
+| `/assets/<hash>/<file>` | D11 | New. `/console.css` is for the pages of an invite link only: they work without a login, so they load one file, whose address never changes and which names no fonts |
+| `/join/<app>/<secret>`, and `/new` below it; `/joining` | What an invite link opens. For strangers too, so without the menu and without a script | From R3, in the new look since 2026-12-31 |
+| `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means. The app's invite link (R3) is there too | From R2, in the new look since 2026-12-31 |
 
 The menu has two entries, Apps and Your agent, and a third for the operator: at the bottom on a phone, at the top on a
 computer. A viewer has nothing to connect, so they get none. The round button with one's
@@ -358,6 +359,11 @@ which adds answers for a secret that isn't set, an app that isn't running and an
 that doesn't answer. "Running" is what the app server reports, so it isn't proof that the app
 got through its last start: only the redirect after saving is.
 
+*Added 2026-12-31, with R12's `SK3`.* A secret that is saved here can be ahead of the app, so
+the page says which of these is so: the app gets the change by itself, or only the operator can
+settle it, or the app server doesn't answer. The same goes for one that was removed. A change
+that was saved, and with which the app didn't start, isn't called one that didn't work.
+
 ### Starting, going back and deleting
 
 They need a creator who owns the app, as every change does. A former creator doesn't see
@@ -376,9 +382,11 @@ After each, the browser is sent to a page that shows how things are now, from th
 | Page | Shows | Can change |
 |---|---|---|
 | **Apps** | Every app with its owner, state and use, and those that only the app server knows. The sentence counts what is stopped | – |
-| **One app** | Its limits, which of them are its own and since when, and what it uses | Its limits; stop and release it; delete it, with the name typed. An app that only the app server knows can only be deleted |
+| **One app** | Its limits, which of them are its own and since when, what it uses, and who can open it | Its limits; who can open it, on a page of its own with the forms that its author has; stop and release it; delete it, with the name typed. An app that only the app server knows can only be deleted |
+| **Invite links** | The apps with an open one, since when and how many have joined, and who is joining now. Never a link itself: whoever has it can join | End one |
 | **People** | Name, ID, role, first visit, number of apps. Whoever has no role comes first, and is the sentence | Their role, the limits for all their apps together, and whether they are an operator. That has a page of its own, which says what an operator can do, and wants their name typed |
-| **Repairs** | What the record and the app server disagree on, and how far a rebuild is | `rebuild-all`. It goes on in the background. What it says about each app is stored with the run, also for one that was skipped or failed before it got a version, and the page shows the last run from there. It tells a run that was cut short from one that is under way, and then names those that it didn't reach. A version's number is stored with the run as soon as there is one, and how it ended comes from the record, as a deployment is seen through even if the run stops. "Interrupted" is only for an app that had no version yet. It also names the apps whose authors must set secrets again. R2's `access-compare` and R12's `secrets-adopt` get their places here |
+| **Repairs** | What the record and the app server disagree on, and how far a rebuild is | `rebuild-all`. It goes on in the background. What it says about each app is stored with the run, also for one that was skipped or failed before it got a version, and the page shows the last run from there. It tells a run that was cut short from one that is under way, and then names those that it didn't reach. A version's number is stored with the run as soon as there is one, and how it ended comes from the record, as a deployment is seen through even if the run stops. "Interrupted" is only for an app that had no version yet. It also names the apps whose authors must set secrets again. Where the record and OpenFGA disagree on who may do what stands here too, and who is left out is let in or taken out one by one. Two pages below it ask what the access check would answer about everyone, and make the apps invite-only that are from before their authors could choose. R12's `secrets-adopt` gets its place here |
+| **Alarms** | What the VM's watch has raised and nobody has acknowledged, the newest first, with what the VM says as its words. Then those acknowledged lately, and when the daily drill last raised one | Acknowledge one, unless more of its kind came since the page was loaded; raise a test alarm |
 | **Notes** | Agents' notes, the newest first, as someone else's words, with who, when and which app | Close and remove one |
 
 They do what the commands do, through the same functions: the limits that the worker
@@ -389,9 +397,13 @@ visited, **People** has a field for the ID of their login, as the command takes 
 to confirm says that nobody with this ID has been here yet. The commands all stay: the pages
 are no help while the console is down.
 
-[R2's commands](02-app-access.md) for one app's access get their place on **One app** once R2
-is there. `access-close-all` runs once, when R2 is turned on, and gets a page only if that is
-still to come when `NC8` is built.
+*Revised 2026-12-31, on the owner's word that no command should lack a page:* `access`,
+`access-compare`, `access-ask-all` and `access-close-all` of [R2](02-app-access.md), `invites`
+and `invite-end` of [R3](03-invite-links.md), and the alarms got theirs. What a
+restored backup has left out is settled one by one on **Repairs**; settling a whole app at once
+stays with the command. Without a page are
+`access-init` and making the first operator, as nobody can open these pages before both, and
+`secrets-adopt` until R12 brings it.
 
 ### The switch
 

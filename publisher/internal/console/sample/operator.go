@@ -129,7 +129,7 @@ func init() {
 
 	guests := []console.Guest{{ID: robin.ID, Name: "robin", Shown: robin.ID}, {ID: never.ID, Name: never.ID, Notes: []string{"Never been here", "No role, so they can’t open it"}}}
 	share := console.SharingForms{App: "bird-count", To: "/operator/apps/bird-count/access", Author: "sam", Guests: guests, CanAdd: []console.Guest{{ID: toni.ID, Name: "toni", Shown: toni.ID}}}
-	add("operator-sharing", &console.OperatorSharing{OperatorFrame: operates("who can open bird-count", "apps"), SharingForms: share})
+	add("operator-sharing", &console.OperatorSharing{Link: true, OperatorFrame: operates("who can open bird-count", "apps"), SharingForms: share})
 	everyone := share
 	everyone.Everyone, everyone.NotYet = true, "Not let in until you decide on Repairs who is right: robin."
 	add("operator-sharing-everyone", &console.OperatorSharing{OperatorFrame: operates("who can open bird-count", "apps"), SharingForms: everyone})
@@ -140,10 +140,19 @@ func init() {
 		Closed: []console.OperatorUnset{{App: "quiz-night", By: "alex", Text: "Set by somebody since."}, {App: "song-swap", By: "robin"}}})
 	add("operator-close-nothing", &console.OperatorClose{OperatorFrame: operates("apps to close", "repairs"), Say: console.Say{Text: text("Nothing to close."), Help: []string{"Somebody has chosen who can open each app, or it was invite-only from the start."}}})
 
+	links := []console.OperatorLink{{App: "bird-count", By: sam, Made: morning, Joined: "Three people have joined through it"}, {App: "pizza-poll", By: robin, Made: morning, Joined: "Nobody has joined through it"}}
+	add("operator-links", &console.OperatorLinks{OperatorFrame: operates("invite links", "apps"), Say: console.Say{Text: text("Two invite links are open."), Help: []string{"Whoever has one can join that app until its link ends."}}, Links: links,
+		Joins: []console.OperatorJoin{{App: "bird-count", Name: "kim", Since: morning, Text: "Their account is being made"}, {App: "pizza-poll", Name: "toni", ID: toni.ID, Since: morning, Text: "Waits for the role"}}})
+	add("operator-links-none", &console.OperatorLinks{OperatorFrame: operates("invite links", "apps"), Say: console.Say{Text: text("No open invite links.")}})
+	add("operator-links-off", &console.OperatorLinks{OperatorFrame: operates("invite links", "apps"), Say: console.Say{Level: "warn", Text: text("Invite links are switched off."), Help: []string{"There is no key for them that works, so nobody can join, and links that were open let nobody in."}}})
+	end := change("apps", "/operator/links")
+	end.App, end.Heading, end.Button, end.Lines, end.Facts = "bird-count", []console.Phrase{{Text: "End the invite link of"}, {Name: "bird-count", Text: "?"}}, text("End the link"), [][]console.Phrase{text("Nobody can join through it any more. Its author can make a new one.")}, facts("Whoever joined through it stays a guest.", notified)
+	add("operator-end-link", &end)
+
 	alarms := []console.OperatorAlarm{{ID: 8, Title: "A program ran that has no business there", Time: morning, More: 3, Words: console.Words{From: "What the VM says", Text: "/tmp/some-program\nat 2026-12-09 08:14:58 UTC pid=4711 uid=1000"}},
 		{ID: 7, Title: "The kernel dropped records", Time: morning, Words: console.Words{From: "What the VM says", Text: "lost=12"}}}
 	old := alarms[1]
-	old.ID, old.Acknowledged = 5, noon
+	old.ID, old.Acknowledged = 5, morning
 	add("operator-alarms", &console.OperatorAlarms{OperatorFrame: operates("alarms", "alarms"), Say: console.Say{Level: "bad", Text: text("Two alarms are open."), Help: []string{"Something in the VM did what nothing there should. Find out what it was before you acknowledge it."}}, Open: alarms, More: 2, Closed: []console.OperatorAlarm{old}, Drill: morning})
 	add("operator-alarms-none", &console.OperatorAlarms{OperatorFrame: operates("alarms", "alarms"), Say: console.Say{Text: text("No open alarms.")}, Drill: morning})
 	add("operator-alarms-asleep", &console.OperatorAlarms{OperatorFrame: operates("alarms", "alarms"), Say: console.Say{Level: "warn", Text: text("No open alarms.", "The daily drill raised none."), Help: []string{"So the watch may not work, and an alarm may not get here."}}})
@@ -163,6 +172,8 @@ func init() {
 	awfulRole := roles
 	awfulRole.Who, awfulRole.Heading, awfulRole.Back = &awful, []console.Phrase{{Text: "What may"}, {Name: Awful, Text: " do?"}}, "/operator/people/"+awful.ID
 	add("awful-operator-role", &awfulRole)
+	add("awful-operator-links", &console.OperatorLinks{OperatorFrame: operates("invite links", "apps"), Say: console.Say{Text: text("One invite link is open.")}, Links: []console.OperatorLink{{App: "a-name-that-is-as-long-as-one-can-be-1234", By: awful, Made: morning, Joined: "Nobody has joined through it"}},
+		Joins: []console.OperatorJoin{{App: "a-name-that-is-as-long-as-one-can-be-1234", Name: Awful, ID: awful.ID, Since: morning, Text: "Waits for the role"}}})
 	bad := []console.Guest{{ID: awful.ID, Name: Awful, Shown: awful.ID, Notes: []string{Awful}}}
 	add("awful-operator-sharing", &console.OperatorSharing{OperatorFrame: operates("app", "apps"), SharingForms: console.SharingForms{App: "a-name-that-is-as-long-as-one-can-be-1234", To: "/operator/apps/x/access", Author: Awful, Guests: bad, CanAdd: bad, NotYet: Awful}})
 	add("awful-operator-repairs", &console.OperatorRepairs{OperatorFrame: operates("repairs", "repairs"), Say: console.Say{Text: text("Who may do what differs from the record in two places.")},

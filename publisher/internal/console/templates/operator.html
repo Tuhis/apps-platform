@@ -18,6 +18,7 @@
 {{define "operator-apps"}}{{template "operator-top" .}}
 {{template "say" .Say}}
 {{if .Apps}}<section class="card" aria-label="All apps"><ul class="entries">{{range .Apps}}{{template "operator-row" .}}{{end}}</ul></section>{{end}}
+<section class="section"><div class="card"><ul class="rows"><li><span>Invite links<small>Which apps people can join by themselves</small></span><a class="link" href="/operator/links" aria-label="See the invite links">See</a></li></ul></div></section>
 {{if .Strangers}}<section class="section"><h2>Not in the record</h2><div class="card"><p>Only the app server says that it has these. Nobody owns them, so they can only be deleted.</p>
 <ul class="entries">{{range .Strangers}}<li><div><b>{{template "name" .Name}}</b>{{if not .Valid}}<small>No app can have this name, so it can’t be deleted here.</small>{{end}}</div>{{if .Valid}}<a class="link" href="/operator/apps/{{.Name}}" aria-label="Manage {{.Name}}">Manage</a>{{end}}</li>{{end}}</ul>
 {{if .More}}<p>And {{.More}} more.</p>{{end}}</div></section>{{end}}
@@ -74,9 +75,16 @@
 <p class="about">{{template "icon" .App}}{{template "name" .App}}</p>
 <section class="say"><h1>Who can open {{template "name" .App}}?</h1><p>{{template "name" .Author}} made it and always gets in. They see what you change.</p></section>
 {{template "sharing-forms" .SharingForms}}
+{{if .Link}}<section class="card share"><h2>Invite link</h2><p>It has one, so people can join by themselves. Removing a guest ends it.</p><a class="button quiet" href="/operator/apps/{{.App}}/link/end">End the link</a></section>{{end}}
 <ul class="facts"><li>The operator’s phone gets a notification, as for every change made here.</li></ul>
 <p class="cancel"><a class="link" href="/operator/apps/{{.App}}">Back to the app</a></p>
 </div>
+{{template "bottom" .}}{{end}}
+
+{{define "operator-links"}}{{template "operator-top" .}}
+{{template "say" .Say}}
+{{if .Links}}<section class="card" aria-label="Open links"><ul class="entries">{{range .Links}}<li>{{template "icon" .App}}<div><b>{{template "name" .App}}</b><small>by {{template "name" .By.Shown}}, made {{template "time" .Made}}</small><small>{{.Joined}}</small></div><a class="link" href="/operator/apps/{{.App}}/link/end" aria-label="End the link of {{.App}}">End it</a></li>{{end}}</ul></section>{{end}}
+{{if .Joins}}<section class="section"><h2>Joining now</h2><div class="card"><ul class="entries">{{range .Joins}}<li>{{template "icon" .App}}<div><b>{{template "name" .Name}}</b><small>joins {{template "name" .App}}, since {{template "time" .Since}}</small><small>{{.Text}}</small></div>{{if .ID}}<a class="link" href="/operator/people/{{.ID}}" aria-label="Manage {{.Name}}">Manage</a>{{end}}</li>{{end}}</ul></div></section>{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "operator-ask"}}{{template "operator-top" .}}

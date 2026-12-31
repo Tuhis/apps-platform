@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
+	"crypto/hpke"
 	"crypto/rand"
 	"crypto/tls"
 	"crypto/x509"
@@ -15,6 +16,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
@@ -26,12 +28,14 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"slices"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
@@ -65,6 +69,13 @@ type fakeWorker struct {
 	told     []string          // those requests, and
 	queries  map[string]string // what came with the last deployment of an app
 	before   func(r *http.Request)
+
+	keys     map[string]hpke.PrivateKey // by ID
+	old      bool                       // it sends no digests
+	loseSeal bool                       // the next answer with a sealed set is lost
+	losePut  bool                       // the next set is taken, and the answer lost
+	lie      func(*secretSet)           // changes those answers
+	refuseBy map[string]int             // orders that get this status, such as "PUT secrets"
 }
 
 // looked is when the worker's next look is, and so the time of an event that
@@ -75,8 +86,14 @@ type fakeApp struct {
 	last, current int
 	states        map[int]string
 	stopped       bool
-	secrets       map[string]string
-	data          []byte // a tar, sent in two halves
+	secrets       map[string]string // the file with plaintext, which outlives its adoption
+	sealed        *secretSet        // or nil
+	runs          map[string]string // what it was last started with
+	restarts      int               // for secrets
+	damaged       bool              // the sealed copy can't be read
+	unreadable    bool              // the plaintext can't be read
+	stuck         bool              // nor removed
+	data          []byte            // a tar, sent in two halves
 	files         map[int]map[string]string
 
 	orders // as told
@@ -125,9 +142,27 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			} else if a.stopped {
 				state = "stopped"
 			}
-			all = append(all, map[string]any{"name": name, "state": state, "current": a.current, "last": a.last, "versions": a.versions(), "secrets": slices.Collect(maps.Keys(a.secrets))})
+			about := map[string]any{"name": name, "state": state, "current": a.current, "last": a.last, "versions": a.versions(), "secrets": slices.Collect(maps.Keys(a.secrets))}
+			if a.unreadable {
+				about["secrets"], about["secrets_error"] = []string{}, "the plaintext can't be read"
+			}
+			if a.unreadable || len(a.secrets) > 0 { // left out if false
+				about["secrets_plaintext"] = true
+			}
+			if set, err := a.copy(); err != nil {
+				about["secrets"], about["secrets_error"] = []string{}, err.Error()
+			} else if set != nil {
+				about["secrets"], about["secrets_revision"] = set.names(), set.Revision
+				if !f.old {
+					about["secrets_digest"] = set.saved().digest()
+				}
+				if _, err := f.open(name, set); err != nil {
+					about["secrets_error"] = "no key\x1b[2J for them"
+				}
+			}
+			all = append(all, about)
 		}
-		json.NewEncoder(rw).Encode(map[string]any{"apps": all})
+		json.NewEncoder(rw).Encode(map[string]any{"apps": all, "secret_keys": slices.Collect(maps.Keys(f.keys))})
 		return
 	}
 	name, a := parts[1], f.apps[parts[1]]
@@ -139,12 +174,21 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 	if len(parts) > 2 {
 		what += " " + parts[2]
 	}
-	if a == nil && what != "PUT deployments" {
+	sets := what == "PUT secrets" && len(parts) == 3
+	if status := f.refuseBy[what]; status != 0 {
+		fail(status, "not today")
+		return
+	}
+	if a == nil && what != "PUT deployments" && !sets {
 		fail(404, "no such app")
 		return
 	}
 	if f.enforced == nil && what == "PUT limits" {
 		http.NotFound(rw, r)
+		return
+	}
+	if sets {
+		f.putSet(rw, r, name, fail)
 		return
 	}
 	switch what {
@@ -167,6 +211,8 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 		a.orders = o
 		f.owners[a.Owner] = a.OwnerLimits
+	case "POST secrets":
+		f.sealAll(rw, r, name, a, fail)
 	case "PUT deployments":
 		f.queries[name] = r.URL.RawQuery
 		if f.busy {
@@ -213,6 +259,13 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			a.states[version] = "building"
 		default:
 			a.states[version], a.current = "live", version
+			a.runs = maps.Clone(a.secrets)
+			if set, _ := a.copy(); set != nil {
+				a.runs, _ = f.open(name, set)
+			}
+			if strings.Contains(files["Dockerfile"], "needs KEY") && a.runs["KEY"] == "" {
+				a.states[version], a.current = "failed", 0
+			}
 		}
 		if f.drop > 0 {
 			f.drop--
@@ -262,6 +315,10 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			delete(a.use, "crashed")
 		}
 	case "PUT secrets":
+		if a.sealed != nil {
+			fail(409, "the app has a sealed set")
+			return
+		}
 		if f.logs == "disk full" {
 			fail(500, "no space left")
 			return
@@ -272,6 +329,10 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			fail(500, "<b>exited</b>")
 		}
 	case "DELETE secrets":
+		if a.sealed != nil {
+			fail(409, "the app has a sealed set")
+			return
+		}
 		if f.logs == "still needs it" {
 			fail(500, "KEY is not set")
 			return
@@ -325,6 +386,161 @@ func (f *fakeWorker) usage(rw http.ResponseWriter) {
 		owners = append(owners, args{"owner": n, "set": o, "limits": OwnerLimits{or(o.MemoryMB, 2048), or(o.DiskMB, 30720)}, "memory": 31 << 20, "disk": 700 << 20})
 	}
 	json.NewEncoder(rw).Encode(args{"at": time.Now().Unix(), "enforced": f.enforced, "apps": apps, "owners": owners, "group": args{"memory": 1}})
+}
+
+// open returns the values of a set, as the contract in docs/12 has it.
+func (f *fakeWorker) open(app string, set *secretSet) (map[string]string, error) {
+	values := map[string]string{}
+	for name, s := range set.Secrets {
+		key := f.keys[s.Key]
+		if key == nil {
+			return nil, &workerError{status: 412, text: "no such key"}
+		}
+		b, err := hpke.Open(key, hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("apps-platform secret v1\x00"+app+"\x00"+name), s.Sealed)
+		if err != nil || len(b) > maxSecret || !utf8.Valid(b) || bytes.ContainsRune(b, 0) || !secretRE.MatchString(name) || name == "PORT" {
+			return nil, &workerError{status: 400, text: name + " is bad"}
+		}
+		values[name] = string(b)
+	}
+	if len(values) > 50 {
+		return nil, &workerError{status: 400, text: "too many"}
+	}
+	return values, nil
+}
+
+func (f *fakeWorker) putSet(rw http.ResponseWriter, r *http.Request, name string, fail func(int, string)) {
+	set := &secretSet{}
+	d := json.NewDecoder(r.Body)
+	d.DisallowUnknownFields()
+	if err := d.Decode(set); err != nil || set.Revision < 1 || set.Secrets == nil {
+		fail(400, "not a set")
+		return
+	}
+	values, err := f.open(name, set)
+	if err != nil {
+		fail(err.(*workerError).status, err.Error())
+		return
+	}
+	a := f.apps[name]
+	if a == nil {
+		a = &fakeApp{states: map[int]string{}, files: map[int]map[string]string{}, secrets: map[string]string{}}
+		f.apps[name] = a
+	}
+	old, _ := a.copy() // any revision may replace one that is damaged
+	names := slices.Collect(maps.Keys(a.secrets))
+	if old != nil {
+		names = old.names()
+	}
+	lacks := slices.ContainsFunc(names, func(n string) bool { return set.Secrets[n].Sealed == nil })
+	switch {
+	case old == nil && a.unreadable:
+		fail(409, "the operator has to remove the file")
+		return
+	case lacks && (a.unreadable || len(a.secrets) > 0):
+		fail(409, "not adopted yet")
+		return
+	case old != nil && set.Revision < old.Revision:
+		fail(409, "an older revision")
+		return
+	case old != nil && set.Revision == old.Revision && !reflect.DeepEqual(set, old):
+		fail(409, "the same revision with other content")
+		return
+	}
+	a.sealed, a.damaged = set, false
+	if a.stuck {
+		fail(500, "removing the plaintext: not today")
+		return
+	}
+	a.secrets, a.unreadable = map[string]string{}, false
+	answer := map[string]any{"revision": set.Revision, "started": true}
+	if a.current != 0 && !a.stopped && !maps.Equal(values, a.runs) {
+		a.runs = values
+		a.restarts++
+		if f.logs == "needs another" {
+			answer["started"], answer["error"] = false, "<b>exited</b>"
+		}
+	}
+	if f.losePut {
+		f.losePut = false
+		panic(http.ErrAbortHandler)
+	}
+	json.NewEncoder(rw).Encode(answer)
+}
+
+// copy is the sealed set. One that is damaged doesn't matter while the plaintext
+// is there.
+func (a *fakeApp) copy() (*secretSet, error) {
+	switch {
+	case !a.damaged || a.sealed == nil:
+		return a.sealed, nil
+	case a.unreadable || len(a.secrets) == 0:
+		return nil, errors.New("the copy is damaged")
+	}
+	return nil, nil
+}
+
+func (f *fakeWorker) sealAll(rw http.ResponseWriter, r *http.Request, name string, a *fakeApp, fail func(int, string)) {
+	var order struct {
+		Key      string `json:"key"`
+		Revision int64  `json:"revision"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&order); err != nil || !strings.HasSuffix(r.URL.Path, "/secrets/seal") {
+		fail(400, "bad order")
+		return
+	}
+	key := f.keys[order.Key]
+	if key == nil {
+		fail(412, "no such key")
+		return
+	}
+	old, err := a.copy()
+	if err != nil {
+		fail(500, "can't be read")
+		return
+	} else if old == nil && a.unreadable {
+		fail(409, "the operator has to remove the file")
+		return
+	}
+	has := old
+	if has == nil {
+		has = &secretSet{Secrets: map[string]sealedSecret{}}
+	}
+	same := old != nil || len(a.secrets) == 0
+	for _, s := range has.Secrets {
+		same = same && s.Key == order.Key
+	}
+	if !same {
+		if order.Revision <= has.Revision {
+			fail(409, "not a higher revision")
+			return
+		}
+		values := a.secrets
+		if old != nil {
+			values, err = f.open(name, old)
+			if err != nil && slices.Equal(old.names(), slices.Sorted(maps.Keys(a.secrets))) { // its key is gone
+				values, err = a.secrets, nil
+			}
+			if err != nil {
+				fail(err.(*workerError).status, err.Error())
+				return
+			}
+		}
+		has = &secretSet{Revision: order.Revision, Secrets: map[string]sealedSecret{}}
+		for n, v := range values {
+			b, _ := hpke.Seal(key.PublicKey(), hpke.HKDFSHA256(), hpke.AES256GCM(), []byte("apps-platform secret v1\x00"+name+"\x00"+n), []byte(v))
+			has.Secrets[n] = sealedSecret{order.Key, b}
+		}
+		a.sealed, a.damaged = has, false // the plaintext stays until all of it comes back
+	}
+	if f.loseSeal {
+		f.loseSeal = false
+		panic(http.ErrAbortHandler)
+	}
+	answer := &secretSet{Revision: has.Revision, Secrets: maps.Clone(has.Secrets)}
+	if f.lie != nil {
+		f.lie(answer)
+	}
+	json.NewEncoder(rw).Encode(answer)
 }
 
 // page is at most 1000 lines of what comes after a time.
@@ -390,6 +606,26 @@ type env struct {
 	cfg    Config
 	worker *fakeWorker
 	url    string
+	log    slog.Handler // or nil
+	logged *logged      // what it logged, if log is nil
+}
+
+// logged is all that the publisher logged.
+type logged struct {
+	sync.Mutex
+	b bytes.Buffer
+}
+
+func (l *logged) Write(b []byte) (int, error) {
+	l.Lock()
+	defer l.Unlock()
+	return l.b.Write(b)
+}
+
+func (l *logged) String() string {
+	l.Lock()
+	defer l.Unlock()
+	return l.b.String()
 }
 
 // setup is a publisher where anna and bob are creators. No role can be changed
@@ -419,7 +655,7 @@ func setupWith(t *testing.T, s *accesstest.Server) *env {
 	ws.Config.ErrorLog = slog.NewLogLogger(slog.DiscardHandler, 0)
 	ws.StartTLS()
 	t.Cleanup(ws.Close)
-	e := &env{t: t, worker: f, cfg: Config{Name: "my-apps", PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", Scope: "publish",
+	e := &env{t: t, logged: &logged{}, worker: f, cfg: Config{Name: "my-apps", PublicURL: "https://console.example.com", Issuer: "https://login.example.com/realm", Scope: "publish",
 		AppsDomain: "apps.example.com", DataDir: dir, WorkerURL: strings.Replace(ws.URL, "127.0.0.1", "localhost", 1),
 		DatabaseURL: testDB(t), NtfyURL: "http://127.0.0.1:1", NtfyTokenFile: dir + "/ntfy",
 		WorkerCert: dir + "/client.crt", WorkerKey: dir + "/client.key", WorkerCA: dir + "/ca.crt"}}
@@ -467,7 +703,11 @@ func (e *env) start() {
 // they have ended.
 func (e *env) another() (p *Publisher, url string, stop func()) {
 	e.t.Helper()
-	p, err := New(e.cfg, slog.New(slog.DiscardHandler))
+	log := e.log
+	if log == nil {
+		log = slog.NewJSONHandler(e.logged, &slog.HandlerOptions{Level: slog.LevelDebug})
+	}
+	p, err := New(e.cfg, slog.New(log))
 	if err != nil {
 		e.t.Fatal(err)
 	}
@@ -997,7 +1237,10 @@ func TestAgentsAreToldToReadLogs(t *testing.T) {
 	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "Call get_logs") {
 		t.Fatal(text)
 	}
-	text := strings.ReplaceAll(instructions, "{{DOMAIN}}", "apps.example.com")
+	text := e.p.instructions()
+	if strings.Contains(text, "{{") || strings.Contains(text, "before the first deploy") {
+		t.Error("the instructions say what isn't true without a public key")
+	}
 	if !strings.Contains(text, "call get_logs") {
 		t.Error("the instructions don't mention get_logs, and tools' descriptions may not be loaded")
 	}

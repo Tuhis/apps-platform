@@ -99,8 +99,8 @@ first place to look.
 An app's secrets are sealed for a key that only the worker has
 ([`docs/12`](docs/12-durable-secrets.md)). The VM copies the private key from a share to
 memory, and the worker opens an app's secrets to start it or to check them. Without the key, what
-runs stays up, but an app that has sealed secrets can't be started. The publisher doesn't
-use this yet. For the operator:
+runs stays up, but an app that has sealed secrets can't be started. The publisher
+uses this once it has the public key: see `SECRETS_PUBLIC_KEY` below. For the operator:
 
 ```bash
 worker new-key | <what encrypts it>   # makes a pair. The private key goes to a pipe only: there is no other copy
@@ -186,6 +186,26 @@ the service. Each may write about 50 lines a second, and what is over that is
 left out and counted. The position is kept in the database, so an outage or a
 restart loses nothing that the VM still has.
 
+With `SECRETS_PUBLIC_KEY` set, the secrets that creators type are kept in the database,
+sealed so that only the worker can open them (`internal/publisher/secrets.go`, and
+[`docs/12-durable-secrets.md`](docs/12-durable-secrets.md) for why). The worker gets a
+copy of an app's whole set after each change and before a deployment, so a secret can
+be set before the first one. If the worker is away, the change is saved and sent again
+every half a minute. A set that is newer there than in the database, or has the same
+revision and other secrets, is never overwritten: the log says so, and the operator settles
+it with `secrets-adopt`. Without the setting, only the worker keeps secrets.
+
+Set it only when every copy of the publisher runs a release that knows it. An older one
+gives new secrets to the worker alone, in plaintext, and never sends what is sealed in
+the database. So if you have to go back to an older release, or take the setting away:
+
+- An app whose sealed set the worker has keeps running with it. An older release can't
+  change its secrets, as the worker refuses.
+- An app that got its secrets here before its first deployment doesn't get them. What is
+  then set by an older release is replaced once the setting is back, if the database has a
+  secret of the same name. The log names the app and its secrets: set those again.
+  Without the setting, this release refuses to change the secrets of an app that has some in the database.
+
 The operator's commands run in the publisher's container:
 
 ```bash
@@ -194,6 +214,7 @@ The operator's commands run in the publisher's container:
 /publisher admin release <app>
 /publisher admin delete <app>
 /publisher admin rebuild-all     # after losing the VM's disk
+/publisher admin secrets-adopt   # take over the secrets that only the worker has
 
 /publisher admin users           # name, ID, role, first visit, apps, whether an operator
 /publisher admin role <who> creator   # or viewer, or none. A username, or the login's ID before a first visit
@@ -207,6 +228,8 @@ The operator's commands run in the publisher's container:
 /publisher admin access-compare give <app> [<who>]   # the record is right. Or drop: OpenFGA is
 /publisher admin access-ask-all           # asks about everyone and every app who may open it
 /publisher admin access-close-all         # once: apps from before authors could choose become invite-only
+/publisher admin invites                  # the open invite links with their authors, and joins that aren't finished
+/publisher admin invite-end <app>         # ends an app's link
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
@@ -227,14 +250,27 @@ its maximum, and less memory than an app uses now; then nothing changes. During
 an update of the publisher, the leader may still be the release before, which can set
 them back: the new one corrects that within minutes.
 
-`rebuild-all` deploys the live version of every app that the worker no longer
-has, one after another, and can be repeated. The apps' data and secrets were
-only on that disk: apps start empty, and it lists the secrets to set again.
+`rebuild-all` deploys the live version of every app that the worker no longer has, one
+after another, and can be repeated. The apps' data was only on that disk: they start
+empty. An app is skipped if the VM doesn't have the key that its secrets are sealed for:
+run it again once it has. Secrets that aren't in the database are lost too, and it lists
+them to set again.
+
+`secrets-adopt` is needed once after `SECRETS_PUBLIC_KEY` is set, and after the database
+was restored from a backup: where the worker's secrets are newer or others, the worker's
+are taken, and it says which of the database's they replace. From plaintext it takes
+only what the database doesn't have. It then sends them back, and only when that has
+worked does the VM delete its plaintext. Until then the app's secrets can't be changed,
+and the publisher tries again every half a minute. An app is restarted only if the
+database had secrets, or newer values, that the VM lacked. It says for each app what it
+did, and can be repeated. No secret is ever shown. For what it can't settle, see
+[`docs/12`](docs/12-durable-secrets.md).
 
 People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, with
 the model in `internal/access/model.json`. Without its settings the
 publisher doesn't start. Someone new can sign in, and nothing else until the operator
-gives them a role: the notification about their first visit has the command.
+gives them a role (the notification about their first visit has the command) or they
+join through an [invite link](#invite-links).
 
 | | No role | Viewer | Creator |
 |---|---|---|---|
@@ -297,10 +333,9 @@ the screen, can't be read or used, or is refused by the content policy. CI keeps
 every page with the run.
 
 Operators have pages of their own there, below `/operator`: every app, people with their roles
-and limits, repairs, and agents' notes. They do what the commands above do, except `access-init`,
-those about who can open an app (`access` and the other `access-` ones) and those about alarms,
-which have no page yet. For anyone else these addresses don't exist. The first operator is made with
-`admin operator`.
+and limits, who can open an app, invite links, repairs, alarms and agents' notes. They do what the
+commands above do, except `access-init` and `secrets-adopt`. For anyone else these addresses don't
+exist. The first operator is made with `admin operator`.
 
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one
 types a secret don't load it, and neither do refusals.
@@ -319,6 +354,38 @@ and set `WEBKIT=ws://127.0.0.1:3111/`:
 docker run --rm --init --network host mcr.microsoft.com/playwright:v1.66.1-noble \
   npx -y playwright@1.66.1 run-server --port 3111 --host 127.0.0.1
 ```
+
+### Invite links
+
+An app's author can make a link in the console or through an agent (`invite_link`). Whoever
+opens it can join the app: they become a viewer and its guest, and someone new gets an account
+with a one-time password on the way ([`docs/03`](docs/03-invite-links.md)). Links work with
+`INVITE_KEY_FILE`, a random key of at least 32 characters, and new accounts also with
+`REGISTRAR_URL` and `REGISTRAR_KEY_FILE`. Without the key nobody can join and nothing that is
+unfinished goes on. A new key ends all links.
+
+| Path | |
+|---|---|
+| `/join/…` | The link's pages. The proxy must let them through without a login, limit them for each address, and **keep their addresses out of its logs**: whoever has the address can join |
+| `/console.css` | The only thing that those pages load: the console's styles without its fonts. Without a login too |
+| `/joining` | For people who have an account. Needs the login, like the rest of the console, but no role |
+
+A link ends when its author ends it, when anyone removes a guest of the app, when the role of
+a guest is set to `none`, and when the app is deleted. It lets nobody in while its author can't
+publish.
+
+**What the operator does:**
+
+- Someone who joined needs nothing. A notification says who, where and through whose link.
+- An account that should stay without a role gets `admin role <who> none`. One that was just
+  left alone can get the viewer role through a link.
+- Disable accounts in the login, don't delete them: a deleted one's name can be had again.
+- Someone who lost their one-time password gets a new one in the login.
+- Before an account that came through a link becomes a creator or an operator, take it out of
+  the group of such accounts in the login. The commands and the operator's pages say so too.
+- **After a restore of the database**: take the key away *before* the publisher starts, set
+  `none` again where the collected logs say so, then put in a new key. Whoever had joined without
+  getting their role yet is reported, and `admin access-compare` lists them.
 
 ### Agents' notes
 
@@ -359,8 +426,8 @@ The publisher has the same two as `apps_publisher_access_…`.
 ### The registrar
 
 `/publisher registrar` is a separate program in the same image. It makes accounts in the
-login, Keycloak, for people who will join through a link
-([`docs/03-invite-links.md`](docs/03-invite-links.md#the-registrar)). Nothing uses it yet.
+login, Keycloak, for people who join through a link
+([`docs/03-invite-links.md`](docs/03-invite-links.md#the-registrar)). The publisher orders them.
 It is apart from the publisher because of its credential, which has rights over the accounts
 in one group and over no others: a test for each of them is in
 `internal/registrar/login_test.go`.

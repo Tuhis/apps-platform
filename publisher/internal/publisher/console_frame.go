@@ -37,6 +37,10 @@ func (p *Publisher) frame(ctx context.Context, u User, title, current string) (c
 
 // show sends a page. The policy is set here, so none can lack it.
 func (p *Publisher) show(rw http.ResponseWriter, status int, page console.Page) {
+	p.showAs(rw, status, page, "same-origin")
+}
+
+func (p *Publisher) showAs(rw http.ResponseWriter, status int, page console.Page, referrer string) {
 	b, err := console.Render(page)
 	if err != nil {
 		p.log.Error("rendering", "err", err)
@@ -46,7 +50,7 @@ func (p *Publisher) show(rw http.ResponseWriter, status int, page console.Page) 
 	h := rw.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", console.Policy(page))
-	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Referrer-Policy", referrer)
 	rw.WriteHeader(status)
 	rw.Write(b)
 }
@@ -76,8 +80,8 @@ func (p *Publisher) following(ctx context.Context, address string, apps []Status
 		if err != nil {
 			return f, err
 		}
-		fmt.Fprintf(h, "%q %q %t %t %d %d %d %q\n", s.Name, s.State, s.Stopped, s.Away, s.Live, s.Newest,
-			slices.Sorted(slices.Values(s.Versions)), slices.Sorted(slices.Values(s.Secrets)))
+		fmt.Fprintf(h, "%q %q %t %t %d %d %d %q %q %q\n", s.Name, s.State, s.Stopped, s.Away, s.Live, s.Newest,
+			slices.Sorted(slices.Values(s.Versions)), slices.Sorted(slices.Values(s.Secrets)), s.SecretsNote, s.SecretsError)
 		if v := s.Latest; v != nil {
 			fmt.Fprintf(h, "%d %q %q\n", v.Version, v.State, v.Error)
 		}

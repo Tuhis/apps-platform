@@ -106,6 +106,7 @@ func (p *Publisher) lead(ctx context.Context, conn *sql.Conn, jobs []func(contex
 	p.logsAt.Store(time.Now().Unix()) // what came before is another's to tell
 	p.alarmsAlive.Store(time.Now().Unix())
 	p.workerUp.Store(-1)
+	p.secretsDiffer.Store(-1)
 	p.leading.Store(true)
 	ctx, stop := context.WithCancel(ctx)
 	var running sync.WaitGroup

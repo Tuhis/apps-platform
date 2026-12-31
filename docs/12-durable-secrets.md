@@ -100,19 +100,26 @@ CREATE TABLE secrets (
 	key    text  NOT NULL, -- which key it is sealed for
 	sealed bytea NOT NULL,
 	revision bigint NOT NULL, -- of the app, when this was written
+	sum    bytea NOT NULL, -- the SHA-256 of sealed, made by the database
 	PRIMARY KEY (app, name, key)
 );
 ```
 
 An app's set is the newest row of each name. *Added 2026-12-30: `revision`. Two copies of
 the publisher can have different public keys in their settings while a key is being
-replaced, and must still send the same set.*
+replaced, and must still send the same set. And `secrets_unconfirmed` on `apps`: true from
+an adoption until the worker has taken the adopted set back. While the worker is away, such
+an app's secrets can't be changed: a set without one of those that the worker waits for would
+be refused, and so would every later one. And a table `secret_keys` with the keys that the
+worker held when the leader last saw it. Without it, a wrong public key could replace good
+values while the worker is away.*
 
 The limits stay: 50 secrets of 32 KB for each app, so 8 MB for a person with five
 apps. They are now checked in the publisher too.
 
 **Removing a secret or deleting an app** deletes the rows and the worker's copy at
-once. Older backups of the database still have the sealed value
+once. A trigger on `apps` does that for a deletion, so that it also holds for a release
+that doesn't know the table. Older backups of the database still have the sealed value
 until they expire.
 
 **The worker** gets an order to replace an app's sealed set, and one to seal what it has
@@ -124,7 +131,8 @@ set.
 ### The contract between the two
 
 They are separate modules and are deployed separately, so this is fixed here. The format is
-also pinned by `internal/worker/testdata/sealed-v1.json`, which the tests of both read.
+also pinned by `sealed-v1.json` and `digest-v1.json` in `internal/worker/testdata`, which the
+tests of both read.
 
 | | |
 |---|---|
@@ -132,10 +140,13 @@ also pinned by `internal/worker/testdata/sealed-v1.json`, which the tests of bot
 | Keys, as text | Standard base64 of the 32 or the 1,216 bytes |
 | Key ID | The first 8 bytes of the public key's SHA-256, in hex |
 | A set, in JSON | `{"revision": 7, "secrets": {"API_KEY": {"key": "<ID>", "sealed": "<base64>"}}}` |
+| A set's digest | SHA-256, in hex, of `apps-platform secrets v1`, NUL, the revision in decimal, NUL, and then for each secret, ordered by the bytes of its name: the name, NUL, the key's ID, NUL, and the 32 bytes of the SHA-256 of the sealed value |
 
 `GET /v1/apps` also has `secret_keys`, the IDs of the keys that the worker holds. Each app
-has `secrets_revision`, which is 0 without a sealed set, `secrets_error` if its secrets
-can't be opened, and `secrets_plaintext` as long as the VM has a file with their plaintext.
+has `secrets_revision`, which is 0 without a sealed set, `secrets_digest` of that set,
+`secrets_error` if its secrets can't be opened, and `secrets_plaintext` as long as the VM has a
+file with their plaintext. *Added 2026-12-30: the digest. A database that was restored from a
+backup and changed since can have the worker's revision and other secrets.*
 
 `PUT /v1/apps/{app}/secrets` takes a set. The worker opens every value before it keeps
 any. An app that it doesn't know is made, without a version. It answers 200 with
@@ -181,10 +192,48 @@ in the VM, and the publisher sends what it has. An app that is deleted loses its
   otherwise lose what people type.
 - An app that still has plaintext secrets is adopted before its first change. If
   `secrets_plaintext` is still true after that, the adopted set is sent back first.
-- If the worker has a higher revision, nothing is changed or sent, and the creator is told
-  to ask the operator (D5). **One case is left**: the database is restored from an old
-  backup, the worker is away, and secrets are changed often enough to pass its revision.
-  The set from the database then wins.
+- *Added 2026-12-30:* **what the database has wins over the plaintext.** An app looks as if it
+  had never been adopted if its sealed copy is damaged before the plaintext is gone, and the
+  database may have newer values by then. So if the database has every name that the worker
+  lists, that set is sent. Otherwise the app is adopted, and only the names that the database
+  lacks are taken. A value counts as lacking if the worker doesn't hold its key. For this to be
+  right, the plaintext must never be the newer one. So without a public key, the publisher
+  refuses to change the secrets of an app that has some in the database. An older release
+  doesn't: the README says what that means. *Corrected 2026-12-30:* the older value can win in
+  one more case. The answer to an adoption is lost, the worker goes away, and the only name
+  that the database lacked is set here. The worker's set then has the same revision and another
+  digest, and no name is missing. That looks like a newer set from
+  before the database was restored, so `secrets-adopt` takes the worker's. Nobody can tell the
+  two apart. So the log and the audit table name each secret of which an adoption gave up one
+  value.
+- If an adoption would give the app more than 50 secrets, nothing is sealed, and the creator
+  first removes some that only the database has.
+- If the answer to the first adoption is lost, the next change repeats it, as long as the
+  database has no secrets of the app. If it has some, the operator does.
+- If the worker has a higher revision, or the same one with another digest, nothing is changed
+  or sent, and the creator is told to ask the operator (D5). **One case is left**: the database
+  is restored from an old backup, the worker is away, and secrets are changed often enough to
+  pass its revision. The set from the database then wins.
+- While the worker is away, a change is saved only if the worker was last seen with the
+  private half of the publisher's key.
+- **Two states that `secrets-adopt` can't settle** need a restored database and one more fault:
+  the VM's copy is damaged and the database lacks some of the app's secrets, or the worker is
+  ahead with a set for a key that is gone. First make sure that the key isn't only late.
+  *Corrected 2026-12-31:* giving up the VM's copy takes these steps, as nothing warns
+  afterwards about what is missing.
+  1. Note the names of the app's secrets from `/appdata/apps/<app>/sealed.json` in the VM,
+     where only the values are sealed. If the file is too damaged to read, ask the creator
+     which ones the app needs. The app's page doesn't tell: it lists what the database has,
+     and leaves out the names that only the VM has.
+  2. Move that file out of the app's directory, and keep it in case the key turns up. The
+     worker then takes any revision again, and gets what the database has within half a
+     minute, if it holds the keys for it.
+  3. The creator sets the others again, and also those that they changed since the backup:
+     the database has their old values, and nothing says so.
+
+  Until the next set arrives, the app has no secrets. If the worker was started since the
+  fault, it restarts a running app without them within about a minute. Otherwise the app
+  keeps its old ones until it is started again.
 - The leader sends sets again only for apps that the worker knows. The others get theirs
   with a deploy (D7) or `rebuild-all`.
 

@@ -107,8 +107,9 @@ func TestOperatorsPagesAnswerAnOperator(t *testing.T) {
 	e.must(anna, "send_feedback", note("It failed."))
 	e.leftOut("todo", bob)
 	e.raise("killed")
+	e.openLink("todo")
 	patterns := operatorPatterns(e)
-	if len(patterns) != 38 {
+	if len(patterns) != 41 {
 		t.Fatal(len(patterns), patterns)
 	}
 	for _, pattern := range patterns {
@@ -277,6 +278,7 @@ func TestEveryChangeIsRecordedAndTold(t *testing.T) {
 	e.share("poll/everyone")
 	e.leftOut("poll", as{})
 	e.asBefore("quiet")
+	e.openLink("todo")
 	e.raise("killed")
 	stream := &alarmStream{drills: make(chan string, 10)}
 	e.worker.Lock()
@@ -316,6 +318,7 @@ func TestEveryChangeIsRecordedAndTold(t *testing.T) {
 		{"/operator/repairs/access/todo/give/id-carl", nil, accessChanged, "give guest id-carl", "let in again what the record of todo says: guest carl (id-carl)", func() bool { return e.getsIn(carl, "todo") }},
 		{"/operator/repairs/access/poll/drop/everyone", nil, accessChanged, "drop everyone", "took out of the record of poll: everyone", func() bool { return !e.getsIn(carl, "poll") }},
 		{"/operator/apps/poll/access/everyone", nil, accessChanged, "everyone", "opened poll to everyone here", func() bool { return e.getsIn(carl, "poll") }},
+		{"/operator/apps/todo/link/end", nil, inviteEnded, "by the operator", "ended the invite link of todo", func() bool { return e.count(`SELECT count(*) FROM invites WHERE ended IS NULL`) == 0 }},
 		{"/operator/alarms/1/acknowledge", url.Values{"seen": {"0"}}, "alarm.acknowledged", "alarm 1", "acknowledged alarm 1", func() bool { return e.count(`SELECT count(*) FROM alarms WHERE acknowledged IS NULL`) == 0 }},
 		{"/operator/alarms/test", nil, "alarm.tested", "", "is raising an alarm as a test", func() bool { return strings.HasPrefix(<-stream.drills, "test") }},
 		{"/operator/repairs/close", nil, closingAll, "", "is making every app invite-only that nobody has set", func() bool { return !e.getsIn(carl, "quiet") }},
@@ -648,6 +651,11 @@ func (e *env) leftOut(app string, who as) {
 	e.exec(`INSERT INTO guests (app, user_id, rev, added) VALUES ($1, $2, 1, 0)`, app, who.id)
 }
 
+// openLink is one that lets nobody in, as there is no key here.
+func (e *env) openLink(app string) {
+	e.exec(`INSERT INTO invites (app, number, key, made) VALUES ($1, 'N', 'K', 0)`, app)
+}
+
 func (e *env) raise(kind string) {
 	e.t.Helper()
 	if err := e.p.alarm(e.t.Context(), alarmLine{Kind: kind, Program: "/bin/<b>evil</b>", Detail: "uid=1"}); err != nil {
@@ -877,5 +885,86 @@ func TestAlarmsOnThePage(t *testing.T) {
 	e.worker.Unlock()
 	if status, _, text := e.send(olga, "/operator/alarms/test", nil, nil); status != 400 || !strings.Contains(plainText(text), "The app server doesn't answer") {
 		t.Fatal(status, plainText(text))
+	}
+}
+
+// Links on the operator's pages: a role that is taken ends them, and an account
+// that the registrar made gets no more rights without a warning.
+func TestTheOperatorsPagesAndLinks(t *testing.T) {
+	e, _, f := inviting(t)
+	e.visit(olga)
+	e.admin("POST", "/operator/id-olga/on")
+	link := e.link("todo")
+	e.registers(link, e.form(link), "zoe")
+	if f.orders != 1 {
+		t.Fatal(f.orders)
+	}
+	e.role(bob, access.Viewer)
+	e.joins(bob, link)
+
+	const made, zoe = "This account was made through an invite link.", "/operator/people/id-zoe"
+	e.see(zoe+"/role", made, "Before you make them a creator", "It also ends those apps’ invite links.")
+	e.see(zoe+"/operator", made, "Before you make them an operator")
+	for _, page := range []string{"/role", "/operator"} {
+		if text := e.see("/operator/people/id-bob" + page); strings.Contains(text, made) {
+			t.Error(page, text)
+		}
+	}
+	wantText(t, e.admin("POST", "/operator/id-zoe/on"), "TAKE IT OUT OF THE GROUP")
+	for _, path := range []string{"/operator/id-zoe/off", "/operator/id-bob/on", "/operator/id-bob/off"} {
+		if text := e.admin("POST", path); strings.Contains(text, "GROUP") {
+			t.Error(path, text)
+		}
+	}
+
+	if status, _, text := e.send(olga, "/operator/people/id-bob/role", url.Values{"role": {"none"}}, nil); status != 303 {
+		t.Fatal(status, text)
+	}
+	e.staysOut(dave, link, errLink)
+	if n := e.count(`SELECT count(*) FROM audit WHERE event = $1 AND user_id = 'id-olga' AND app = 'todo'`, inviteEnded); n != 1 {
+		t.Error("the audit log doesn't say who ended the link:", n)
+	}
+}
+
+func TestTheOperatorsLinksPage(t *testing.T) {
+	e, _, _ := inviting(t)
+	e.visit(olga)
+	e.admin("POST", "/operator/id-olga/on")
+	const page = "/operator/links"
+	e.see("/operator", "Invite links")
+	e.see(page, "No open invite links.")
+	if text := e.see("/operator/apps/todo/access"); strings.Contains(text, "Invite link") {
+		t.Error(text)
+	}
+	link := e.link("todo")
+	e.see(page, "One invite link is open.", "todo by anna", "Nobody has joined through it", "End it")
+	e.joins(bob, link)
+	e.see(page, "One person has joined through it")
+	e.exec(`INSERT INTO joins (app, number, key, name, taken, state, user_id, form) VALUES ('todo', 'N', 'K', 'kim', 0, 'ordered', '', 'F'), ('todo', 'N', 'K', '<b>', 0, 'recorded', 'id-kim', 'G')`)
+	e.see(page, "kim joins todo, since", "Their account is being made, and stays so", "Waits for the role, and stays so")
+	// Whoever sees the link could join.
+	secret := link[strings.LastIndex(link, "/")+1:]
+	for _, path := range []string{page, "/operator/apps/todo", "/operator/apps/todo/access", "/operator/apps/todo/link/end"} {
+		if status, text := e.browse(olga, "GET", path, nil, nil); status != 200 || strings.Contains(text, secret) || strings.Contains(text, "<b><b>") {
+			t.Errorf("%s: %d %s", path, status, text)
+		}
+	}
+	e.see("/operator/apps/todo/access", "Invite link It has one", "bob id-bob Joined through the link")
+	e.key("")
+	e.see(page, "Invite links are switched off.", "todo by anna")
+	e.key(testInviteKey)
+	if status, to, text := e.send(olga, "/operator/apps/todo/link/end", nil, nil); status != 303 || to != page {
+		t.Fatal(status, to, text)
+	}
+	e.see(page, "No open invite links.")
+	e.staysOut(dave, link, errLink)
+	e.wantIn("todo", anna, bob)
+	for _, app := range []string{"todo", "nothing"} {
+		if status, _ := e.browse(olga, "GET", "/operator/apps/"+app+"/link/end", nil, nil); status < 400 {
+			t.Error(app, status)
+		}
+		if status, _, _ := e.send(olga, "/operator/apps/"+app+"/link/end", nil, nil); status < 400 {
+			t.Error(app, status)
+		}
 	}
 }

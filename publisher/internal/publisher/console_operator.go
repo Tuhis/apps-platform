@@ -106,6 +106,7 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 
 	operate("GET /operator", p.operatorApps)
 	operate("GET /operator/apps/{app}", p.operatorApp)
+	operate("GET /operator/links", p.operatorLinks)
 	operate("GET /operator/people", p.operatorPeople)
 	operate("GET /operator/people/{id}", p.operatorPerson)
 	operate("GET /operator/repairs", p.operatorRepairs)
@@ -142,7 +143,7 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 		if !r.PostForm.Has("role") {
 			return "", retry("Choose one of the three.")
 		}
-		_, err = p.setRole(ctx, u, id, name, access.Role(r.PostForm.Get("role")))
+		_, _, err = p.setRole(ctx, u, id, name, access.Role(r.PostForm.Get("role")))
 		return operatorPerson(id), err
 	})
 	change("/operator/people/{id}/operator", p.askOperator, func(ctx context.Context, r *http.Request, u User) (string, error) {
@@ -219,6 +220,9 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 	change("/operator/apps/{app}/access/everyone", p.askEveryone, func(ctx context.Context, r *http.Request, u User) (string, error) {
 		app := r.PathValue("app")
 		return operatorApp(app) + "/access", saved(p.setSharing(ctx, u, app, "everyone", ""))
+	})
+	change("/operator/apps/{app}/link/end", p.askEndLink, func(ctx context.Context, r *http.Request, u User) (string, error) {
+		return "/operator/links", p.endInviteOf(ctx, u, r.PathValue("app"))
 	})
 	change("/operator/repairs/access/{app}/{what}/{who}", p.askSettle, func(ctx context.Context, r *http.Request, u User) (string, error) {
 		what, user, err := settling(r)

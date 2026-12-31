@@ -257,6 +257,19 @@ func (c *Client) write(ctx context.Context, writes, deletes []tuple) error {
 	return c.call(ctx, http.MethodPost, "/stores/"+at.store+"/write", body, nil)
 }
 
+// AddViewer adds that role and takes none away.
+func (c *Client) AddViewer(ctx context.Context, user string) error {
+	if !UserID.MatchString(user) {
+		return errors.New("not a user's ID")
+	}
+	at, err := c.find(ctx)
+	if err != nil {
+		return err
+	}
+	return c.call(ctx, http.MethodPost, "/stores/"+at.store+"/write", map[string]any{"authorization_model_id": at.model,
+		"writes": map[string]any{"tuple_keys": []tuple{{"user:" + user, string(Viewer), platform}}, "on_duplicate": "ignore"}}, nil)
+}
+
 // Standing is who has what. It is for showing to the operator: what someone may
 // do is for May to say.
 type Standing struct {

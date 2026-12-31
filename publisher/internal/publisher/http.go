@@ -18,6 +18,10 @@ func (p *Publisher) Handler() http.Handler {
 	mux.HandleFunc("PUT /uploads/{id}", p.uploadHandler)
 	mux.HandleFunc("GET /downloads/{id}", p.downloadHandler)
 	mux.HandleFunc(console.AssetPattern, console.ServeAsset)
+	mux.HandleFunc("GET "+console.JoinStyles, console.ServeJoinStyles)
+	join := http.NewServeMux()
+	p.joinRoutes(join)
+	mux.Handle(joinPath, http.NewCrossOriginProtection().Handler(join))
 	mux.Handle("/", p.console())
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		h := rw.Header()
