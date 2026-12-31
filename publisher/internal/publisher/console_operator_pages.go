@@ -270,7 +270,7 @@ func (p *Publisher) operatorApp(rw http.ResponseWriter, r *http.Request, u User)
 		default:
 			page.OpenTo = "Only its author."
 		}
-		page.NotYet = notInForceFor(shared)
+		page.NotYet = shared.notInForce(untilDecided)
 	}
 	if page.OperatorFrame, err = p.operatorFrame(r.Context(), u, "Operator: "+app, "apps"); err != nil {
 		return err
@@ -842,14 +842,6 @@ func (p *Publisher) askClose(ctx context.Context, r *http.Request) (*console.Ope
 		Button: []console.Phrase{phrase("Close and remove")}, Back: "/operator/notes", Facts: []console.OperatorFact{notified}}, nil
 }
 
-// notInForceFor is Shared.notInForce for an operator, who has to decide.
-func notInForceFor(s *Shared) string {
-	if !s.Unknown && s.InForce && s.Left != nil {
-		return "Not let in until you decide on Repairs who is right: " + strings.Join(s.Left, ", ") + "."
-	}
-	return s.notInForce()
-}
-
 func (p *Publisher) operatorSharing(rw http.ResponseWriter, r *http.Request, u User) error {
 	app := r.PathValue("app")
 	s, err := p.sharedNow(r.Context(), app)
@@ -869,7 +861,7 @@ func (p *Publisher) operatorSharing(rw http.ResponseWriter, r *http.Request, u U
 		return err
 	}
 	page.Author = console.OperatorWho{ID: s.Owner, Name: names[s.Owner]}.Shown()
-	page.NotYet = notInForceFor(s)
+	page.NotYet = s.notInForce(untilDecided)
 	for i := range page.Guests {
 		g := &page.Guests[i]
 		g.Shown = g.ID
@@ -1156,7 +1148,7 @@ func (p *Publisher) operatorClose(rw http.ResponseWriter, r *http.Request, u Use
 		} else if s, err := p.sharedNow(r.Context(), a.name); err != nil {
 			return err
 		} else {
-			row.Text = notInForceFor(s)
+			row.Text = s.notInForce(untilDecided)
 		}
 		page.Closed = append(page.Closed, row)
 	}

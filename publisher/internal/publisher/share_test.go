@@ -665,7 +665,7 @@ func TestNotInForceHidesNobodyWhoIsLeftOut(t *testing.T) {
 		{Shared{Left: []string{"bob", "carl"}}, []string{late, left}},
 		{Shared{Unknown: true}, []string{"can’t be told"}},
 	} {
-		got := c.s.notInForce()
+		got := c.s.notInForce(untilLooked)
 		if c.says == nil && got != "" {
 			t.Error(got)
 		}

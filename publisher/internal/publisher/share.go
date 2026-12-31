@@ -294,8 +294,10 @@ func (p *Publisher) nowShared(ctx context.Context, u User, app string, inForce b
 
 const sharingChanged = "Who can open it is changed."
 
+const untilLooked, untilDecided = "the operator has looked at it", "you decide on Repairs who is right"
+
 // notInForce says so on a page, or is empty.
-func (s *Shared) notInForce() string {
+func (s *Shared) notInForce(until string) string {
 	var all []string
 	switch {
 	case s.Unknown:
@@ -304,14 +306,14 @@ func (s *Shared) notInForce() string {
 		all = append(all, "The last change is saved, but not in force yet. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds.")
 	}
 	if s.Left != nil {
-		all = append(all, "Not let in until the operator has looked at it: "+strings.Join(s.Left, ", ")+".")
+		all = append(all, "Not let in until "+until+": "+strings.Join(s.Left, ", ")+".")
 	}
 	return strings.Join(all, " ")
 }
 
 // sharingForms are what the author and an operator choose from.
 func (p *Publisher) sharingForms(ctx context.Context, s *Shared, to string) (console.SharingForms, error) {
-	f := console.SharingForms{App: s.App, To: to, Everyone: s.Everyone, Most: len(s.Guests) >= maxGuests, NotYet: s.notInForce()}
+	f := console.SharingForms{App: s.App, To: to, Everyone: s.Everyone, Most: len(s.Guests) >= maxGuests, NotYet: s.notInForce(untilLooked)}
 	can, err := p.canBeAdded(ctx)
 	if err != nil {
 		return f, err
