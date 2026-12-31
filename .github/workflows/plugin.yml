@@ -1,5 +1,5 @@
-# Tests the plugin (plugin/) in a real opencode, and that it is still valid for
-# Claude Code. Nothing here deploys it: both clients read it from main.
+# Tests the plugin (plugin/) in a real opencode, that it is still valid for Claude
+# Code, and the server of its static template. Nothing here deploys it: both clients read it from main.
 #
 # GitHub's own runners, never self-hosted ones: this repo is public, so anyone
 # can open a pull request that changes what runs here. It has no secrets, since
@@ -37,3 +37,17 @@ jobs:
         working-directory: plugin-test
       - run: npm test
         working-directory: plugin-test
+  static-template:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: plugin/templates/static/go.mod
+          cache: false
+      - run: |
+          cp plugin/templates/static/{main.go,go.mod} plugin-test/testdata/static_test.go "$RUNNER_TEMP"
+          cd "$RUNNER_TEMP" && test -z "$(gofmt -l .)" && go vet . && go test .

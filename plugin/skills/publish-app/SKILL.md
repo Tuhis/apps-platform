@@ -45,6 +45,11 @@ Names come as UTF-8, which Node and Flask read as Latin-1, so that "Mäkinen" tu
 into "MÃ¤kinen". Their templates have a function that puts it right: use it for every
 name. Go reads them right.
 
+The `static` template serves what is in `public`, compressed, from a small server in
+`main.go`. Change the pages only, and leave the server and the `Dockerfile` as they are.
+An address without a file is a 404, so an app with a client-side router needs its links to
+work with that, for example with `#`.
+
 The `go` template puts the pages in `public` into the program, which is the only file in
 its image: there is no shell. Keep `FROM golang:1.27-alpine` as it is, because the server
 has that image ready with SQLite compiled, and building with another takes minutes. You don't need
