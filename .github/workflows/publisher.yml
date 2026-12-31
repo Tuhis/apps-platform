@@ -59,7 +59,7 @@ jobs:
       - name: Start the servers
         run: |
           [ "$PART" = rest ] || only="openfga-1 openfga-2"
-          docker compose -f compose.test.yaml up -d --quiet-pull $only > "$RUNNER_TEMP/compose.log" 2>&1 &
+          { docker compose -f compose.test.yaml up -d --quiet-pull $only; echo $? > "$RUNNER_TEMP/started"; } > "$RUNNER_TEMP/compose.log" 2>&1 &
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         with:
           go-version-file: publisher/go.mod
@@ -76,7 +76,9 @@ jobs:
       - name: Wait for the servers
         run: |
           [ "$PART" = rest ] || only="openfga-1 openfga-2"
-          docker compose -f compose.test.yaml up -d --quiet-pull --wait $only || { cat "$RUNNER_TEMP/compose.log"; exit 1; }
+          # Two at once would both make the same containers.
+          timeout 300 sh -c 'until [ -s "$RUNNER_TEMP/started" ]; do sleep 0.3; done' || true
+          docker compose -f compose.test.yaml up -d --wait $only || { cat "$RUNNER_TEMP/compose.log"; exit 1; }
       - name: Test
         run: |
           [ "$PART" != rest ] || go test -race $(go list ./... | grep -v '/internal/publisher$')
