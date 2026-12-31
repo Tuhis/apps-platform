@@ -176,8 +176,10 @@ in
           assert {k: v for k, v in after.items() if k != "crew4"} == {k: v for k, v in before.items() if k != "crew4"}, after
           assert same == [container(a) for a in crew[:3]] + [container("quiet")]
           vm.succeed("journalctl -u apps-worker | grep 'ending an app' | grep crew4")
-          # The control: without the group's limits nobody is ended.
-          vm.succeed("systemctl set-property --runtime apps-u40.slice MemoryHigh=infinity MemoryMax=infinity")
+          # The control: with more for the group nobody is ended. Set by the worker,
+          # which puts back within a minute what somebody else changes.
+          limits("crew4", owner=40, owner_limits={"memory_mb": 2048})
+          vm.wait_until_succeeds(f"grep -x {2048 * 2**20} /sys/fs/cgroup/apps.slice/apps-u40.slice/memory.high", timeout=90)
           count = len(of(usage(), "crew4")["events"])
           order("crew4", "/hold?n=400")
           assert get("crew4") == "ok\n" and len(of(usage(), "crew4")["events"]) == count
@@ -243,12 +245,15 @@ in
 
       with case("the quiet app doesn't notice them"):
           def unlimit():
+              # Or it would put the limits back during the control.
+              vm.succeed("systemctl kill -s STOP apps-worker")
               vm.succeed("systemctl set-property --runtime apps-u40.slice CPUWeight=10000")
               for d in vm.succeed("ls -d /sys/fs/cgroup/apps.slice/apps-u40.slice/apps-*").split():
                   vm.succeed(f"systemctl set-property --runtime {d.split('/')[-1]} CPUQuota=")
               for name in crew:
                   vm.succeed(f"docker update --cpus 4 app-{name}")
           def limit():
+              vm.succeed("systemctl kill -s CONT apps-worker")
               limits("crew0", owner=40, owner_limits={"memory_mb": 512})
               vm.succeed("systemctl set-property --runtime apps-u40.slice CPUWeight=100")
           compare("CPU", lambda: [order(a, "/burn?n=4&s=13") for a in crew], unlimit, limit)
