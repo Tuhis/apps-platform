@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.3.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.2.0...publisher/v1.3.0) (2026-12-31)
+
+
+### Features
+
+* **publisher:** your passkeys on a page of the console, with a way to remove each (R18) ([#126](https://github.com/Tuhis/apps-platform/issues/126)) ([479556b](https://github.com/Tuhis/apps-platform/commit/479556b67547862e89590c2ac7333b29f17cb799))
+
 ## [1.2.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.1.0...publisher/v1.2.0) (2026-12-31)
 
 
