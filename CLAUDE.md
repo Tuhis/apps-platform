@@ -21,7 +21,12 @@ decisions only in the design doc.
   repo; don't quote them here. Nor describe a weakness that isn't fixed yet:
   `SECURITY.md` says where it goes.
 - **Merging to `main` is deploying.** The VM switches to it by itself. Change
-  `main` only through a pull request.
+  `main` only through a pull request. The publisher is deployed when its release
+  pull request is merged, so the VM must keep working with the last release.
+- **Commit messages and PR titles are Conventional Commits**, like
+  `feat(publisher): what changes`. The title becomes the commit on `main`, and
+  release-please makes the publisher's releases from it: `feat`, `fix` and `!`
+  release a change in `publisher/`, and other types or none don't.
 - **Friends' code is hostile.** Assume an app will try to reach the VM, other
   apps and the private network. A change must not weaken a layer listed in the
   README because another layer would still hold.

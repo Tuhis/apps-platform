@@ -520,8 +520,19 @@ isn't a guest of it; the app must be invite-only then. It serves what it found a
 `/publisher import <directory>` moves the record and the files of a publisher
 from before it used Postgres, unless the database is in use already.
 
-Settings are environment variables: see `main.go`. The `publisher` workflow
-pushes `ghcr.io/tuhis/apps-publisher`.
+Settings are environment variables: see `main.go`.
+
+### Releases
+
+[release-please](https://github.com/googleapis/release-please) keeps a pull request open
+with the publisher's next version and its changelog, made from the titles of what was
+merged: `fix:` is a patch, `feat:` a minor and `!` a major version. Merging it tags
+`publisher/vX.Y.Z`, and the `release` workflow tests that commit and pushes
+`ghcr.io/tuhis/apps-publisher:X.Y.Z`. The private repo then deploys it by itself.
+
+The VM and the plugin have no releases, and are ahead of the publisher until then. So
+the worker must keep working with the publisher's last release, and the plugin's skill
+must not describe what isn't released.
 
 ## The plugin for agents
 

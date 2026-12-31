@@ -6,7 +6,15 @@
     "enabled": true,
     "schedule": ["before 6am on monday"]
   },
+  "semanticCommits": "enabled",
   "packageRules": [
+    {
+      "description": "What goes into the publisher's image is a fix, so that release-please releases it: a chore would wait for the next release. On its own branch, so that the same update elsewhere can't decide the type.",
+      "matchFileNames": ["publisher/Dockerfile", "publisher/go.mod"],
+      "semanticCommitType": "fix",
+      "semanticCommitScope": "publisher",
+      "additionalBranchPrefix": "publisher-"
+    },
     {
       "description": "The VM's packages, gVisor among them, come only from flake.lock. Open their pull request before the others, or the limit on how many are opened at a time can keep it waiting.",
       "matchUpdateTypes": [
