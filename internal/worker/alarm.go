@@ -14,6 +14,7 @@ import (
 	"regexp"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -389,7 +390,12 @@ func (w *Worker) drill(_ http.ResponseWriter, r *http.Request) (any, error) {
 	}
 	defer os.RemoveAll(dir)
 	copied := filepath.Join(dir, "drill-"+id)
-	if err := os.WriteFile(copied, b, 0o700); err != nil {
+	// Whatever starts while the file is open for writing would have it open too,
+	// and the kernel wouldn't run it.
+	syscall.ForkLock.RLock()
+	err = os.WriteFile(copied, b, 0o700)
+	syscall.ForkLock.RUnlock()
+	if err != nil {
 		return nil, err
 	}
 	ctx, cancel := context.WithTimeout(detached(r), drillFor)
