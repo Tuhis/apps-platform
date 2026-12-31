@@ -136,6 +136,23 @@ the operator's command uses also removes `creator`, so it isn't used here. So ne
 nor a promotion is undone, whenever it comes. If the role has changed since, step 4 closes the
 join without giving one, and the next try goes by the person's role at that time.
 
+*Added 2026-12-30, with IL2 and IL3:*
+
+- For someone who has an account nothing slow stands between steps 1 and 3, so they are one
+  transaction.
+- The way to the login can't have the link in its address: the login gets that address and
+  logs it. So opening the link sets a cookie for the console's host, which `/joining` reads,
+  and that page needs the login. Nothing changes here by opening the link, as D9 asks.
+- After joining, the page forwards to the app by itself instead of a redirect, which browsers
+  refuse for a form that leads to another site.
+- If the account was made but step 3 fails, the join is given up and the operator told, with
+  the account's ID.
+- A form that was sent once can't be sent with another name. After a name that is in use, the
+  page has a new form.
+- Step 3 also looks whether the link's author was made something other than a creator since the
+  first check.
+- An author who adds guests by hand can't use up the places that step 1 holds.
+
 The daily limit counts the audit log, like the others, so deleting an app doesn't reset it. It
 counts tries, also those that fail. So whoever has the link can use it up for the day. That
 stops only new accounts: people who have one can still join, and the page says so.
@@ -187,6 +204,10 @@ rights over one group (its members, and who is in it):
 | Change settings | Refused |
 | Reset, disable or delete an account in the group | **Works**, which the design has to live with |
 | Take an account out of the group after making it, to give these rights up | Refused. So the operator does it |
+
+*2026-12-31*: the operator has to take such an account out of the group before it becomes a
+creator, or an operator, which [R4](04-new-console.md) made possible since. The commands
+`admin role` and `admin operator` say so, and so do R4's pages that ask before such a change.
 
 The first sign-in with a one-time password asked for a new one, then for an email address and
 a name, and then went back to where it had started.

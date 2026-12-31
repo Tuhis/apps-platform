@@ -108,7 +108,7 @@ func writes(s *accesstest.Server) { s.Drop.Store(0) }
 // backupRecord returns a function that puts the database back as it is now.
 func (e *env) backupRecord() (restore func()) {
 	e.t.Helper()
-	tables := []string{"users", "apps", "guests", "audit", "versions", "uploads"}
+	tables := []string{"users", "apps", "guests", "audit", "versions", "uploads", "invites", "joins"}
 	e.exec(`DROP SCHEMA IF EXISTS backup CASCADE`)
 	e.exec(`CREATE SCHEMA backup`)
 	for _, table := range tables {
@@ -267,7 +267,7 @@ func TestFortyGuests(t *testing.T) {
 	e, _ := shared(t)
 	add := func(id string) error {
 		return e.p.changeSharing(t.Context(), operator, "todo", func(tx *sql.Tx, s *sharing, rev int64) (string, error) {
-			return addGuest(t.Context(), tx, s, id, rev)
+			return addGuest(t.Context(), tx, s, id, rev, false)
 		})
 	}
 	for i := range maxGuests - 1 {

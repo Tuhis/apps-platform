@@ -719,9 +719,22 @@ func (p *Publisher) askRole(ctx context.Context, r *http.Request) (*console.Oper
 		return nil, err
 	}
 	if len(apps) > 0 {
-		page.Facts = append(page.Facts, mind(phrase("They are still a guest of "+counted(len(apps), "app", "apps")+". With nothing they can’t open any, but could again with a role.")))
+		page.Facts = append(page.Facts, mind(phrase("They are still a guest of "+counted(len(apps), "app", "apps")+". With nothing they can’t open any, but could again with a role. It also ends those apps’ invite links.")))
+	}
+	if now != "Creator" {
+		return page, p.mindMadeByLink(ctx, page, "Before you make them a creator")
 	}
 	return page, nil
+}
+
+// mindMadeByLink says what to do before someone gets more rights than a viewer
+// has. The command says it too: warnMadeByLink.
+func (p *Publisher) mindMadeByLink(ctx context.Context, page *console.OperatorChange, before string) error {
+	made, err := p.madeByLink(ctx, page.Who.ID)
+	if made {
+		page.Facts = append(page.Facts, mind(phrase("This account was made through an invite link. "+before+", take it out of the group for such accounts in the login’s administration. Until then, the registrar’s credential can take it over.")))
+	}
+	return err
 }
 
 func (p *Publisher) askOperator(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
@@ -747,6 +760,9 @@ func (p *Publisher) askOperator(ctx context.Context, r *http.Request) (*console.
 	}
 	page.Danger = true
 	page.Facts = append(page.Facts, fact(phrase("It counts from the next request.")), notified)
+	if !who.Operator {
+		return page, p.mindMadeByLink(ctx, page, "Before you make them an operator")
+	}
 	return page, nil
 }
 

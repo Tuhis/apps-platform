@@ -251,8 +251,9 @@ it.
 | `/operator`, `/operator/apps/<app>`, `/operator/people`, `/operator/people/<ID>`, `/operator/repairs`, `/operator/notes` | The operator's pages, with a page below them for each change | New |
 | `/apps/<app>/data`, `/apps/<app>/versions/<n>/source` | Downloads | The same |
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
-| `/assets/<hash>/<file>` | D11 | New. `/console.css` stayed as long as today's pages |
-| `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means | From R2, in the new look since 2026-12-31 |
+| `/assets/<hash>/<file>` | D11 | New. `/console.css` is for the pages of an invite link only: they work without a login, so they load one file, whose address never changes and which names no fonts |
+| `/join/<app>/<secret>`, and `/new` below it; `/joining` | What an invite link opens. For strangers too, so without the menu and without a script | From R3, in the new look since 2026-12-31 |
+| `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means. The app's invite link (R3) is there too | From R2, in the new look since 2026-12-31 |
 
 The menu has two entries, Apps and Your agent, and a third for the operator: at the bottom on a phone, at the top on a
 computer. A viewer has nothing to connect, so they get none. The round button with one's

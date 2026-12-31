@@ -1369,20 +1369,18 @@ func TestNoRoomForSecrets(t *testing.T) {
 	}
 }
 
-// The migration for secrets comes after all that are in main: production has
-// those by number. Once another follows it, this needs its number instead.
-func TestSecretsMigrateLast(t *testing.T) {
+// The migration for secrets stays the 11th: production has them by number.
+func TestSecretsMigrateInTheirPlace(t *testing.T) {
 	db, err := sql.Open("pgx", testDB(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer db.Close()
 	all := migrations
-	last := len(all) - 1
 	db.Exec(`CREATE TABLE migrated (entries integer NOT NULL)`)
 	for i, m := range all {
 		if strings.Contains(m, "CREATE TABLE secrets") {
-			if i != last {
+			if i+1 != 11 {
 				t.Fatalf("entry %d of %d", i+1, len(all))
 			}
 			break

@@ -6,6 +6,7 @@ type Sharing struct {
 	Frame
 	Notice string // what was just done
 	SharingForms
+	Link *SharingLink // nil while links are switched off
 }
 
 func (*Sharing) template() string { return "sharing" }

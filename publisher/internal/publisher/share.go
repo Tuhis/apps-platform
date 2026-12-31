@@ -50,7 +50,7 @@ func (p *Publisher) Share(ctx context.Context, u User, app string, everyone bool
 		if everyone {
 			return setEveryone(ctx, tx, app, true, rev)
 		}
-		return addGuest(ctx, tx, s, who, rev)
+		return addGuest(ctx, tx, s, who, rev, false)
 	})
 }
 
@@ -265,11 +265,19 @@ func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs)
 			return "", refuse("%s has more than one guest with this username. Your person can tell them apart in the console: %s", in.App, p.sharePage(in.App))
 		}
 	}
+	before, err := p.Invitation(ctx, u, in.App)
+	if err != nil {
+		return "", err
+	}
 	inForce, err := p.Restrict(ctx, u, in.App, in.InviteOnly, id, byAgent)
 	if err != nil {
 		return "", err
 	}
-	return p.nowShared(ctx, u, in.App, inForce)
+	text, err := p.nowShared(ctx, u, in.App, inForce)
+	if i, e := p.Invitation(ctx, u, in.App); before.URL != "" && err == nil && e == nil && i.Why != "" {
+		text += " Its invite link has ended, " + i.Why + "."
+	}
+	return text, err
 }
 
 // nowShared answers a change, with whether that was in force at once.
@@ -321,8 +329,16 @@ func (p *Publisher) sharingForms(ctx context.Context, s *Shared, to string) (con
 		}
 		return name
 	}
+	joined, err := p.joinedAt(ctx, s.App)
+	if err != nil {
+		return f, err
+	}
 	for _, g := range s.Guests {
-		f.Guests = append(f.Guests, console.Guest{ID: g.ID, Name: apart(g.Called(), time.Unix(g.seen, 0))})
+		one := console.Guest{ID: g.ID, Name: apart(g.Called(), time.Unix(g.seen, 0))}
+		if at, ok := joined[g.ID]; ok {
+			one.Notes = []string{console.JoinedAt(at)}
+		}
+		f.Guests = append(f.Guests, one)
 	}
 	for _, c := range can {
 		if c.id != s.Owner && !slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id }) {
@@ -339,7 +355,14 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 		if err != nil {
 			return err
 		}
+		link, err := p.Invitation(r.Context(), u, app)
+		if err != nil {
+			return err
+		}
 		pg := &console.Sharing{Notice: notice(rw, r, app)}
+		if !link.Off {
+			pg.Link = &console.SharingLink{App: app, URL: link.URL, Room: link.Room, Why: link.Why}
+		}
 		if pg.SharingForms, err = p.sharingForms(r.Context(), s, sharingPath(app)); err != nil {
 			return err
 		}

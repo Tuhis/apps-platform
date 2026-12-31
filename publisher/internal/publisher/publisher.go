@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/registrar"
 )
 
 type Config struct {
@@ -43,6 +44,11 @@ type Config struct {
 
 	SecretsPublicKey string // what apps' secrets are sealed for, or empty: then only the worker keeps them
 
+	// All three are optional. Without the key there are no invite links, and
+	// without the registrar no accounts for new people.
+	InviteKeyFile                  string
+	RegistrarURL, RegistrarKeyFile string
+
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
 }
@@ -59,6 +65,8 @@ type Publisher struct {
 	worker *workerClient
 	access *access.Client // or nil
 	sealer *sealer        // or nil: see secrets.go
+
+	registrar *registrar.Client // or nil
 
 	mu        sync.Mutex
 	receiving map[string]int // uploads to this copy at the same time, by user
@@ -120,6 +128,9 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, inner: inner, worker: newWorkerClient(&cfg), sealer: seals, adoptSaid: map[string]string{},
 		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 3 * time.Second}
 	p.alarmRetry = 5 * time.Second
+	if cfg.RegistrarURL != "" {
+		p.registrar = registrar.NewClient(cfg.RegistrarURL, cfg.RegistrarKeyFile)
+	}
 	p.workerUp.Store(-1)
 	p.accessDiffers.Store(-1)
 	p.closing, p.close = context.WithCancel(context.Background())

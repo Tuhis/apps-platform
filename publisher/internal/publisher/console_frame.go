@@ -37,6 +37,10 @@ func (p *Publisher) frame(ctx context.Context, u User, title, current string) (c
 
 // show sends a page. The policy is set here, so none can lack it.
 func (p *Publisher) show(rw http.ResponseWriter, status int, page console.Page) {
+	p.showAs(rw, status, page, "same-origin")
+}
+
+func (p *Publisher) showAs(rw http.ResponseWriter, status int, page console.Page, referrer string) {
 	b, err := console.Render(page)
 	if err != nil {
 		p.log.Error("rendering", "err", err)
@@ -46,7 +50,7 @@ func (p *Publisher) show(rw http.ResponseWriter, status int, page console.Page) 
 	h := rw.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Content-Security-Policy", console.Policy(page))
-	h.Set("Referrer-Policy", "same-origin")
+	h.Set("Referrer-Policy", referrer)
 	rw.WriteHeader(status)
 	rw.Write(b)
 }

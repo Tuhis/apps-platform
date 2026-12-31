@@ -34,6 +34,7 @@ func main() {
 func handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc(console.AssetPattern, console.ServeAsset)
+	mux.HandleFunc("GET "+console.JoinStyles, console.ServeJoinStyles)
 	mux.HandleFunc("GET /gallery", func(rw http.ResponseWriter, _ *http.Request) {
 		rw.Header().Set("Content-Type", "text/html; charset=utf-8")
 		fmt.Fprint(rw, "<!doctype html><meta name=viewport content='width=device-width'><title>Gallery</title><ul>")

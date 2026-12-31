@@ -109,6 +109,8 @@ func (p *Publisher) consoleRoutes() (_ http.Handler, patterns []string) {
 		return p.secretDone(rw, r, u, false, p.SetSecret(r.Context(), u, app, name, &value))
 	})
 	p.sharingPages(handle)
+	p.invitePages(handle)
+	p.joiningRoutes(mux)
 	handle("GET /apps/{app}/secrets/{name}/saved", p.secretNow(false))
 	handle("GET /apps/{app}/secrets/{name}/removed", p.secretNow(true))
 	handle("GET /apps/{app}/secrets/{name}/remove", p.secretRemovePage)

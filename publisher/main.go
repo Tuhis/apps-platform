@@ -128,6 +128,10 @@ func command(args []string) (method, path string) {
 		method, path = http.MethodGet, "/"+args[1]
 	case len(args) == 2 && args[0] == "admin" && args[1] == "access-close-all":
 		path = "/access-close-all"
+	case len(args) == 2 && args[0] == "admin" && args[1] == "invites":
+		method, path = http.MethodGet, "/invites"
+	case len(args) == 3 && args[0] == "admin" && args[1] == "invite-end":
+		path = "/invite-end/" + url.PathEscape(args[2])
 	case len(args) == 3 && args[0] == "admin" && args[1] == "access":
 		method, path = http.MethodGet, "/access/"+url.PathEscape(args[2])
 	case (len(args) == 4 || len(args) == 5) && args[0] == "admin" && (args[1] == "access" || args[1] == "access-compare"):
@@ -289,6 +293,10 @@ func run(log *slog.Logger) error {
 		Access:    access.Config{URL: env("OPENFGA_URL"), KeyFile: env("OPENFGA_KEY_FILE")},
 		WorkerURL: env("WORKER_URL"), WorkerCert: env("WORKER_CERT"), WorkerKey: env("WORKER_KEY"), WorkerCA: env("WORKER_CA"),
 	}
+	cfg.InviteKeyFile = os.Getenv("INVITE_KEY_FILE") // optional, as are the next
+	if cfg.RegistrarURL = strings.TrimSuffix(os.Getenv("REGISTRAR_URL"), "/"); cfg.RegistrarURL != "" {
+		cfg.RegistrarKeyFile = env("REGISTRAR_KEY_FILE")
+	}
 	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
 	cfg.SecretsPublicKey = os.Getenv("SECRETS_PUBLIC_KEY")       // optional
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
@@ -306,7 +314,7 @@ func run(log *slog.Logger) error {
 	led := make(chan struct{})
 	go func() {
 		defer close(led)
-		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill)
+		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill, p.KeepJoins)
 	}()
 
 	s := publisher.Server(listen, p.Handler())

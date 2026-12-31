@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"regexp"
 	"slices"
@@ -39,6 +40,7 @@ func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 	handle("POST /role/{user}/{role}", p.adminRole)
 	p.sharingRoutes(handle)
 	handle("POST /operator/{user}/{on}", p.adminOperator)
+	p.inviteRoutes(handle)
 	handle("POST /access-init", func(ctx context.Context, rw http.ResponseWriter, _ *http.Request) error {
 		unlock, err := p.roleLock(ctx)
 		if err != nil {
@@ -62,23 +64,24 @@ func (p *Publisher) roleLock(ctx context.Context) (unlock func(), err error) {
 	return unlock, err
 }
 
-// setRole returns the role from before. The audit log comes first: an attempt
-// too many in it does no harm. name is for the notification.
-func (p *Publisher) setRole(ctx context.Context, by User, user, name string, role access.Role) (before access.Role, err error) {
+// setRole returns the role from before and the apps whose links it ended, also
+// with an error. The audit log comes first: an attempt too many in it does no
+// harm. name is for the notification.
+func (p *Publisher) setRole(ctx context.Context, by User, user, name string, role access.Role) (before access.Role, ended []string, err error) {
 	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
-		return "", refuse("the role must be viewer, creator or none")
+		return "", nil, refuse("the role must be viewer, creator or none")
 	}
 	if !access.UserID.MatchString(user) {
-		return "", refuse("%.70q isn't an ID of the login", user)
+		return "", nil, refuse("%.70q isn't an ID of the login", user)
 	}
 	unlock, err := p.roleLock(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer unlock()
 	roles, err := p.access.Roles(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	before = cmp.Or(roles[user], access.None)
 	message := news(by, "made %s a %s, was %s", called(name, user), role, before)
@@ -86,14 +89,19 @@ func (p *Publisher) setRole(ctx context.Context, by User, user, name string, rol
 		message = news(by, "took the role from %s, was %s", called(name, user), before)
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if role == access.None {
+			if ended, err = p.endInvitesOf(ctx, tx, by, user); err != nil {
+				return err
+			}
+		}
 		return p.audit(ctx, tx, by, "", roleChanged, user+" "+string(role), message)
 	}); err != nil {
-		return before, err
+		return before, nil, err
 	}
 	if err := p.access.SetRole(ctx, user, role); err != nil {
-		return before, &halfDone{fmt.Sprintf("%s may not have become %s", user, role), ". Run the command again", err}
+		return before, ended, &halfDone{fmt.Sprintf("%s may not have become %s", user, role), ". Run the command again", err}
 	}
-	return before, nil
+	return before, ended, nil
 }
 
 // setOperator makes someone an operator, or no longer one. The operator's phone
@@ -147,6 +155,21 @@ func (p *Publisher) adminOperator(ctx context.Context, rw http.ResponseWriter, r
 	fmt.Fprintf(rw, "%s: %s, was %s\n", called(name, user), say[on], say[now.Operators[user]])
 	if name == "" {
 		fmt.Fprintln(rw, neverVisited)
+	}
+	if on {
+		return p.warnMadeByLink(ctx, rw, user)
+	}
+	return nil
+}
+
+// warnMadeByLink is for whoever gets more rights than a viewer has.
+func (p *Publisher) warnMadeByLink(ctx context.Context, w io.Writer, user string) error {
+	made, err := p.madeByLink(ctx, user)
+	if err != nil {
+		return fmt.Errorf("it is changed, but whether the account came from an invite link isn't known: %w", err)
+	}
+	if made {
+		fmt.Fprintln(w, "This account was made through an invite link. TAKE IT OUT OF THE GROUP for such accounts in the login's administration: until then, the registrar's credential can take it over.")
 	}
 	return nil
 }
@@ -202,11 +225,19 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	if err != nil {
 		return err
 	}
-	before, err := p.setRole(ctx, operator, user, name, role)
+	before, ended, err := p.setRole(ctx, operator, user, name, role)
+	if len(ended) > 0 {
+		fmt.Fprintf(rw, "The invite links of these apps have ended, as they are a guest there: %s\n", strings.Join(ended, " "))
+	}
 	if err != nil {
 		return err
 	}
 	fmt.Fprintf(rw, "%s: %s, was %s\n", called(name, user), role, before)
+	if role == access.Creator {
+		if err := p.warnMadeByLink(ctx, rw, user); err != nil {
+			return err
+		}
+	}
 	if name == "" {
 		fmt.Fprintln(rw, neverVisited)
 	}

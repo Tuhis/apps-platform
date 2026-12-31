@@ -228,6 +228,8 @@ The operator's commands run in the publisher's container:
 /publisher admin access-compare give <app> [<who>]   # the record is right. Or drop: OpenFGA is
 /publisher admin access-ask-all           # asks about everyone and every app who may open it
 /publisher admin access-close-all         # once: apps from before authors could choose become invite-only
+/publisher admin invites                  # the open invite links with their authors, and joins that aren't finished
+/publisher admin invite-end <app>         # ends an app's link
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
@@ -267,7 +269,8 @@ did, and can be repeated. No secret is ever shown. For what it can't settle, see
 People's roles are kept in [OpenFGA](https://openfga.dev), at `OPENFGA_URL`, with
 the model in `internal/access/model.json`. Without its settings the
 publisher doesn't start. Someone new can sign in, and nothing else until the operator
-gives them a role: the notification about their first visit has the command.
+gives them a role (the notification about their first visit has the command) or they
+join through an [invite link](#invite-links).
 
 | | No role | Viewer | Creator |
 |---|---|---|---|
@@ -353,6 +356,38 @@ docker run --rm --init --network host mcr.microsoft.com/playwright:v1.66.1-noble
   npx -y playwright@1.66.1 run-server --port 3111 --host 127.0.0.1
 ```
 
+### Invite links
+
+An app's author can make a link in the console or through an agent (`invite_link`). Whoever
+opens it can join the app: they become a viewer and its guest, and someone new gets an account
+with a one-time password on the way ([`docs/03`](docs/03-invite-links.md)). Links work with
+`INVITE_KEY_FILE`, a random key of at least 32 characters, and new accounts also with
+`REGISTRAR_URL` and `REGISTRAR_KEY_FILE`. Without the key nobody can join and nothing that is
+unfinished goes on. A new key ends all links.
+
+| Path | |
+|---|---|
+| `/join/…` | The link's pages. The proxy must let them through without a login, limit them for each address, and **keep their addresses out of its logs**: whoever has the address can join |
+| `/console.css` | The only thing that those pages load: the console's styles without its fonts. Without a login too |
+| `/joining` | For people who have an account. Needs the login, like the rest of the console, but no role |
+
+A link ends when its author ends it, when anyone removes a guest of the app, when the role of
+a guest is set to `none`, and when the app is deleted. It lets nobody in while its author can't
+publish.
+
+**What the operator does:**
+
+- Someone who joined needs nothing. A notification says who, where and through whose link.
+- An account that should stay without a role gets `admin role <who> none`. One that was just
+  left alone can get the viewer role through a link.
+- Disable accounts in the login, don't delete them: a deleted one's name can be had again.
+- Someone who lost their one-time password gets a new one in the login.
+- Before an account that came through a link becomes a creator or an operator, take it out of
+  the group of such accounts in the login. The commands and the operator's pages say so too.
+- **After a restore of the database**: take the key away *before* the publisher starts, set
+  `none` again where the collected logs say so, then put in a new key. Whoever had joined without
+  getting their role yet is reported, and `admin access-compare` lists them.
+
 ### Agents' notes
 
 An agent can tell the operator with `send_feedback` that the platform itself got in
@@ -392,8 +427,8 @@ The publisher has the same two as `apps_publisher_access_…`.
 ### The registrar
 
 `/publisher registrar` is a separate program in the same image. It makes accounts in the
-login, Keycloak, for people who will join through a link
-([`docs/03-invite-links.md`](docs/03-invite-links.md#the-registrar)). Nothing uses it yet.
+login, Keycloak, for people who join through a link
+([`docs/03-invite-links.md`](docs/03-invite-links.md#the-registrar)). The publisher orders them.
 It is apart from the publisher because of its credential, which has rights over the accounts
 in one group and over no others: a test for each of them is in
 `internal/registrar/login_test.go`.
