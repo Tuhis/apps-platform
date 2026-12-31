@@ -151,12 +151,39 @@ const has = ({ letters }, word, i) => word.every((c, j) => letters[i + j] === c)
 for (const picker of document.querySelectorAll('.picker')) {
   const field = picker.querySelector('[type=search]');
   const said = picker.querySelector('[role=status]');
-  const list = picker.querySelector('fieldset');
-  const people = [...list.querySelectorAll('label')].map((row) => ({
-    row, radio: row.querySelector('input'),
-    names: [...row.querySelectorAll('span > bdi')].map((e) => ({ e, text: e.textContent, ...folded(e.textContent) })),
-  }));
-  picker.querySelector('[formmethod]').remove();
+  const drop = picker.querySelector('.drop');
+  const list = drop.querySelector('.people');
+  const people = [...list.querySelectorAll('button')].map((row, i) => {
+    row.id = `person-${i}`;
+    row.tabIndex = -1; // the arrow keys get there
+    row.setAttribute('role', 'option');
+    return { row, names: [...row.querySelectorAll('span > bdi')].map((e) => ({ e, text: e.textContent, ...folded(e.textContent) })) };
+  });
+  const none = document.createElement('p');
+  none.className = 'none';
+  none.textContent = 'Nobody matches.';
+  none.setAttribute('aria-hidden', 'true'); // said has it
+  drop.append(none);
+  said.classList.add('unseen');
+  list.id = 'people';
+  list.setAttribute('role', 'listbox');
+  list.setAttribute('aria-label', 'People');
+  for (const [name, value] of Object.entries({ role: 'combobox', 'aria-autocomplete': 'list', 'aria-controls': 'people' })) field.setAttribute(name, value);
+  picker.classList.add('live');
+
+  let at; // the row that Enter adds
+  const choose = (row) => {
+    at = row;
+    for (const p of people) p.row.setAttribute('aria-selected', p.row === row);
+    if (row) field.setAttribute('aria-activedescendant', row.id); else field.removeAttribute('aria-activedescendant');
+    row?.scrollIntoView({ block: 'nearest' });
+  };
+  const open = (yes) => {
+    const was = !drop.hidden;
+    drop.hidden = !yes;
+    field.setAttribute('aria-expanded', yes);
+    if (!yes) choose(); else if (!was) drop.scrollIntoView({ block: 'nearest' });
+  };
 
   const mark = (name, words) => {
     const hit = new Set();
@@ -176,29 +203,51 @@ for (const picker of document.querySelectorAll('.picker')) {
       return m;
     }));
   };
-  const shown = () => people.filter((p) => !p.row.hidden);
+  const shown = () => people.filter((p) => !p.row.hidden).map((p) => p.row);
   const find = () => {
     const words = field.value.replace(/[()]/g, ' ').split(/\s+/).map((w) => folded(w).letters).filter((w) => w.length);
     for (const p of people) {
       p.row.hidden = !words.every((w) => p.names.some((n) => n.letters.some((_, i) => has(n, w, i))));
-      if (p.row.hidden) p.radio.checked = false; // nobody is added unseen
       for (const n of p.names) mark(n, words);
     }
     const n = shown().length;
     list.hidden = n === 0;
+    none.hidden = n > 0;
     list.scrollTop = 0;
+    choose();
     said.textContent = !words.length ? '' : n === 0 ? 'Nobody matches.' : n === 1 ? '1 person matches.' : `${n} people match.`;
   };
-  field.addEventListener('input', find);
+  field.addEventListener('input', () => { find(); open(true); });
+  field.addEventListener('focus', () => open(true));
+  field.addEventListener('click', () => open(true));
+  field.addEventListener('blur', () => open(false));
+  // A tap on the list leaves the field where it is, or the list would be gone
+  // before the tap ends.
+  drop.addEventListener('mousedown', (event) => event.preventDefault());
   field.addEventListener('keydown', (event) => {
-    if (event.key !== 'Enter' || event.isComposing) return;
+    if (event.isComposing) return;
+    if (event.key === 'Escape' && !drop.hidden) {
+      event.preventDefault(); // which would empty the field
+      open(false);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      open(true);
+      const rows = shown();
+      const i = rows.indexOf(at);
+      choose(rows.at(event.key === 'ArrowDown' ? (i + 1) % rows.length : i < 0 ? -1 : i - 1));
+    }
+  });
+  // Enter, and the key for it on a phone, which one also presses to be done with
+  // typing. So it adds only whom one has chosen, and chooses if there is just one.
+  field.form.addEventListener('submit', (event) => {
     event.preventDefault();
-    const [only, more] = shown();
-    if (!only || more) return;
-    only.radio.checked = true;
-    only.radio.focus(); // and Enter there adds
+    if (at) return drop.requestSubmit(at);
+    open(true);
+    const rows = shown();
+    if (rows.length === 1) choose(rows[0]);
   });
   find();
+  open(document.activeElement === field);
 }
 
 // 6. A form that takes longer than usual. The browser sends it and shows the

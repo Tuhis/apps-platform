@@ -43,3 +43,11 @@ func TestFindingAPerson(t *testing.T) {
 		}
 	}
 }
+
+func TestInitials(t *testing.T) {
+	for want, g := range map[string]Guest{"PM": {Full: "päivi Anna Mäkinen", Name: "x"}, "C": {Full: "Carl"}, "B": {Name: "bob"}, "S": {Full: "<script> (("}, "·": {Full: "!!", Name: "x"}} {
+		if got := g.Initial(); got != want {
+			t.Errorf("%v: %q, not %q", g, got, want)
+		}
+	}
+}

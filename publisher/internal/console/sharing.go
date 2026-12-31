@@ -1,5 +1,10 @@
 package console
 
+import (
+	"cmp"
+	"strings"
+)
+
 // Sharing is the page where an app's author chooses who can open it
 // (docs/02-app-access.md).
 type Sharing struct {
@@ -33,6 +38,23 @@ type Guest struct {
 	Shown string // the ID, for who needs it
 	Notes []string
 }
+
+// Initial is for the round picture: of the first and the last name, or of the
+// username.
+func (g Guest) Initial() string {
+	words := strings.Fields(g.Full)
+	if len(words) == 0 {
+		return cmp.Or(initial(g.Name), "·")
+	}
+	both := initial(words[0])
+	if len(words) > 1 {
+		both += initial(words[len(words)-1])
+	}
+	return cmp.Or(both, "·")
+}
+
+// Tint is one of five colours, the same as on the operator's pages.
+func (g Guest) Tint() uint32 { return iconHash(g.ID) % 5 }
 
 // SharingEveryone asks before an app opens to everyone.
 type SharingEveryone struct {

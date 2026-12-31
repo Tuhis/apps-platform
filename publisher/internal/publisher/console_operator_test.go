@@ -119,7 +119,7 @@ func TestOperatorsPagesAnswerAnOperator(t *testing.T) {
 			continue
 		}
 		resp, text := e.open(olga, "GET", path, nil)
-		if resp.StatusCode != 200 || !strings.Contains(text, `aria-label="Operator"`) || strings.Contains(text, "<script") || strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src") {
+		if resp.StatusCode != 200 || !strings.Contains(text, `aria-label="Operator"`) || strings.Count(text, "<script") != 1 || !strings.HasSuffix(resp.Header.Get("Content-Security-Policy"), "; script-src 'self'; connect-src 'self'") {
 			t.Errorf("%s: %d %s", path, resp.StatusCode, text)
 		}
 	}
@@ -491,7 +491,7 @@ func TestHostileNamesAndNotesOnTheOperatorsPages(t *testing.T) {
 		"/operator/people": "&lt;script&gt;", "/operator/people/id-eve": "&lt;script&gt;", "/operator/people/id-eve/role": "&lt;script&gt;", "/operator/people/id-eve/operator": "&lt;script&gt;",
 		"/operator/notes": "&lt;/blockquote&gt;&lt;script&gt;", "/operator/notes/1/close": "&lt;/blockquote&gt;&lt;script&gt;", "/operator/repairs": "evil"} {
 		status, text := e.browse(olga, "GET", path, nil, nil)
-		if status != 200 || !strings.Contains(text, want) && path != "/operator/repairs" || strings.Contains(text, "<script") || strings.Contains(text, "<img") || strings.Contains(text, `<b>"x"`) {
+		if status != 200 || !strings.Contains(text, want) && path != "/operator/repairs" || strings.Count(text, "<script") != 1 || strings.Contains(text, "<script>") || strings.Contains(text, "<img") || strings.Contains(text, `<b>"x"`) {
 			t.Errorf("%s: %d %s", path, status, text)
 		}
 	}

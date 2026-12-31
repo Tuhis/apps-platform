@@ -23,21 +23,23 @@
 {{else}}<p>{{if .Guests}}Guests get in as long as they have access here.{{else}}Nobody else gets in.{{end}}</p>
 <a class="button quiet" href="{{.To}}/everyone">Open it to everyone here</a>{{end}}</section>
 <section class="card share"><h2>Guests</h2>
-{{if .Guests}}<ul class="rows">{{range .Guests}}<li><span>{{template "person" .}}{{with .Shown}}<small class="mono">{{template "name" .}}</small>{{end}}{{range .Notes}}<small>{{.}}</small>{{end}}</span>
+{{if .Guests}}<ul class="rows">{{range .Guests}}<li>{{template "face" .}}<span>{{template "person" .}}{{with .Shown}}<small class="mono">{{template "name" .}}</small>{{end}}{{range .Notes}}<small>{{.}}</small>{{end}}</span>
 <form method="post" action="{{$to}}"><input type="hidden" name="who" value="{{.ID}}"><button class="link" name="change" value="remove" aria-label="Remove {{with .Full}}{{.}} {{end}}{{.Name}}">Remove</button></form></li>
 {{end}}</ul>
 {{else}}<p>None yet.</p>{{end}}
 {{if .Most}}<p class="help">That is the most an app can have.</p>
-{{else if .CanAdd}}{{$find := .Find}}{{$found := .Found}}<form class="picker" id="add" method="post" action="{{.To}}">
+{{else if .CanAdd}}{{$find := .Find}}{{$found := .Found}}<div class="picker{{if .Find}} found{{end}}" id="add">
+<form class="find" method="get" action="{{.To}}#add">
 <label for="find">Add someone</label>
-<div class="find"><input id="find" type="search" name="find" value="{{.Find}}" placeholder="Search by name" maxlength="100" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search">
-<button class="button quiet" formmethod="get" formaction="{{.To}}#add" formnovalidate>Search</button></div>
-<p class="help" role="status">{{if .Find}}{{if eq $found 0}}Nobody matches.{{else if eq $found 1}}1 person matches.{{else}}{{$found}} people match.{{end}}{{end}}</p>
-<fieldset{{if eq $found 0}} hidden{{end}}><legend class="unseen">Whom to add</legend>{{range .CanAdd}}
-<label{{if not (.Found $find)}} hidden{{end}}><input type="radio" name="who" value="{{.ID}}" required><span>{{with .Full}}<bdi class="name">{{template "marked" marked $find .}}</bdi> ({{end}}<bdi class="name">{{template "marked" marked $find .Name}}</bdi>{{if .Full}}){{end}}{{with .Shown}}<small class="mono">{{template "name" .}}</small>{{end}}</span></label>{{end}}
-</fieldset>
-<button class="button" name="change" value="add">Add</button>
+<div><span class="field"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="find" type="search" name="find" value="{{.Find}}" placeholder="Name or username" maxlength="100" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" enterkeyhint="search"></span>
+<button class="button quiet">Search</button></div>
 </form>
+<p class="help" role="status">{{if .Find}}{{if eq $found 0}}Nobody matches.{{else if eq $found 1}}1 person matches.{{else}}{{$found}} people match.{{end}}{{end}}</p>
+<form class="drop" method="post" action="{{.To}}"><input type="hidden" name="change" value="add">
+<div class="people"{{if eq $found 0}} hidden{{end}}>{{range .CanAdd}}
+<button name="who" value="{{.ID}}"{{if not (.Found $find)}} hidden{{end}}>{{template "face" .}}<span>{{with .Full}}<bdi class="name">{{template "marked" marked $find .}}</bdi> ({{end}}<bdi class="name">{{template "marked" marked $find .Name}}</bdi>{{if .Full}}){{end}}{{with .Shown}}<small class="mono">{{template "name" .}}</small>{{end}}</span><span class="go">Add</span></button>{{end}}
+</div></form>
+</div>
 {{else}}<p class="help">There is nobody else to add.</p>{{end}}</section>{{end}}
 
 {{define "sharing-everyone"}}{{template "top" .}}

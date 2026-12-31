@@ -62,7 +62,7 @@ func (f *Frame) Initial() string {
 }
 
 // Scripts says whether the page may load our script. Pages where one types a
-// secret, refusals and the operator's pages say no (D9, D18).
+// secret and refusals say no (D9).
 func (*Frame) Scripts() bool { return true }
 
 // Page is one of the structs here.
