@@ -18,6 +18,7 @@ func (*Secret) Scripts() bool    { return false }
 type SecretRemove struct {
 	Frame
 	App, Name string
+	New       bool // the app was never deployed
 }
 
 func (*SecretRemove) template() string { return "secret-remove" }

@@ -17,7 +17,7 @@ func init() {
 	page("sharing-only-you", console.SharingForms{CanAdd: people("ben", "kaarina-from-next-door", "robin")}, "")
 	page("sharing-guests", console.SharingForms{Guests: people("ben", "kaarina-from-next-door"), CanAdd: people("robin")}, changed)
 	page("sharing-everyone", console.SharingForms{Everyone: true, Guests: people("ben"), CanAdd: people("robin")}, changed)
-	page("sharing-not-in-force", console.SharingForms{Guests: people("ben"), NotYet: "The last change is saved, but not in force yet. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds: load the page again to see."}, "")
+	page("sharing-not-in-force", console.SharingForms{Guests: people("ben"), NotYet: "The last change is saved, but not in force yet. Someone you removed may still get in, and someone you added may not. This is tried again every few seconds."}, "")
 	page("sharing-full", console.SharingForms{Guests: people("ben", "robin", "sam"), Most: true}, "")
 	add("sharing-ask-everyone", &console.SharingEveryone{Frame: frame("Open plant-diary to everyone here?", "apps"), App: "plant-diary"})
 	awful := frame(Awful, "apps")

@@ -58,7 +58,7 @@ func (p *Publisher) secretRemovePage(rw http.ResponseWriter, r *http.Request, u 
 		http.Redirect(rw, r, secretPath(app, name, "/removed"), http.StatusSeeOther)
 		return nil
 	}
-	p.show(rw, http.StatusOK, &console.SecretRemove{Frame: f, App: app, Name: name})
+	p.show(rw, http.StatusOK, &console.SecretRemove{Frame: f, App: app, Name: name, New: s.Newest == 0})
 	return nil
 }
 
