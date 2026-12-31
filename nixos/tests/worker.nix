@@ -241,9 +241,11 @@ let
 in
 {
   worker-deploys = test {
-    # How long an app that never answers is waited for.
+    # How long an app that never answers is waited for, and how often the worker
+    # looks for one that is gone.
     settings.apps.worker.settings = {
       StartTimeout = lib.mkForce "10s";
+      SettleEvery = "5s";
     };
     script =
       { vm, client }:
