@@ -1,4 +1,4 @@
-# What this repo builds for the VM.
+# What this repo builds for the VM, and the publisher for a test beside it.
 { pkgs }:
 let
   inherit (pkgs) lib;
@@ -36,6 +36,30 @@ let
     vendorHash = null;
     ldflags = [ "-X main.runsc=${pkgs.gvisor}/bin/runsc" ];
     env.CGO_ENABLED = 0;
+  };
+
+  # For tests/secrets.nix only: what runs is the image that publisher/Dockerfile
+  # makes. Its own tests need a database, and the publisher workflow runs them.
+  publisher = pkgs.buildGoModule {
+    pname = "apps-publisher";
+    version = "0";
+    src = lib.fileset.toSource {
+      root = ../publisher;
+      fileset = lib.fileset.unions [
+        ../publisher/go.mod
+        ../publisher/go.sum
+        ../publisher/main.go
+        (lib.fileset.fileFilter (f: !lib.hasSuffix "_test.go" f.name) ../publisher/internal)
+      ];
+    };
+    vendorHash = "sha256-dueT7ipzmqHfgON1zLGdIDyEvhr/ohEktLoeEfPQN00=";
+    # In the name of what the hash is for, so that a copy from before a change of
+    # go.sum isn't taken for the new one.
+    goSum = ../publisher/go.sum;
+    subPackages = [ "." ];
+    env.CGO_ENABLED = 0;
+    doCheck = false;
+    meta.mainProgram = "publisher";
   };
 
   # Runs one build (internal/worker/build.go): the source as .tar.gz on stdin,
@@ -106,5 +130,10 @@ let
   };
 in
 {
-  inherit worker builderImage runscOutput;
+  inherit
+    worker
+    publisher
+    builderImage
+    runscOutput
+    ;
 }

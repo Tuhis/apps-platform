@@ -1,12 +1,14 @@
 # Builds and tests the VM (nixos/) and the worker in it (cmd/, internal/).
 #
-# - changes: says whether a pull request touches the VM. The workflow runs on
+# - changes: says whether a pull request touches the VM, or only the publisher,
+#   which one of the tests runs beside it. The workflow runs on
 #   every pull request, without path filters, because main's ruleset requires
 #   changes and check: a workflow that is filtered out never reports, and the
 #   pull request waits forever, while a skipped job counts as passed. Both are
 #   required, or a failed changes job would skip check and let it through.
 # - tests (pull requests that touch the VM, and main): builds the whole system and runs
 #   the tests in nixos/tests, which boot it. check says whether all of them passed.
+#   A pull request that touches only the publisher gets the secrets test alone.
 # - image (main only): pushes the disk image as ghcr.io/tuhis/apps-vm:<UTC time>.
 #   It is used only for a new or reset root disk. A running VM gets changes from
 #   comin, which doesn't wait for this workflow.
@@ -19,6 +21,8 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
+    # Not publisher/: the pull request has run its test, and the disk image that
+    # main pushes would be the same again.
     paths: [nixos/**, cmd/**, internal/**, go.mod, .github/workflows/vm.yml]
   pull_request:
 
@@ -39,6 +43,7 @@ jobs:
     timeout-minutes: 5
     outputs:
       vm: ${{ steps.diff.outputs.vm }}
+      checks: ${{ steps.diff.outputs.checks }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -50,11 +55,16 @@ jobs:
           EVENT: ${{ github.event_name }}
         run: |
           vm=true
+          checks='["system", "isolation", "worker", "limits", "network-limits", "secrets"]'
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/nixos :/cmd :/internal :/go.mod :/.github/workflows/vm.yml)
-            [ -n "$files" ] || vm=false
+            publisher=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/publisher/go.mod :/publisher/go.sum :/publisher/main.go :/publisher/internal)
+            if [ -z "$files" ]; then
+              checks='["secrets"]'
+              [ -n "$publisher" ] || vm=false
+            fi
           fi
-          echo "vm=$vm" | tee -a "$GITHUB_OUTPUT"
+          printf '%s\n' "vm=$vm" "checks=$checks" | tee -a "$GITHUB_OUTPUT"
 
   # Each on a runner of its own: they time things, and would disturb each other.
   tests:
@@ -65,7 +75,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        check: [system, isolation, worker, limits, network-limits]
+        check: ${{ fromJSON(needs.changes.outputs.checks) }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -73,15 +83,28 @@ jobs:
       - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086 # v31.11.5
         with:
           enable_kvm: true
+      # Renovate updates publisher/go.mod, and can't compute the hash that Nix
+      # wants of the modules. go.sum already says what they must be, so an old hash
+      # is a warning here and not a failure. Only this test uses it, never the VM.
+      - name: The hash of the publisher's modules
+        if: matrix.check == 'secrets'
+        run: |
+          set -o pipefail
+          nix build -L --no-link --no-update-lock-file .#publisher.goModules 2>&1 | tee /tmp/modules && exit
+          hash=$(sed -nE 's/^ *got: *(sha256-[A-Za-z0-9+/=]+)$/\1/p' /tmp/modules)
+          [ -n "$hash" ]
+          sed -i -E "s|^( *vendorHash = )\"sha256-.*\";|\1\"$hash\";|" packages.nix
+          nix build -L --no-link --no-update-lock-file .#publisher.goModules
+          echo "::warning file=nixos/packages.nix::The publisher's Go modules have changed. Set its vendorHash to $hash"
       # flake.lock belongs to Renovate; CI never rewrites it.
       - name: Test
         env:
           CHECK: ${{ matrix.check }}
         run: |
-          # A check that the matrix doesn't have would never run.
+          # A check that isn't in the list of the changes job would never run.
           nix eval --no-update-lock-file --raw .#checks.x86_64-linux \
             --apply 'c: builtins.concatStringsSep " " (builtins.attrNames c)' | tee /dev/stderr |
-            grep -qx 'isolation limits network-limits system worker'
+            grep -qx 'isolation limits network-limits secrets system worker'
           [ "$CHECK" != system ] || nix flake check --no-build --no-update-lock-file
           nix build -L --no-link --no-update-lock-file ".#checks.x86_64-linux.$CHECK"
 

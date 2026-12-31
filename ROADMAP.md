@@ -334,3 +334,8 @@ them, once it has a public key. Left of SK3: adopting all of today's secrets in 
 and checking that no app was restarted for it. Also left: SK2 (the key, on the private
 side), SK4 (rebuilds, and no more plaintext) and SK5 (replacing the key). Nothing changes
 for apps before the key is there.
+
+SK4's test is there: `nixos/tests/secrets.nix` runs the real publisher and the real worker
+together, from plaintext over the adoption to `rebuild-all` with empty disks. Left of SK4:
+the drill, and once production is adopted, removing the worker's plaintext file and its
+order.

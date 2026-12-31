@@ -112,6 +112,7 @@ go test ./...
 cd nixos && nix build -L .#checks.x86_64-linux.worker   # publishes apps in a booted VM
 cd nixos && nix build -L .#checks.x86_64-linux.limits   # runs a quiet app beside a loud one
 cd nixos && nix build -L .#checks.x86_64-linux.network-limits   # the same for network, requests and output
+cd nixos && nix build -L .#checks.x86_64-linux.secrets  # the publisher and the worker together: secrets outlive the VM's disks
 ```
 
 ## The publisher
@@ -302,6 +303,10 @@ export TEST_OPENFGA_URLS=http://127.0.0.1:8181,http://127.0.0.1:8182
 export TEST_KEYCLOAK_URL=http://127.0.0.1:8183   # takes a minute or two to start
 go test ./...
 ```
+
+When `go.mod` changes, Nix needs a new `vendorHash` in `nixos/packages.nix`, which only
+the `secrets` test uses. Its error message has the right one. In a pull request, as from
+Renovate, an old one is only a warning that says the same.
 
 ### Alarms
 
