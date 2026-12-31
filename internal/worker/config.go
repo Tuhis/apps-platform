@@ -64,10 +64,9 @@ type Config struct {
 	BuildSpeed    DiskSpeed
 }
 
-// Toolchain is an image that builds find ready to use (toolchain.go).
+// Toolchain is the images that builds find ready to use (toolchain.go).
 type Toolchain struct {
-	Name    string   `json:"name"`    // what Dockerfiles call it. "": there is none
-	Source  string   `json:"source"`  // a .tar.gz with the Dockerfile that makes it
+	Source  string   `json:"source"`  // a .tar.gz with a directory for each, see packages.nix. "": there are none
 	Refresh Duration `json:"refresh"` // how old it may get
 }
 

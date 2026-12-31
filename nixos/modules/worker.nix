@@ -85,9 +85,8 @@ let
     RuntimeVersion = runsc.path;
     BuilderImage = "apps-builder:${builderImage.imageTag}";
     Toolchain = {
-      inherit (toolchain) name;
-      source = "${toolchain.source}";
-      refresh = "168h"; # for updates of the image that has this name
+      source = "${toolchain}";
+      refresh = "168h"; # for updates of the images that have these names
     };
 
     FirstPort = 20001;

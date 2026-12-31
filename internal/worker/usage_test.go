@@ -141,7 +141,7 @@ func TestUsage(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	w.MetricsHandler().ServeHTTP(rec, httptest.NewRequest("GET", "/metrics", nil))
-	if n := strings.Count(rec.Body.String(), `app="poll"`); n != 10 {
+	if n := strings.Count(rec.Body.String(), `app="poll"`); n != 13 {
 		t.Errorf("%d series for an app:\n%s", n, rec.Body)
 	}
 }

@@ -14,11 +14,11 @@ import (
 	"time"
 )
 
-// Builds keep nothing for each other, so each would download a compiler, unpack
-// it and compile the same libraries again. Instead the worker prepares an image
-// with all that, from a source of ours, and adds it to the builder's own image as
-// one more layer (docs/17-faster-builds.md). A Dockerfile that begins with its
-// name gets it without waiting.
+// Builds keep nothing for each other, so each would download its base image,
+// unpack it and compile the same libraries again. Instead the worker prepares the
+// images that the templates begin with, from a source of ours, and adds them to
+// the builder's own image as one more layer (docs/17-faster-builds.md). A
+// Dockerfile that names one gets it without waiting.
 //
 // It is made in the same sandbox as any build, and friends' builds can't change
 // it: each runs in a new container of that image. Without it, or before it is
@@ -28,19 +28,20 @@ const (
 	readyRepo      = "apps-builder-ready"
 	readyContainer = "apps-builder-ready"
 	prepareAgain   = 15 * time.Minute // after a failure
+	prepareTimeout = 30 * time.Minute // nobody waits for it
 )
 
 var errMadeWay = errors.New("a deployment came first")
 
 // readyImage is another name for another builder or source.
 func (w *Worker) readyImage() string {
-	sum := sha256.Sum256([]byte(w.cfg.BuilderImage + "\n" + w.cfg.Toolchain.Source + "\n" + w.cfg.Toolchain.Name))
+	sum := sha256.Sum256([]byte(w.cfg.BuilderImage + "\n" + w.cfg.Toolchain.Source))
 	return fmt.Sprintf("%s:%x", readyRepo, sum[:16])
 }
 
 // builder is the image to build with.
 func (w *Worker) builder(ctx context.Context) string {
-	if w.cfg.Toolchain.Name != "" {
+	if w.cfg.Toolchain.Source != "" {
 		if _, err := w.docker.image(ctx, w.readyImage()); err == nil {
 			return w.readyImage()
 		} else if !isStatus(err, 404) {
@@ -66,7 +67,7 @@ func (w *Worker) takeTurn() {
 
 // Prepare keeps the prepared builder there and up to date, until ctx ends.
 func (w *Worker) Prepare(ctx context.Context) {
-	if w.cfg.Toolchain.Name == "" {
+	if w.cfg.Toolchain.Source == "" {
 		return
 	}
 	for {
@@ -78,9 +79,9 @@ func (w *Worker) Prepare(ctx context.Context) {
 			case ctx.Err() != nil:
 				return
 			case err == nil:
-				w.log.Info("prepared the builder", "toolchain", w.cfg.Toolchain.Name, "took", time.Since(begin).Round(time.Second))
+				w.log.Info("prepared the builder", "took", time.Since(begin).Round(time.Second))
 			case !errors.Is(err, errMadeWay):
-				w.log.Error("preparing the builder. Builds work without, but take longer", "toolchain", w.cfg.Toolchain.Name, "err", err)
+				w.log.Error("preparing the builder. Builds work without, but take longer", "err", err)
 				wait = prepareAgain
 			}
 		}
@@ -95,7 +96,7 @@ func (w *Worker) Prepare(ctx context.Context) {
 func (w *Worker) prepare(ctx context.Context) error {
 	w.builds.Lock()
 	defer w.builds.Unlock()
-	ctx, cancel := context.WithTimeout(ctx, w.cfg.BuildTimeout.Duration)
+	ctx, cancel := context.WithTimeout(ctx, prepareTimeout)
 	defer cancel()
 	madeWay := false // guarded by w.mu
 	w.mu.Lock()
@@ -133,7 +134,7 @@ func (w *Worker) makeReady(ctx context.Context) error {
 	made := make(chan error, 1)
 	go func() {
 		// Docker gets the end of the archive only if all went well.
-		err := w.runBuilder(ctx, w.cfg.BuilderImage, pw, "prepare", w.cfg.Toolchain.Name)
+		err := w.runBuilder(ctx, w.cfg.BuilderImage, pw, "prepare")
 		pw.CloseWithError(err)
 		made <- err
 	}()

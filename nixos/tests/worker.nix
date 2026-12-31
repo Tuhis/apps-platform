@@ -23,17 +23,41 @@ let
     CMD ["/bin/httpd", "-f", "-p", "8080"]
   '';
 
-  # Stands for the image with Go: a name that only the prepared builder can know
-  # here, as there is no registry, and a layer large enough to be mounted.
+  # Stand for the image with Go, and for one that apps run on: names that only the
+  # prepared builder can know here, as there is no registry, and layers large
+  # enough to be mounted.
   toolchain =
-    text:
+    let
+      image =
+        text:
+        source {
+          index = text;
+          dockerfile = ''
+            FROM scratch
+            COPY bin /bin
+            COPY www /toolchain
+            RUN ["/bin/sh", "-c", "dd if=/dev/zero of=/toolchain/large bs=1M count=20; ln -s index.html /toolchain/link"]
+            ENV PREPARED=yes
+          '';
+        };
+    in
+    pkgs.runCommand "toolchain.tar.gz" { } ''
+      mkdir -p a/go a/node
+      tar xzf ${image "from the toolchain"} -C a/go
+      printf %s golang:1-test > a/go/name
+      tar xzf ${image "from the runtime"} -C a/node
+      printf %s node:1-test > a/node/name
+      touch a/node/final
+      tar czf $out --owner=0 --group=0 -C a .
+    '';
+  # As the templates for Node and Python: the app runs on the image.
+  onRuntime =
+    script:
     source {
-      index = text;
       dockerfile = ''
-        FROM scratch
-        COPY bin /bin
-        COPY www /toolchain
-        RUN ["/bin/sh", "-c", "dd if=/dev/zero of=/toolchain/large bs=1M count=20; ln -s index.html /toolchain/link"]
+        FROM node:1-test
+        RUN ["/bin/sh", "-c", "${script}"]
+        CMD ["/bin/sh", "-c", "[ $PREPARED = yes ] && exec httpd -f -p 8080 -h /toolchain"]
       '';
     };
   onToolchain =
@@ -401,12 +425,11 @@ in
     settings.apps.worker.settings = {
       SettleEvery = "2s";
       Toolchain = {
-        name = "golang:1-test";
-        source = "${toolchain "from the toolchain"}";
+        source = "${toolchain}";
         refresh = "1h";
       };
     };
-    script = _: ''
+    script = { vm, ... }: ''
       ready = "docker images -q apps-builder-ready"
       # Everything that builds begin with, as the container of a build sees it.
       sums = "docker run --rm --network none --entrypoint /bin/sh $(docker images -q apps-builder-ready) -c 'cd /ready && find . -type f | sort | xargs sha256sum; ls -lR' | sha256sum"
@@ -423,7 +446,36 @@ in
           d = deploy("other", 1, "${onToolchain "golang:2-test" "true"}", state="failed")
           assert "golang:2-test" in d["log"], d
 
+      with subtest("an app runs on a prepared image"):
+          d = deploy("runtime", 1, "${onRuntime "test -s /toolchain/large"}")
+          serves("runtime", "from the runtime")
+          assert "Building without" not in d["log"], d
+
+      with subtest("one build uses both images"):
+          deploy("runtime", 2, "${
+            source {
+              dockerfile = ''
+                FROM golang:1-test AS build
+                FROM node:1-test
+                COPY --from=build /toolchain/index.html /toolchain/index.html
+                CMD ["/bin/httpd", "-f", "-p", "8080", "-h", "/toolchain"]
+              '';
+            }
+          }")
+          serves("runtime", "from the toolchain")
+
+      with subtest("the time that a build took is among the metrics"):
+          metrics = client.succeed("curl -s http://${vm}:9101/metrics")
+          assert 'apps_app_builds_total{app="runtime",result="good"} 2' in metrics, metrics
+          assert 'apps_app_builds_total{app="other",result="failed"} 1' in metrics, metrics
+          line = next(l for l in metrics.splitlines() if l.startswith('apps_app_last_deployment_seconds{app="runtime",phase="build"}'))
+          assert 0 < float(line.split()[-1]) < 60, line
+
       with subtest("a build can change its own copy, and not the next one's"):
+          deploy("evil2", 1, "${onRuntime "echo poisoned > /toolchain/index.html; echo poisoned > /toolchain/new; rm /toolchain/large"}")
+          serves("evil2", "poisoned")
+          deploy("runtime", 3, "${onRuntime "test -s /toolchain/large && test ! -e /toolchain/new"}")
+          serves("runtime", "from the runtime")
           deploy("evil", 1, "${onToolchain "golang:1-test" "echo poisoned > /toolchain/index.html; echo poisoned > /toolchain/new; rm /toolchain/large"}")
           serves("evil", "poisoned")
           deploy("poll", 2, "${onToolchain "golang:1-test" "test -s /toolchain/large && test ! -e /toolchain/new"}")
