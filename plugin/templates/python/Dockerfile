@@ -1,4 +1,4 @@
-FROM python:3.14-slim
+FROM python:3.15-slim
 WORKDIR /app
 # Dependencies first, so that they fail or succeed before the app does.
 COPY requirements.txt ./
