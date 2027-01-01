@@ -110,7 +110,7 @@ An app's secrets are sealed for a key that only the worker has
 ([`docs/12`](docs/12-durable-secrets.md)). The VM copies the private key from a share to
 memory, and the worker opens an app's secrets to start it or to check them. Without the key, what
 runs stays up, but an app that has sealed secrets can't be started. The publisher
-uses this once it has the public key: see `SECRETS_PUBLIC_KEY` below. For the operator:
+has the public key: see `SECRETS_PUBLIC_KEY` below. For the operator:
 
 ```bash
 worker new-key | <what encrypts it>   # makes a pair. The private key goes to a pipe only: there is no other copy
