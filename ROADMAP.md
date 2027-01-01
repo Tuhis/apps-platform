@@ -28,7 +28,7 @@ change on the private side".
 | R9 | [Groups and co-authors](#r9--groups-and-co-authors) | 💡 proposed 2026-12-30 |
 | R10 | [Other services use the access service](#r10--other-services-use-the-access-service) | 💡 proposed 2026-12-30 |
 | R11 | [Apps ask who may do what](#r11--apps-ask-who-may-do-what) | 💡 proposed 2026-12-30 |
-| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | 🔧 being built since 2026-12-30: [`docs/12-durable-secrets.md`](docs/12-durable-secrets.md). In use since 2027-01-01: the publisher keeps apps' secrets, sealed. Left: the drill, the end of the worker's plaintext code, and replacing the key once |
+| R12 | [Secrets that survive the VM](#r12--secrets-that-survive-the-vm) | ✅ done 2027-01-01, from [`docs/12`](docs/12-durable-secrets.md), without the drill. Left: the worker's plaintext code, and replacing the key once |
 | R13 | [Apps say what they are](#r13--apps-say-what-they-are) | 💡 proposed 2026-12-31 |
 | R14 | [Hear of shared apps, and leave them](#r14--hear-of-shared-apps-and-leave-them) | 💡 proposed 2026-12-31 |
 | R15 | [Ask for access](#r15--ask-for-access) | 💡 proposed 2026-12-31 |
@@ -337,20 +337,20 @@ publisher.
 
 **Acceptance**: [SK1 to SK5](docs/12-durable-secrets.md#chunks).
 
-**Status**: 🔧 being built since 2026-12-30. In use since 2027-01-01.
+**Status**: ✅ done 2027-01-01, and in use. The publisher keeps apps' secrets, sealed, and
+all that production had were adopted without restarting an app. The tests of SK1 to SK5
+pass, among them `rebuild-all` with empty disks and a replaced key
+(`nixos/tests/secrets.nix`).
 
-- **SK1**, the worker, is done.
-- **SK2**, the key on the private side: made, stored and delivered. The VM holds it, and has
-  sealed and opened with it in production. Left: a throwaway VM that gets the same key from
-  the private side alone, which is part of SK4's drill.
-- **SK3**, the publisher, is done. All of production's secrets were adopted on 2027-01-01,
-  and no app was restarted for it.
-- **SK4**: its test is there. `nixos/tests/secrets.nix` runs the real publisher and the real
-  worker together, from plaintext over the adoption to `rebuild-all` with empty disks. Left:
-  the drill, and then removing the worker's plaintext file and its order.
-- **SK5**: its code is done, as commands and in the console, and the steps are in the
-  [README](README.md#replacing-the-key-for-secrets). The same test replaces the key while apps
-  run. Left: replacing it once in production.
+Not checked, by the owner's choice: the drill of SK2 and SK4, in which a throwaway VM gets
+production's key from the private side alone and brings an app back with its secret.
+
+Left:
+
+- The worker's plaintext file and its order (SK4). Nothing uses them while the publisher has
+  the public key.
+- Replacing the key once in production, within a year. The steps are in the
+  [README](README.md#replacing-the-key-for-secrets).
 
 ## R13 — Apps say what they are
 
