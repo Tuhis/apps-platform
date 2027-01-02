@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.8.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.7.0...publisher/v1.8.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** whoever is disabled in the login is paused here ([#147](https://github.com/Tuhis/apps-platform/issues/147)) ([8944d92](https://github.com/Tuhis/apps-platform/commit/8944d926c92ad16fe5b917c05525fa4ee92baba3))
+
 ## [1.7.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.6.0...publisher/v1.7.0) (2027-01-02)
 
 
