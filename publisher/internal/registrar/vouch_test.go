@@ -6,6 +6,7 @@ import (
 	"crypto/elliptic"
 	"crypto/rand"
 	"crypto/rsa"
+	"crypto/sha256"
 	"crypto/x509"
 	"encoding/json"
 	"encoding/pem"
@@ -19,6 +20,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/registrar/keycloaktest"
@@ -360,11 +362,11 @@ func TestGoingOnForTenMinutes(t *testing.T) {
 		t.Fatal(b.Page())
 	}
 	w.out("left at the password", b)
-	w.move(VouchFor - time.Second)
+	w.move(VouchFor - time.Minute)
 	if b = kc.OpenJoining(t, w.provider); !b.Asks("password-new") {
 		t.Fatal("not for ten minutes", b.Page())
 	}
-	w.move(2 * time.Second)
+	w.move(time.Minute)
 	if b = kc.OpenJoining(t, w.provider); !strings.Contains(b.Page(), ErrGone.Error()) {
 		t.Fatal("for longer than ten minutes", b.Page())
 	}
@@ -570,6 +572,51 @@ func TestWhomItVouchesFor(t *testing.T) {
 	if _, err := c.Redeemed(t.Context(), newTicket()); !errors.Is(err, ErrGone) {
 		t.Error(err)
 	}
+}
+
+// Names and addresses are forgotten when one can't go on any more, also if nobody
+// else comes. Whether the login was told outlasts them.
+func TestWhoItWasIsForgotten(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		g := New(Config{}, slog.New(slog.DiscardHandler))
+		o := vouchOrder{newTicket(), someone()}
+		if status, res := g.vouch(t.Context(), o); status != http.StatusOK {
+			t.Fatal(status, res)
+		}
+		look := func() vouch {
+			synctest.Wait()
+			g.mu.Lock()
+			defer g.mu.Unlock()
+			if v := g.vouches[o.Ticket]; v != nil {
+				return *v
+			}
+			return vouch{}
+		}
+		code := "a code"
+		g.mu.Lock()
+		v := g.vouches[o.Ticket]
+		v.redeemed, v.code, v.codeMade = true, sha256.Sum256([]byte(code)), time.Now().Add(VouchFor-time.Second)
+		g.mu.Unlock()
+		time.Sleep(VouchFor - time.Second)
+		if look().person != o.Person {
+			t.Error("forgotten too early")
+		}
+		time.Sleep(time.Second)
+		if v := look(); v.person != (NewPerson{}) || !v.redeemed {
+			t.Errorf("after ten minutes: %+v", v)
+		}
+		if _, ok := g.redeem(code); ok {
+			t.Error("a code for nobody was redeemed")
+		}
+		if _, res := g.vouch(t.Context(), o); res.Result != gone {
+			t.Error("the same order, too late:", res)
+		}
+		time.Sleep(rememberIt - VouchFor)
+		synctest.Wait()
+		if len(g.vouches) != 0 {
+			t.Error("still there after an hour")
+		}
+	})
 }
 
 func TestNobodyIsVouchedForIfTheLoginDoesNotSay(t *testing.T) {

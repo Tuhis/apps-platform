@@ -213,10 +213,10 @@ func (g *Registrar) vouch(ctx context.Context, o vouchOrder) (int, result) {
 		switch {
 		case v == nil:
 			return 0, result{}, false
-		case v.person != o.Person:
-			return http.StatusConflict, result{Result: differs}, true
 		case g.now().Sub(v.made) >= VouchFor:
 			return http.StatusNotFound, result{Result: gone}, true
+		case v.person != o.Person:
+			return http.StatusConflict, result{Result: differs}, true
 		}
 		return http.StatusOK, result{Result: vouched}, true
 	}
@@ -244,15 +244,25 @@ func (g *Registrar) vouch(ctx context.Context, o vouchOrder) (int, result) {
 	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	now := g.now()
-	for t, v := range g.vouches {
-		if now.Sub(v.made) >= rememberIt {
-			delete(g.vouches, t)
-		}
-	}
-	g.vouches[o.Ticket] = &vouch{person: o.Person, id: rand.Text() + rand.Text(), made: now}
+	g.vouches[o.Ticket] = &vouch{person: o.Person, id: rand.Text() + rand.Text(), made: g.now()}
+	time.AfterFunc(VouchFor, g.forget)
+	time.AfterFunc(rememberIt, g.forget)
 	g.log.Info("vouched", "name", o.Person.Username)
 	return http.StatusOK, result{Result: vouched}
+}
+
+// forget drops who it was when they can't go on any more, and later the rest.
+func (g *Registrar) forget() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for t, v := range g.vouches {
+		switch age := g.now().Sub(v.made); {
+		case age >= rememberIt:
+			delete(g.vouches, t)
+		case age >= VouchFor:
+			v.person, v.code, v.codeMade = NewPerson{}, [32]byte{}, time.Time{}
+		}
+	}
 }
 
 // taken says whether the login has this username or address already. The login
@@ -405,7 +415,7 @@ func (g *Registrar) redeem(code string) (vouch, bool) {
 		}
 		made := v.codeMade
 		v.code, v.codeMade = [32]byte{}, time.Time{}
-		if g.now().Sub(made) >= codeFor {
+		if g.now().Sub(made) >= codeFor || g.now().Sub(v.made) >= VouchFor {
 			return vouch{}, false
 		}
 		v.redeemed = true

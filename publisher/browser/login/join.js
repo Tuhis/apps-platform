@@ -139,6 +139,7 @@ test('someone new makes apps, and wants no passkey', async ({ page, context }, i
   await authenticator(page, context);
   await makes(page, many, `${some}-b`);
   await chooses(page);
+  await expect(page).toHaveURL('/joining/passkey'); // the page before it has the same title
   await title(page, 'You can publish apps');
   await look(page, info, 'join-4-passkey-creator');
   await page.getByRole('button', { name: 'Not now' }).click();
@@ -158,6 +159,7 @@ test('a browser without the script has a way on', async ({ browser }) => {
   const page = await context.newPage();
   await makes(page, many, `${some}-d`);
   await chooses(page);
+  await expect(page).toHaveURL('/joining/passkey');
   await title(page, 'You can publish apps');
   await expect(page.getByRole('button', { name: 'Not now' })).toBeHidden();
   await page.getByRole('link', { name: 'Make your first app' }).click();
