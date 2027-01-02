@@ -133,7 +133,7 @@ func (p *Publisher) useCode(ctx context.Context, rw http.ResponseWriter, r *http
 	}
 	system := strings.TrimSpace(strings.ReplaceAll(clean(cut(c.System, 100)), "\n", " "))
 	identity := base64.StdEncoding.EncodeToString(c.Identity)
-	return id, inTx(ctx, p.db, func(tx *sql.Tx) error {
+	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
 		var owner string
 		err := tx.QueryRowContext(ctx, `SELECT id, owner FROM computer_codes WHERE code = $1 AND name IS NULL AND until > unixepoch()`, hashed(c.Code)).Scan(&id, &owner)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -155,6 +155,7 @@ func (p *Publisher) useCode(ctx context.Context, rw http.ResponseWriter, r *http
 			c.Name, identity, c.Key, system, time.Now().Add(confirmWithin).Unix(), id)
 		return err
 	})
+	return id, err
 }
 
 // waiting is a computer that isn't confirmed.
@@ -580,7 +581,7 @@ func (p *Publisher) setComputers(ctx context.Context, by User, user, name string
 			return 0, refuse("only a creator can connect computers")
 		}
 	}
-	return before, inTx(ctx, p.db, func(tx *sql.Tx) error {
+	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT max_computers FROM users WHERE id = $1`, user).Scan(&before)
 		if errors.Is(err, sql.ErrNoRows) {
 			return refuse("they haven't been here yet. They can connect computers after their first visit")
@@ -593,6 +594,7 @@ func (p *Publisher) setComputers(ctx context.Context, by User, user, name string
 		return p.audit(ctx, tx, by, "", computersSet, fmt.Sprintf("%s %d", user, n),
 			news(by, "let %s connect %d of their own computers, was %d", called(name, user), n, before))
 	})
+	return before, err
 }
 
 // The same on the operator's pages.

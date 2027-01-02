@@ -12,7 +12,6 @@ import (
 
 const notKnown = "Not known"
 
-// shown is an app's state, for its tile and its page.
 // runsOn is where, for after "runs".
 func (s *Status) runsOn() string {
 	switch {
@@ -33,6 +32,7 @@ func (s *Status) where(text string) string {
 	return strings.NewReplacer("The app server", "The computer "+s.home.name, "the app server", "the computer "+s.home.name).Replace(text)
 }
 
+// shown is an app's state, for its tile and its page.
 func (s *Status) shown() console.State {
 	if v := s.Latest; v != nil && !v.done() && !s.Stopped && !s.paused && s.State != workerAway {
 		switch v.State {
