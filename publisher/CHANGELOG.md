@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.4.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.3.0...publisher/v1.4.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** agents share an app with a person by name ([#136](https://github.com/Tuhis/apps-platform/issues/136)) ([d240de2](https://github.com/Tuhis/apps-platform/commit/d240de2253de0b88f7575b4f2ec6fea6e723d2c2))
+
 ## [1.3.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.2.0...publisher/v1.3.0) (2026-12-31)
 
 
