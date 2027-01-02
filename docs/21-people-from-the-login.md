@@ -112,6 +112,21 @@ backup does neither. Whoever joins through a link just before a pause gets the r
 version that waits for its turn when the pause begins fails, and has to be deployed again. The operator is
 notified of each pause and its end.
 
+*Revised 2027-01-02, with `PL4`:*
+
+- Whoever the operator was asked about (D10) waits for the answer, each of them, also when a day has passed or only
+  a few are left. Else answering for one would let the others through.
+- The second notification comes a day before the deletion, and the deletion waits for that day. If the publisher was away on
+  day 6, everything is later. Ending a hold begins that day anew.
+- "At once" (D9) doesn't wait for the login's answer: the operator has decided. It still works only for someone
+  who was found to be gone.
+- Taking someone off another's guest list ends that app's invite link, as it does when the author removes
+  them: they may know it.
+- An answer that somebody waits for (D1) doesn't count as one of the three.
+- The name stays in the audit log's messages, and in notifications that were sent. The worker keeps the apps' data for 14 more
+  days, as for any deleted app, where only whoever runs the VM gets at it.
+- If someone who was deleted comes back with the same ID, that is a first visit: notified, and with nothing.
+
 *Added 2027-01-02, with `PL2`:* where the login tells of somebody who was never here, pages and
 operators' commands have that name, and still say that they haven't been here. Whoever shares one
 address or username with another is never added by it, also if one of the two is the author who asks.

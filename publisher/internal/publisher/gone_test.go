@@ -188,7 +188,7 @@ func TestWhoeverIsGoneIsPausedAndDeletedAfterAWeek(t *testing.T) {
 
 	// If they come back after all, it is their first visit, without anything.
 	before := len(e.news())
-	e.visits(anna, "/")
+	e.visit(anna)
 	if all := e.news()[before:]; len(all) != 1 || !strings.Contains(all[0], "anna signed in for the first time") {
 		t.Error(all)
 	}
