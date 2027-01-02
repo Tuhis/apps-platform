@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -129,8 +130,8 @@ func command(args []string) (method, path string) {
 		path = "/alarm-ack/" + url.PathEscape(args[2])
 	case len(args) == 4 && args[0] == "admin" && args[1] == "role":
 		path = "/role/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
-	case len(args) == 3 && args[0] == "admin" && args[1] == "resume":
-		path = "/resume/" + url.PathEscape(args[2])
+	case len(args) == 3 && args[0] == "admin" && slices.Contains([]string{"resume", "hold", "unhold", "delete-person", "gone"}, args[1]):
+		path = "/" + args[1] + "/" + url.PathEscape(args[2])
 	case len(args) == 2 && args[0] == "admin" && (args[1] == "access-compare" || args[1] == "access-ask-all"):
 		method, path = http.MethodGet, "/"+args[1]
 	case len(args) == 2 && args[0] == "admin" && args[1] == "access-close-all":
@@ -166,7 +167,7 @@ func command(args []string) (method, path string) {
 func admin(args []string) error {
 	method, path := command(args)
 	if path == "" {
-		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | secrets-adopt | secrets-rekey | secrets-retire <key ID> | users | role <username or ID> creator|viewer|none | operator <username or ID> on|off | resume <username or ID> | access-init | feedback | feedback-delete <note> |\n" +
+		return errors.New("usage: publisher admin list | stop <app> | release <app> | delete <app> | rebuild-all | secrets-adopt | secrets-rekey | secrets-retire <key ID> | users | role <username or ID> creator|viewer|none | operator <username or ID> on|off | resume|hold|unhold|delete-person|gone <username or ID> | access-init | feedback | feedback-delete <note> |\n" +
 			"  access <app> [everyone | invited | add <who> | remove <who>] | access-compare [give <app> [<who>] | drop <app> [<who>]] | access-ask-all | access-close-all |\n" +
 			"  invites | invite-end <app> | creator-links | creator-link-end <link> |\n" +
 			"  creator-invites [<username or ID> <number>] |\n" +

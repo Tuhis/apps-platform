@@ -227,7 +227,7 @@ func (p *Publisher) join(ctx context.Context, l *link, u User, s *standing, plac
 		} else if err != nil {
 			return "", err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO users (id, name, first_seen) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET name = excluded.name`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO users (id, name, first_seen) VALUES ($1, $2, $3) ON CONFLICT (id) DO UPDATE SET name = excluded.name, removed = NULL`,
 			u.ID, u.Name, time.Now().Unix()); err != nil {
 			return "", err
 		}

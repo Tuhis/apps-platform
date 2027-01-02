@@ -120,7 +120,7 @@ func TestWhoeverIsDisabledIsPausedAndComesBack(t *testing.T) {
 	e.see("/operator/people", "Paused.")
 	e.see("/operator/people/"+anna.id, "Paused since", "May still invite", "Creator")
 	e.see("/operator/apps/todo", "Stopped while its author is paused")
-	wantText(t, e.admin("GET", "/users"), "creator (paused)")
+	wantText(t, e.admin("GET", "/users"), "creator (paused, disabled)")
 	wantText(t, e.admin("GET", "/list"), "(its author is paused)")
 	wantText(t, e.admin("GET", "/access/todo"), "paused, so they can't open it")
 	if found := e.compare(); found.count() != 0 {
@@ -260,7 +260,7 @@ func TestAPauseGoesOnWhereItWasCutOff(t *testing.T) {
 	// It is recorded, and OpenFGA and the worker are away.
 	f.enables(anna, false)
 	e.asks()
-	if _, err := e.p.db.Exec(`INSERT INTO pauses VALUES ('id-anna', 1, 'creator', false)`); err != nil {
+	if _, err := e.p.db.Exec(`INSERT INTO pauses (user_id, since, role, operator) VALUES ('id-anna', 1, 'creator', false)`); err != nil {
 		t.Fatal(err)
 	}
 	e.worker.down = true
@@ -381,7 +381,7 @@ func TestAVersionThatWaitsIsntDeployedDuringAPause(t *testing.T) {
 func TestSomeoneWhoJoinedIsPaused(t *testing.T) {
 	e, _, f := knowing(t)
 	e.exec(`INSERT INTO joins (app, number, key, name, taken, state, user_id, role_set) SELECT 'todo', 1, $1, 'dave', 1, 'recorded', 'id-dave', max(id) FROM audit`, e.keyID())
-	e.exec(`INSERT INTO pauses VALUES ('id-dave', 1, 'none', false)`)
+	e.exec(`INSERT INTO pauses (user_id, since, role, operator) VALUES ('id-dave', 1, 'none', false)`)
 	e.exec(`UPDATE joins SET role_set = 0`)
 	e.keep()
 	e.wantStates("dave done")

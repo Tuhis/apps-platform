@@ -473,6 +473,22 @@ CREATE TABLE pauses (
 -- Whether an app ran when its author was paused, or would run by now, so that it
 -- has to be started after that.
 ALTER TABLE apps ADD COLUMN paused_ran boolean NOT NULL DEFAULT false;
+`, `
+-- Who is gone from the login (docs/21, D8 to D10).
+ALTER TABLE login_people
+	ADD COLUMN missing       integer NOT NULL DEFAULT 0, -- answers in a row that say so
+	ADD COLUMN missing_since bigint NOT NULL DEFAULT 0,
+	ADD COLUMN asked         boolean NOT NULL DEFAULT false, -- the operator, as there were many
+	ADD COLUMN confirmed     boolean NOT NULL DEFAULT false; -- by the operator
+ALTER TABLE pauses
+	ADD COLUMN why      text NOT NULL DEFAULT 'disabled', -- or gone
+	ADD COLUMN gone     bigint NOT NULL DEFAULT 0, -- since when
+	ADD COLUMN reminded bigint NOT NULL DEFAULT 0, -- of the deletion
+	ADD COLUMN held     boolean NOT NULL DEFAULT false, -- by the operator: not to be deleted
+	ADD COLUMN at_once  boolean NOT NULL DEFAULT false; -- or right now
+-- The row stays for what refers to it, without the name. Not "deleted", which the
+-- release before takes from apps in queries that join the two.
+ALTER TABLE users ADD COLUMN removed bigint;
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

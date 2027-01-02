@@ -115,7 +115,8 @@ type Publisher struct {
 	accessWait  time.Duration // for another copy of the same app's access
 
 	askLoginEvery time.Duration
-	checking      sync.Mutex // see check
+	checking      sync.Mutex   // see check
+	goneWaiting   atomic.Int64 // what the leader last found: see pauseGone
 
 	// What the leader last found.
 	accessWaiting atomic.Int64
@@ -261,7 +262,7 @@ func changeable(ctx context.Context, q querier, u User, name string) (*App, erro
 // Seen notes a user's first visit.
 func (p *Publisher) Seen(ctx context.Context, u User) error {
 	var name string
-	err := p.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1`, u.ID).Scan(&name)
+	err := p.db.QueryRowContext(ctx, `SELECT name FROM users WHERE id = $1 AND removed IS NULL`, u.ID).Scan(&name)
 	if err == nil && name == u.Name {
 		return nil
 	}
@@ -273,7 +274,8 @@ func (p *Publisher) Seen(ctx context.Context, u User) error {
 		message = p.firstVisit(ctx, u)
 	}
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
-		r, err := tx.ExecContext(ctx, `INSERT INTO users (id, name, first_seen) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING`, u.ID, u.Name, time.Now().Unix())
+		r, err := tx.ExecContext(ctx, `INSERT INTO users (id, name, first_seen) VALUES ($1, $2, $3)
+			ON CONFLICT (id) DO UPDATE SET name = excluded.name, first_seen = excluded.first_seen, removed = NULL WHERE users.removed IS NOT NULL`, u.ID, u.Name, time.Now().Unix())
 		if err != nil {
 			return err
 		}
