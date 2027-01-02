@@ -52,7 +52,7 @@ jobs:
       TEST_KEYCLOAK_URL: ${{ matrix.part == 'rest' && 'http://127.0.0.1:8183' || '' }}
       KEYCLOAK_TESTS: ^TestFromTheLinkToAnAccount$
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # Meanwhile the next steps go on.
@@ -110,7 +110,7 @@ jobs:
       BROWSER: ${{ matrix.browser }}
       PART: ${{ matrix.part }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       # WebKit needs hundreds of packages that the runner doesn't have. The image
@@ -169,7 +169,7 @@ jobs:
       TEST_KEYCLOAK_URL: http://127.0.0.1:8183
       TEST_LOGIN_BROWSER: 1
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - name: Start the servers
@@ -203,7 +203,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - run: docker build .
