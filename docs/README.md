@@ -20,6 +20,7 @@ not here. How things work today is in the main [`README.md`](../README.md).
 | [18-your-account](18-your-account.md) | R18: Your account |
 | [19-creators-invites](19-creators-invites.md) | R19: Creators invite creators |
 | [20-home-apps](20-home-apps.md) | R20: Apps on your own computer |
+| [21-people-from-the-login](21-people-from-the-login.md) | R21: People as the login knows them |
 
 The first version was designed in the private repo.
 
