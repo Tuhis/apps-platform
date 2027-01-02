@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.1](https://github.com/Tuhis/apps-platform/compare/publisher/v1.11.0...publisher/v1.11.1) (2027-01-02)
+
+
+### Bug Fixes
+
+* **publisher:** tests that failed by chance no longer stop a release ([#160](https://github.com/Tuhis/apps-platform/issues/160)) ([797fef1](https://github.com/Tuhis/apps-platform/commit/797fef19d0971ef69873ae0c8714fa1197411e26))
+
 ## [1.11.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.10.0...publisher/v1.11.0) (2027-01-02)
 
 
