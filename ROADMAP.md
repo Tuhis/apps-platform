@@ -36,7 +36,7 @@ change on the private side".
 | R17 | [Faster builds](#r17--faster-builds) | ✅ done 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md) |
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
-| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 designed 2027-01-02: [`docs/20-home-apps.md`](docs/20-home-apps.md). Its questions are answered, and nothing is built |
+| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` is built 2027-01-02, which nobody notices yet. Next: `HC2` |
 | R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` is built, and its check from the VM is left |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
@@ -513,8 +513,12 @@ proxy that sends visits to it.
 
 **Acceptance**: [HC1 to HC6](docs/20-home-apps.md#chunks).
 
-**Status**: 🔧 designed 2027-01-02, not built. The rootless builder was tried on Debian and Ubuntu
-and works. The owner answered OD1 to OD9 the same day. Next: `HC1`.
+**Status**: 🔧 designed 2027-01-02, and the owner answered OD1 to OD9 the same day. The rootless builder was
+tried on Debian and Ubuntu and works.
+
+- `HC1` is built, 2027-01-02. Its tests pass, and so do those of the release before on the new tables. Nothing can
+  place an app at home yet. Left: a look at production after its release.
+- Next: `HC2`.
 
 ## R21 — People as the login knows them
 

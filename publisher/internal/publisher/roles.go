@@ -283,7 +283,7 @@ func (p *Publisher) runningApps(ctx context.Context, user string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE owner = $1 AND deleted IS NULL ORDER BY name`, user)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, computer IS NOT NULL AND live > 0 AND NOT stopped FROM apps WHERE owner = $1 AND deleted IS NULL ORDER BY name`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -291,10 +291,11 @@ func (p *Publisher) runningApps(ctx context.Context, user string) ([]string, err
 	var apps []string
 	for rows.Next() {
 		var app string
-		if err := rows.Scan(&app); err != nil {
+		var atHome bool // where nobody is asked: it may be away
+		if err := rows.Scan(&app, &atHome); err != nil {
 			return nil, err
 		}
-		if there[app].State == "running" {
+		if atHome || there[app].State == "running" {
 			apps = append(apps, app)
 		}
 	}

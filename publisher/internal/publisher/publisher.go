@@ -54,6 +54,10 @@ type Config struct {
 
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
+
+	// Reach is the way to a creator's computer, by its ID, or nil if that isn't
+	// connected. Without it, none is.
+	Reach func(computer string) http.RoundTripper
 }
 
 // User comes from headers that the proxy sets after checking the login.
@@ -63,9 +67,9 @@ type Publisher struct {
 	cfg    Config
 	log    *slog.Logger
 	db     *sql.DB
-	locks  *sql.DB // connections that each hold a lock
-	inner  *sql.DB // the same, for locks that are taken under another
-	worker *workerClient
+	locks  *sql.DB        // connections that each hold a lock
+	inner  *sql.DB        // the same, for locks that are taken under another
+	worker *workerClient  // the cloud's: see places.go for the others
 	access *access.Client // or nil
 	sealer *sealer        // or nil: see secrets.go
 
@@ -95,7 +99,8 @@ type Publisher struct {
 	secretsDiffer atomic.Int64      // what SendSecrets last found, -1 for unknown
 	adoptSaid     map[string]string // by app, what SendSecrets has warned of
 
-	poll time.Duration
+	poll      time.Duration
+	tendEvery time.Duration // see TendHomes
 	// How often to look for a notification to send. Failures slow it down.
 	notifyEvery time.Duration
 	wait        time.Duration // how long the deploy tool waits
@@ -129,7 +134,7 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 		return nil, err
 	}
 	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, inner: inner, worker: newWorkerClient(&cfg), sealer: seals, adoptSaid: map[string]string{},
-		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 6 * time.Second}
+		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, tendEvery: 30 * time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 6 * time.Second}
 	p.alarmRetry = 5 * time.Second
 	if cfg.RegistrarURL != "" {
 		p.registrar = registrar.NewClient(cfg.RegistrarURL, cfg.RegistrarKeyFile)
@@ -173,9 +178,12 @@ func refuseBoth(why, agent, person string) error {
 // told turns what went wrong with the worker into something for the caller.
 func told(err error) error {
 	var w *workerError
+	var away *awayError
 	switch {
 	case err == nil:
 		return nil
+	case errors.As(err, &away):
+		return errors.Join(away.told(), err)
 	case errors.As(err, &w):
 		return &userError{text: "the app server refused", output: strings.TrimSpace(w.text + "\n\n" + w.output)}
 	}
@@ -382,6 +390,7 @@ const (
 // Status is an app as list_apps shows it.
 type Status struct {
 	App
+	Computer string // where it runs, or "" for the cloud: an ID
 	State    string // what the worker says
 	Latest   *Version
 	Versions []int    // those that rollback can use
@@ -407,21 +416,30 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 }
 
 // statuses are the apps that a condition of ours picks. It also returns what
-// the worker has, whoever's it is, or why that isn't known.
+// the cloud's worker has, whoever's it is, or why that isn't known, and the use
+// there. The computers of these apps are asked too, and no others.
 func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (all []Status, there map[string]workerApp, use *usage, workerErr, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, owner, stopped, live, last, `+newest+` FROM apps WHERE deleted IS NULL AND `+which+` ORDER BY name`, args...)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, owner, coalesce(computer, ''), stopped, live, last, `+newest+` FROM apps WHERE deleted IS NULL AND `+which+` ORDER BY name`, args...)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
 	defer rows.Close()
+	var computers []string
 	for rows.Next() {
 		var s Status
-		if err := rows.Scan(&s.Name, &s.Owner, &s.Stopped, &s.Live, &s.Last, &s.Newest); err != nil {
+		if err := rows.Scan(&s.Name, &s.Owner, &s.Computer, &s.Stopped, &s.Live, &s.Last, &s.Newest); err != nil {
 			return nil, nil, nil, nil, err
 		}
 		all = append(all, s)
+		if s.Computer != "" && !slices.Contains(computers, s.Computer) {
+			computers = append(computers, s.Computer)
+		}
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, nil, nil, nil, err
+	}
+	homes, err := p.homes(ctx, computers)
+	if err != nil {
 		return nil, nil, nil, nil, err
 	}
 	state, workerErr := p.worker.state(ctx)
@@ -431,10 +449,12 @@ func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (al
 	}
 	there = state.apps
 	var saved map[string]*savedSet
-	if p.sealer != nil && len(all) > 0 {
+	if p.sealer != nil && len(all) > 0 || len(computers) > 0 {
 		names := []string{}
 		for _, s := range all {
-			names = append(names, s.Name)
+			if p.sealer != nil || s.Computer != "" {
+				names = append(names, s.Name)
+			}
 		}
 		if saved, err = p.savedSecrets(ctx, names...); err != nil {
 			return nil, nil, nil, nil, err
@@ -446,19 +466,29 @@ func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (al
 	}
 	for i := range all {
 		s := &all[i]
-		s.Use, s.Away = use.Apps[s.Name], workerErr != nil
+		// Only where it runs counts. Whatever others say about it is left out.
+		state, use, away := state, use, workerErr != nil
+		if s.Computer != "" {
+			delete(there, s.Name)
+			h := homes[s.Computer]
+			if h == nil { // cut off
+				h = &homeState{state: &workerState{}, use: &usage{}, err: errNotNow}
+			}
+			state, use, away = h.state, h.use, h.err != nil
+		}
+		s.Use, s.Away = use.Apps[s.Name], away
 		if s.Newest > 0 {
 			if s.Latest, err = getVersion(ctx, p.db, s.Name, s.Newest); err != nil {
 				return nil, nil, nil, nil, err
 			}
 		}
-		w, ok := there[s.Name]
+		w, ok := state.apps[s.Name]
 		switch {
 		case s.Stopped:
 			s.State = stoppedByOperator
 		case s.Newest == 0:
 			s.State = neverDeployed
-		case workerErr != nil:
+		case away:
 			s.State = workerAway
 		case !ok && s.Live == 0: // it first hears of an app when it gets the first version
 			s.State = neverWorked
@@ -502,7 +532,7 @@ func (p *Publisher) Logs(ctx context.Context, u User, app string, lines int) (st
 	if lines <= 0 {
 		lines = 100
 	}
-	s, err := p.worker.logs(ctx, app, min(lines, 1000))
+	s, err := p.at(ctx, app).logs(ctx, app, min(lines, 1000))
 	return s, told(err)
 }
 
@@ -532,7 +562,7 @@ func (p *Publisher) Rollback(ctx context.Context, u User, app string, version in
 	}); err != nil {
 		return p.noted(ctx, u, app, err)
 	}
-	if err := p.worker.rollback(ctx, app, version); isStatus(err, http.StatusNotFound) {
+	if err := p.at(ctx, app).rollback(ctx, app, version); isStatus(err, http.StatusNotFound) {
 		return refuseBoth(fmt.Sprintf("the app server no longer has version %d. ", version), fmt.Sprintf("To build it again, call put_files with base_version %d and no files, then deploy", version), "Your agent can build it again from its source, if that is still kept")
 	} else if err != nil {
 		return told(err)
@@ -559,7 +589,7 @@ func (p *Publisher) StartApp(ctx context.Context, u User, app string) error {
 	if _, err := changeable(ctx, p.db, u, app); err != nil {
 		return err
 	}
-	use, err := p.worker.usage(ctx)
+	use, err := p.at(ctx, app).usage(ctx)
 	if err != nil {
 		return told(err)
 	}
@@ -579,7 +609,7 @@ func (p *Publisher) StartApp(ctx context.Context, u User, app string) error {
 	}); err != nil {
 		return p.noted(ctx, u, app, err)
 	}
-	return told(p.worker.start(ctx, app))
+	return told(p.at(ctx, app).start(ctx, app))
 }
 
 func (p *Publisher) DeleteApp(ctx context.Context, u User, app string) error {
@@ -617,8 +647,9 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string, alw
 		}
 	}
 	// Then on the worker: if the record can't be written after that, deleting
-	// again works.
-	if err := p.worker.delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
+	// again works. A computer that is away is told when it is back.
+	away := (*awayError)(nil)
+	if err := p.at(ctx, app).delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) && !errors.As(err, &away) {
 		return told(err)
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
@@ -666,10 +697,21 @@ func (p *Publisher) RequestSecret(ctx context.Context, u User, app, name string)
 	if !validSecretName(name) {
 		return "", refuse("bad secret name: capital letters, digits and _, starting with a letter, and not PORT")
 	}
-	if p.sealer == nil && a.Newest == 0 {
+	if a.Newest == 0 {
+		pl, err := p.placeOf(ctx, app)
+		if err != nil {
+			return "", err
+		}
+		if pl.sealer != nil {
+			return p.secretLink(app, name), nil
+		}
 		return "", refuse("deploy %s once first, even if it can't start without the secret. The app server has no place for it before that", app)
 	}
-	return p.cfg.PublicURL + "/apps/" + url.PathEscape(app) + "/secrets/" + url.PathEscape(name), nil
+	return p.secretLink(app, name), nil
+}
+
+func (p *Publisher) secretLink(app, name string) string {
+	return p.cfg.PublicURL + "/apps/" + url.PathEscape(app) + "/secrets/" + url.PathEscape(name)
 }
 
 // newToken returns a public ID and a secret token. Only the token's hash is

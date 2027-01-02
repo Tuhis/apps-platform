@@ -158,14 +158,19 @@ can set it until a later release.
 
 Everything that asks "the worker" today asks the one that the app is on:
 
-- **Waiting**: one deployment of each author at a time becomes one for each author and place.
+- **Waiting**: one deployment of each author at a time becomes one for each author and place. So
+  does the limit of two under way.
 - **Away**: a deployment is refused at once. One that was under way goes on when the computer
   is back, and fails after an hour.
 - **Deleting** an app whose computer is away ends its address and access at once. The computer
   removes it, and its data after 14 days, when it is back.
 - **Stopping by an operator** holds at once, because the relay no longer passes on visits. The
   container is stopped when the computer is back.
-- **Not for home**: alarms, `rebuild-all`, and replacing the cloud's key.
+- **Not for home**: alarms, `rebuild-all`, and replacing the cloud's key. Nor an operator's limits, as the
+  computer has its own (D4), or the collector of apps' output, as what an app prints at home stays there. `get_logs`
+  reads it from the computer.
+- **Apps that others share from home** are shown as running if their computer answered in the last two minutes.
+  It isn't asked for other people's pages, or a slow one would hold those up.
 
 ### The default
 

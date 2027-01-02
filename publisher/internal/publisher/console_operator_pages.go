@@ -424,9 +424,10 @@ func (p *Publisher) operatorPerson(rw http.ResponseWriter, r *http.Request, u Us
 }
 
 // differences are where the record and the app server disagree. One that is
-// being deployed does so for a moment, and is left out.
+// being deployed does so for a moment, and is left out. So is one that runs on its
+// author's computer.
 func (p *Publisher) differences(ctx context.Context, there map[string]workerApp) (all []console.Also, lost int, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, live, stopped, EXISTS (SELECT 1 FROM versions WHERE app = name AND state NOT IN ('live', 'failed'))
+	rows, err := p.db.QueryContext(ctx, `SELECT name, computer IS NOT NULL, live, stopped, EXISTS (SELECT 1 FROM versions WHERE app = name AND state NOT IN ('live', 'failed'))
 		FROM apps WHERE deleted IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, 0, err
@@ -436,8 +437,8 @@ func (p *Publisher) differences(ctx context.Context, there map[string]workerApp)
 	for rows.Next() {
 		var app string
 		var live int
-		var stopped, busy bool
-		if err := rows.Scan(&app, &live, &stopped, &busy); err != nil {
+		var atHome, stopped, busy bool
+		if err := rows.Scan(&app, &atHome, &live, &stopped, &busy); err != nil {
 			return nil, 0, err
 		}
 		known[app] = true
@@ -446,7 +447,7 @@ func (p *Publisher) differences(ctx context.Context, there map[string]workerApp)
 			all = append(all, console.Also{App: app, Text: fmt.Sprintf(format, args...)})
 		}
 		switch {
-		case busy:
+		case busy || atHome:
 		case live != 0 && w.Current == 0 && stopped:
 			differs("The app server has lost it. A rebuild skips it until it is released.")
 		case live != 0 && w.Current == 0:
