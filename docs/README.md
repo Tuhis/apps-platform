@@ -23,6 +23,7 @@ not here. How things work today is in the main [`README.md`](../README.md).
 | [21-people-from-the-login](21-people-from-the-login.md) | R21: People as the login knows them |
 | [22-share-panel](22-share-panel.md) | R22: Sharing within a click or two |
 | [23-first-app](23-first-app.md) | R23: The first app |
+| [24-joining-without-a-one-time-password](24-joining-without-a-one-time-password.md) | R24: Joining without a one-time password |
 
 The first version was designed in the private repo.
 
