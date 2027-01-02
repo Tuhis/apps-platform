@@ -19,6 +19,7 @@ not here. How things work today is in the main [`README.md`](../README.md).
 | [17-faster-builds](17-faster-builds.md) | R17: Faster builds |
 | [18-your-account](18-your-account.md) | R18: Your account |
 | [19-creators-invites](19-creators-invites.md) | R19: Creators invite creators |
+| [20-home-apps](20-home-apps.md) | R20: Apps on your own computer |
 
 The first version was designed in the private repo.
 

@@ -1,0 +1,354 @@
+# R20 — Apps on your own computer
+
+**Scope**: a creator connects a computer of their own, such as a home server, a Raspberry Pi
+or a desktop with Linux, and agents publish apps to it as they do to the platform's VM. A new
+program for that computer, a relay, several places to run in the publisher, and a default for
+each person. No change to the VM or its worker.
+
+**Builds on**: the worker's API and its rules for a deployment, [R12's sealed
+secrets](12-durable-secrets.md), and [R17's prepared images](17-faster-builds.md).
+
+**Chunk prefix**: `HC`.
+
+Words used here: the **cloud** is the platform's VM. The **home worker** is the new program on
+a creator's computer.
+
+## Why
+
+The owner asked on 2026-12-31 what it would take to let users connect their own compute, and
+chose on 2027-01-01 among the ways: agents should be able to publish new apps to a creator's own
+Raspberry Pi, home server or desktop. It isn't about capacity, as the VM has room. It is about
+running apps on hardware that one owns, with the same login, sharing and agents.
+
+## What "done" means
+
+| Goal | Verified by |
+|---|---|
+| An agent publishes an app to a connected computer with the tools it has, and is not told where unless the person wants something else than their default | HC4 tests, and HC6 |
+| Nothing has to be opened in the home's router | HC2 test: the computer refuses every connection from outside |
+| Neither an app nor a build step reaches the home network or the computer itself, unless the computer's owner allowed it there (D15) | HC3 tests, each refusal paired with a container elsewhere that does reach it |
+| A build has no more rights on the computer than an ordinary user | HC3 tests |
+| A computer that is away holds up only its own apps | HC1 tests |
+| A computer can affect no app but those placed on it | HC1 and HC2 tests |
+| An update installs only what this repo's release workflow built | HC5 tests |
+
+## Questions for the owner
+
+| # | Question | Recommendation | Answer |
+|---|---|---|---|
+| OD1 | Is a container enough between an app and a creator's own computer? Whoever breaks out of it is on that computer and in the home network | **Yes**, if connecting a computer says so plainly. Only its owner's own apps run there | 2027-01-02: **Yes, with a warning** |
+| OD2 | Who may connect a computer? | **Creators to whom an operator gave it, one computer each**, as with [R19's invites](19-creators-invites.md) | 2027-01-02: **Creators an operator approves, for now.** How many computers is set for each person, and starts at 1 |
+| OD3 | May an app on a home computer be shared with others? | **Yes, as any app.** Visits go through the platform, so others don't learn the home's address. The computer's owner can see what visitors send, as an author already can | 2027-01-02: **Yes** |
+| OD4 | Who signs a release of the home worker? | The owner, with a key that GitHub doesn't have, as whoever gets into the GitHub account could otherwise install a program of theirs on every connected computer | 2027-01-02: **GitHub, fully automatic**, without an approval for each release |
+| OD5 | Does the home worker update itself? | **Yes, unless the computer's owner turns it off** | 2027-01-02: **Yes, with an off switch** |
+| OD6 | How many apps may one have at home? | **10, besides the 5 in the cloud.** They use the creator's own memory and disk, but names and visits are the platform's | 2027-01-02: **10**. They are counted for the person, on all their computers together |
+| OD7 | What is the smallest computer to support? | 2 GB of memory, until HC6 has measured real ones | 2027-01-02: the owner has a Raspberry Pi 5 and an older one with **1 GB or less**. 1 GB is the aim, and HC6 settles it |
+| OD8 | May apps reach devices at home, such as a printer? | Later, as an item of its own | 2027-01-02: **The computer's owner can change the firewall rule or turn it off**, in a file on the computer (D15) |
+| OD9 | What if the computer is away when an agent deploys? | **Refuse, and say why** | 2027-01-02: **Refuse** (D12) |
+
+## Decisions
+
+| # | Decision | Why |
+|---|---|---|
+| D1 | **Docker on the computer, not a VM of ours.** | A VM takes 3 to 4 GB. The owner asked for something lighter, 2027-01-01. What it costs is under [Containment](#containment) |
+| D2 | **The home worker is a program of its own**, `cmd/home-worker`, and answers the part of the worker's API that the publisher needs for an app. | The worker relies on the VM nearly everywhere: gVisor, disk quotas, slices, the journal, Caddy. What is alike, such as sealed secrets, Docker's API and checking a built image, is shared as packages |
+| D3 | **The home worker decides how a container is confined.** An order says which source, which app and how much memory. There is no field for a mount, a port, a privilege or an option of Docker's. | As in the VM. It is what limits someone who has taken over the publisher |
+| D4 | **Limits for all apps together are set on the computer only**: memory, processor, disk. The platform sees them and can't raise them. | The computer does other things too, and it isn't ours |
+| D5 | **Builds use rootless BuildKit, always.** There is no way back to a privileged builder or to `docker build`. If the rootless one can't start, connecting the computer fails and says why. | The owner, 2027-01-02: "sounds like must have". A privileged builder can read the computer's disk, and a step of a plain `docker build` reached the home network ([measured](#the-builder-measured)) |
+| D6 | **Apps and builds reach the public internet only, unless the computer's owner changes that (D15)**, by a firewall rule of our own on the computer, with the VM's rules: ports 80 and 443 and two DNS servers, no private address, not the computer, not each other, and no IPv6. The installer sets it up, and the owner has nothing to do. | Without it, each app is inside the home network. The rule matches only our own networks, so other containers keep what they have |
+| D7 | **No rule, no apps.** The rule is loaded before Docker starts. The home worker looks at it every minute, and stops its apps if it is missing and can't be loaded. Only D15's file turns it off. | It is gone after a reboot, when Docker starts apps by itself. It does survive a restart of Docker |
+| D8 | **The computer makes its keys when it is connected, and they never leave it**: one to prove who it is, one for secrets. The publisher seals an app's secrets for the computer that the app is on. | No key of the cloud's goes to a home. If the computer is lost, its secrets have to be entered again |
+| D9 | **The computer opens the connection, to a relay.** The publisher's orders are encrypted between it and the home worker, which each know the other's key. The relay can't read or change them. | Home networks let nothing in. The relay is what everybody can reach, so it gets the least trust |
+| D10 | **Each person has a default place for new apps: the cloud, or their computer.** It is the cloud until they change it, in the console only. Connecting a computer asks whether it becomes the default. | The owner, 2027-01-02: apps should be made without asking each time where to run |
+| D11 | **`create_app` takes an optional `run_on`, and agents are told to leave it out** unless the person said where. Its answer names the place, and so does `list_apps`. | An agent that asks each time is what D10 avoids, and one that chooses by itself would surprise |
+| D12 | **An app never changes place by itself.** If its computer is away, a deployment is refused, and the answer says since when it is away. It doesn't go to the cloud instead. | Else an app that somebody wanted at home would be in the cloud, without its data. Moving one is [out of scope](#out-of-scope) |
+| D13 | **GitHub's release workflow signs releases, and the home worker installs nothing else** ([how](#signed-releases)). Revised 2027-01-02: it was to be the owner's own key. | OD4. No key to look after and no step by hand. What it costs is under [Containment](#containment) |
+| D14 | **Linux first**: Debian 13, Raspberry Pi OS with 64 bits, and Ubuntu from 24.04, on x86 and ARM. | Both the rule and the builder are Linux's own. Docker on Mac and Windows runs in a hidden VM, where neither has been tried |
+| D15 | **The computer's owner can open the rule or turn it off for apps, in a file on the computer** ([how](#the-firewall-rule)). Neither the publisher nor an agent can change it. The console shows what is open. | OD8. It is their network. An order that could do it would give whoever takes over the publisher every home network |
+| D16 | **How many computers a person may connect is a number that an operator sets for each person.** It is 0 until they are approved, and then 1 unless set otherwise. | OD2 |
+| D17 | **No build can change what the next one finds.** Builds share only what comes with the builder's image. *Added 2027-01-02: the first draft kept BuildKit's state between builds.* | [R17's D1 and D2](17-faster-builds.md#decisions). All apps at home are one person's, but one bad package could otherwise leave code in an app that friends visit |
+
+## Considered and rejected
+
+| Option | Why not |
+|---|---|
+| A VM of ours on the computer, with gVisor in it | The strongest: a rule outside the VM held even against root in it, when tried. But it takes 3 to 4 GB, which most Raspberry Pis don't have to spare |
+| gVisor directly on the computer | It refuses to start on a Raspberry Pi 5's usual kernel, whose memory pages are 16 KB. It can become an option where it runs |
+| Keeping BuildKit's state between builds | Simple and fast, 5 to 13 s for Go, but see D17 |
+| Only a connection, to something that the user runs themselves | The smallest, but agents couldn't publish. Not what is wanted, and may become an item of its own |
+| Rented servers | The owner, 2027-01-01: it is about people's own machines |
+| A pool where friends run each other's apps | Whoever owns the computer can read the secrets and data of every app on it |
+| Plain `docker build` | Its steps run in Docker's own network, outside our rule. One reached the home network |
+| BuildKit in a privileged container | It read the computer's disk |
+| Docker's older builder | It keeps to our network without privileges, but is deprecated |
+| Building in the cloud | An ARM computer needs its own builds, and others' builds would wait behind them |
+| A cache that build steps write to (`--mount=type=cache` in the templates) | As fast for Go, 7 s, but in the cloud it would hide the libraries that [R17](17-faster-builds.md) prepares |
+| Releases signed by the owner, with a key that GitHub doesn't have | It was recommended, as it holds even if the GitHub account is taken over. The owner chose releases without a step by hand (OD4) |
+
+## Containment
+
+**Nothing changes for an app in the cloud**: no new way in or out of a container there, so the
+layers in the main README and `isolation.nix` stay as they are. No app at home shares anything
+with the VM.
+
+At home there are fewer layers, and OD1 is whether that is enough:
+
+1. An ordinary container: no root, no capabilities, Docker's filter for system calls, a read-only
+   system, and limits for memory, processor and processes.
+2. The firewall rule on the computer (D6). **It doesn't hold against someone who gets root there.**
+
+| Attempt | What stops it | Shown by |
+|---|---|---|
+| An app or a build step reaches the home network, the computer or another app | The rule. For apps, only as far as the owner left it closed (D15) | HC3 tests, with an ordinary container that reaches the same |
+| An app runs before the rule is there, after a reboot | D7 | HC3 test |
+| A build breaks out of its step | It is an ordinary user's process, without a right to the computer's disk or Docker. The kernel's flaws remain: user namespaces give it more of the kernel to attack than an app has | HC3 tests |
+| A build leaves something for a later build, of the same app or another | Nothing that a build writes is kept (D17) | HC3 test |
+| An app breaks out through a flaw in the kernel | **Nothing** (OD1). It is then on the computer | – |
+| Someone takes over a creator's account or agent | They can run code in a container on that computer, **as they can in the cloud today**. They can't change its limits (D4) or the rule (D15), but they reach what the owner opened in it | HC3 tests |
+| Someone takes over the publisher | The same, on every connected computer. They can't change how apps are confined (D3) or install a program (D13). They also see what is typed as a secret from then on, as in [R12](12-durable-secrets.md#containment) | HC3 tests |
+| Someone takes over the relay | They see and can change visits, as the proxy could. They can't give orders (D9) | HC2 test |
+| A computer lies about apps that aren't on it | The publisher accepts from a computer only what concerns the apps placed there, and the relay sends it only their visits | HC1 and HC2 tests |
+| A creator changes the program on their own computer | They get what an author has already: what visitors send to their own apps. The proxy removes the login's cookies before a visit goes on, as it does for the VM | `canary-probe`, run against an app at home too |
+| A computer sends or takes more than its share | The relay limits connections, requests and speed for each computer | HC2 tests |
+| Someone finds a code for connecting | It works once, for 10 minutes, and the console shows the new computer's name before it may do anything | HC2 test |
+| Someone gets into the GitHub account, or a bad change is merged | **Nothing** (OD4). They can release a program, and every computer that updates itself installs it, with the rights of root. It is the same account that deploys the VM today, but this reaches into homes. The page for connecting a computer says so | – |
+| Someone changes a file on its way, or has taken over the platform | The signature (D13) | HC5 tests |
+| A visitor attacks a shared app on a computer whose rule is open | **Nothing** but the app itself: through it they reach what the owner opened. The console says so beside sharing | – |
+| An app uses the home's connection for something bad | **Nothing stops it** on the ports that are open. It is the creator's own app, and the page says so | – |
+
+## Design
+
+```mermaid
+flowchart LR
+  A[Agent] -->|MCP| P[Publisher]
+  V[Visitor] --> X[Proxy: login and access]
+  P -->|orders, encrypted to the end| R[Relay]
+  X -->|visits| R
+  subgraph home [The creator's computer]
+    H[Home worker] --> B[Builder, rootless]
+    H --> C[Apps]
+  end
+  H -->|opens the connection, port 443| R
+```
+
+**A deployment** goes as in the cloud. The publisher sends the source, and before it the sealed
+secrets. The home worker builds the image, stops the old version, copies the app's data and
+starts the new one. If that doesn't answer, the old version and its data come back.
+
+**What replaces what the VM has:**
+
+| In the VM | At home | What is lost |
+|---|---|---|
+| gVisor | An ordinary container | The layer that keeps an app from the kernel |
+| A network policy outside the VM | Nothing | A rule that holds against root |
+| A hard limit for each app's disk | The home worker measures each minute, and stops an app that is over. It refuses deployments below 2 GB of free disk | An app can fill the disk within a minute |
+| Limits for each person | One total, set on the computer | Nothing |
+| Caddy | The home worker passes on visits itself, 100 at a time for each app | Nothing |
+| Security alarms | None | Nobody is told of a break-in |
+| Output through `runsc-output` | Docker's own log, limited in size | The count of lines left out |
+
+### Where an app runs
+
+The publisher's database gets a table of computers, with their owner, name, keys, when they were
+last there and whether they are cut off. `apps` gets the computer, empty for the cloud. `users`
+gets the default and how many computers the person may connect (D16). During an update, the release before would send an app at home to the cloud,
+because it doesn't know the new column. So HC1 only makes the publisher respect it, and nothing
+can set it until a later release.
+
+Everything that asks "the worker" today asks the one that the app is on:
+
+- **Waiting**: one deployment of each author at a time becomes one for each author and place.
+- **Away**: a deployment is refused at once. One that was under way goes on when the computer
+  is back, and fails after an hour.
+- **Deleting** an app whose computer is away ends its address and access at once. The computer
+  removes it, and its data after 14 days, when it is back.
+- **Stopping by an operator** holds at once, because the relay no longer passes on visits. The
+  container is stopped when the computer is back.
+- **Not for home**: alarms, `rebuild-all`, and replacing the cloud's key.
+
+### The default
+
+The console has a page for the creator's computers. For each: its name, whether it is there, its version,
+limits and rule, and which apps it has. Above them is "New apps run on: the cloud / *name* / …". If
+the computer that is the default is removed or cut off, the default is the cloud again, and the page says so.
+
+Agents' instructions get one paragraph: leave out `run_on` unless the person said where to run the
+app, and say in the end where it runs. `create_app` answers, for example: "Created recipes. It will
+run on your computer *attic*, the default." `run_on: "cloud"` or the computer's name overrides the
+default for that app. Without a computer, neither the parameter nor the paragraph is there.
+
+### The firewall rule
+
+The installer sets it up, and the home worker keeps it there (D7). To change it, the owner of the
+computer edits a file there that only root can write:
+
+```toml
+[firewall]
+enabled = true            # false: apps reach everything that the computer does
+
+[[firewall.allow]]        # one device and port, for one app
+app = "print-queue"
+to = "192.0.2.10:631"
+```
+
+- The home worker reads the file when it starts and when told to. With a mistake in it, the rule
+  stays as it was, and the command says what is wrong.
+- **It is for apps only.** Build steps stay inside the rule even with `enabled = false`, since they run
+  whatever an app's libraries bring along, and need only the internet.
+- The home worker tells the publisher whether the rule is on, and how many exceptions each app has,
+  but not the addresses. The console shows it on the computer's page and beside sharing. `list_apps`
+  says that an app has exceptions.
+- No order, tool or page changes it. An agent that runs on the same computer with its owner's rights could.
+- An exception holds for the app's name. Deleting the app ends it, so that a later app of
+  that name doesn't inherit it.
+
+### Connecting a computer
+
+1. The console shows a command with a code that works once.
+2. The command checks the system, Docker, and that a probe can be built by the rootless builder
+   and can't reach the home network. Then it asks for the limits.
+3. It makes the keys and connects. The console shows the computer, and the creator confirms.
+   Before that they are told what OD1 and OD4 say.
+
+The creator or an operator can cut a computer off. Its apps then can't be visited, and the relay
+refuses its key from then on.
+
+**Visits.** The access check already answers for each visit. It also says where the app is, and
+the proxy sends the visit to the VM or to the relay. If the computer is away, the visitor gets a page that
+says so. This needs a change on the private side, and an address there for the relay.
+
+### The builder, measured
+
+2027-01-02, on fresh Debian 13 (Docker 26.1, kernel 6.12) and Ubuntu 26.04 (Docker 29.1, kernel
+7.0), with four x86 cores and 4 GB, BuildKit 0.35.2, and the plugin's own templates:
+
+| | Debian | Ubuntu |
+|---|---|---|
+| Starts with Docker's usual limits | No | No |
+| Starts with what is listed below | Yes | Yes |
+| A step reaches the home network | No | No |
+| An ordinary container there does | Yes | Yes |
+| On the computer it runs as | User 1000 | User 1000 |
+| Reads the computer's disk. A privileged builder did | No | Not tested |
+| `python`, and the app answers | 32 s | 33 s |
+| `node`, and the app answers | 45 s | 44 s |
+| `go`, with nothing prepared | 74 s | 74 s |
+| Preparing Go's libraries, once | 104 s | 111 s |
+| `go` after that, and after changes, with kept state | 5 to 13 s | 5 to 7 s |
+
+Ubuntu keeps ordinary users from making user namespaces, which rootless BuildKit needs. It worked
+with that restriction left on. What the builder's container gets:
+
+- Two capabilities, `SETUID` and `SETGID`, and no others. It isn't privileged.
+- Docker's filter for system calls plus what starting a container takes: `clone`, `clone3`,
+  `unshare`, `setns`, `mount`, `umount`, `umount2`, `pivot_root`, `sethostname`, `setdomainname`,
+  `keyctl`, `open_tree`, `move_mount`, `fsopen`, `fsconfig`, `fsmount`, `fspick` and
+  `mount_setattr`. Upstream's instructions turn the filter off, which isn't needed.
+- An AppArmor profile of our own that allows user namespaces, for this container only.
+- `--oci-worker-no-process-sandbox`. A step can then see and end the builder's own processes, so
+  each build gets a new container.
+
+**What builds share** comes with the builder's image (D17), as in the VM, but for Go only at first. The image
+has BuildKit's state in it with Go's libraries already compiled, and `FROM golang:1.27-alpine` means that, so the
+template's Dockerfile stays as it is. `python` and `node` are quick enough without. Preparing them too, as
+the VM does, would make the download larger, and HC6 decides it for small computers.
+
+- **Each build** gets a new container and a scratch directory of its own. As in the VM, the small part of the
+  state is copied there, and the large layers are mounted read-only from the image. The home worker
+  deletes the directory after the build, and when it starts.
+- **It is made for each release** (below), from a source in this repo, and not on the computer: with 1 GB, Go's
+  libraries weren't ready after 7 minutes.
+- **It is tried with a build before any deployment gets it.** If that fails, the one before stays in use.
+- **It isn't used when it is older than 30 days**, because its Go may have flaws that are fixed since. The
+  console says so.
+- **Without one that works, builds go on without it.** That takes longer, and a small computer may not manage Go.
+  The deployment then fails after the usual time, and says why the image isn't used: it is too old, or didn't work on this computer.
+
+**The short times for `go` were measured otherwise**: the state was on a volume that builds could write to and
+that was kept between them. The prepared image was passed with `--opt context:<name>=oci-layout://…`. In the VM,
+the way chosen here takes [5 to 7 s](17-faster-builds.md). `python`, `node` and `go` with nothing prepared were
+each built without any kept state.
+
+**Not tested yet**: whether the rootless builder can start from state that is in its image, with a
+scratch directory for each build. HC3 begins with that, and D17 stays if it can't: then builds go without
+what is prepared, and HC3 is done without its criteria for that, which the roadmap then lists as left. Also a real Raspberry Pi, Ubuntu 24.04, Raspberry Pi OS, a network for each app
+instead of one for all, and a build that runs out of memory or disk. The rule tried here refused private
+addresses and the computer, and didn't yet limit ports or IPv6. `node` was built with the filter off; the
+other templates with the filter above, or with both.
+
+### Signed releases
+
+**What it is for.** The home worker updates itself on computers that we can't see. So it has to
+know that a file came from this repo's release workflow, wherever it was downloaded from.
+
+**Who signs.** GitHub's own signature (an artifact attestation): during the workflow's run, GitHub
+confirms which repo, workflow, and commit built a file. There is no key of ours that could leak or
+be lost. The home worker is compiled with what it accepts: this repo, and the release workflow's file on
+`main`. Not a tag: releases run from `main`, and a tag could point to a commit that was never merged. The
+version and the release's number are in the signed list.
+
+**A release** goes as the publisher's. A `feat` or `fix` in the home worker makes one after the merge, when its
+tests have passed, `home.nix` included. **One is also made every week**, so that the builder's image has the newest
+Go and base images. For that, a schedule starts the same workflow on `main`. It builds the last release's commit with new base
+images, never changes that aren't released yet, and passes the same tests first. It keeps the version, and its tag is
+one that release-please never makes. **What decides which release is newer is a number of its own**, the
+workflow's run number, which rises with both kinds. The workflow:
+
+1. builds the program and the builder's image, both for x86 and ARM,
+2. writes a list with the version, the release's number, and the SHA-256 of each program, each image and the firewall rule,
+3. has GitHub sign the list, and publishes the release.
+
+**An update:**
+
+1. The home worker asks the platform a few times a day which release is the newest. It downloads the list
+   and its signature, and then what it needs of the rest for its kind of processor.
+2. It checks the signature and who it names, then each file against the list. It refuses a release
+   whose number isn't higher than its own, so an old release with a known flaw can't be put back.
+3. It starts the new version and keeps the old program, image and rule. If the new one isn't connected
+   within five minutes, all three return. Otherwise they are deleted, the old image only once the new one
+   has passed its trial. Apps are Docker's, and keep running meanwhile.
+
+**Until HC5** there are no releases. The owner builds the program and the image from this repo, on a computer
+with the same kind of processor, such as the Raspberry Pi 5 itself, and installs them by hand.
+
+If the computer's owner turned updates off, the console shows that one is waiting. After 30 days
+builds no longer use the old image, as above.
+
+**The first installation** has nothing to check with, so it rests on HTTPS and on GitHub.
+
+**To find out in HC5**: how a computer that was off for a year gets the newer roots that GitHub's
+signatures are checked against, and how much the check adds to the program.
+
+**What it doesn't do**: it shows where a file was built, not that it is free of flaws, or that the
+owner approved it. Whoever can release from this repo can install on every connected computer.
+
+## Milestones
+
+| | What works then | Chunks |
+|---|---|---|
+| **M1: the owner's own computer** | The owner's agent publishes to the owner's Raspberry Pi 5 by default, and friends can visit the app. Installed and updated by hand | HC1 to HC4 |
+| **M2: a friend's computer** | A creator connects a computer without help, and it stays up to date. An old Raspberry Pi works too | HC5, HC6 |
+
+Nobody but the owner can connect a computer before M2.
+
+## Chunks
+
+| Chunk | What | Done when |
+|---|---|---|
+| **HC1** | The publisher knows several places to run, also several of one person's | Tests with two workers: each app's orders go to its own. With one away, the other's apps are deployed, deleted and listed as before, also for the same author. A deployment to the one that is away is refused at once, and one under way ends after the time. What a worker says about an app that isn't on it is left out: state, usage, logs and secrets. The release before works with the new tables. Nothing can place an app at home yet, and production behaves as before |
+| **HC2** | The relay, and connecting a computer | Tests: a computer that refuses every connection is connected with a code and takes orders and visits, WebSockets too. A used or old code is refused. A computer that was cut off is refused at once and after a restart of the relay. The relay can't give an order of its own. A computer gets no visit for an app that is elsewhere. Limits hold for one computer while another isn't slowed. Visitors get a page when it is away |
+| **HC3** | The home worker, for x86 and ARM | In a booted VM with ordinary Docker, `nixos/tests/home.nix`: all templates are published, rolled back, stopped and deleted, and a version that doesn't start gives back the old one with its data. **Each of these is refused while an ordinary container does it**: reaching a device at home, the computer by each of its addresses, and another app, from an app and from a build step. Apps wait for the rule after a reboot, and stop if it is taken away. A build adds to, changes and deletes what was prepared. The next one, of the same app and of another, finds the original and nothing more, the image's files have the same hashes as before, and no scratch directory is left. An image that doesn't work or is too old isn't used, and the build works without it. With it, the Go template is built from its sources within 15 s, [R17's goal](17-faster-builds.md#what-done-means), measured by hand on x86 with 4 cores. A builder that can't be rootless stops the installation. An order with a field too many is refused. **The file (D15)**: an exception lets that app reach that device and port, and not another app, another port or a build step. With the rule off apps reach the device and build steps don't. A mistake in the file changes nothing, and no order changes the rule. The user's other containers keep running and keep their network. The builder is also tried on GitHub's Ubuntu runner, which has the restriction on namespaces |
+| **HC4** | The default, `run_on` and the console | Tests: without a computer, agents see nothing new. With one as default, `create_app` places the app there and says so. `run_on` overrides it, and another person's computer is refused as if it didn't exist. An agent can't change the default. Removing the computer makes the default the cloud. Nobody connects more computers than an operator set. The console shows away and since when, and an open rule also beside sharing. **M1**: on a real Raspberry Pi 5, HC3's refusals hold, and the owner publishes an app that a friend opens |
+| **HC5** | Signed releases, the installer and updates | Tests: each of these is refused while the same file, rightly signed, is installed: no signature, one from another repo, from another workflow or branch of this one, a changed file, and a release with a lower number. A new version that doesn't connect is replaced by the old one, with its image and rule, and with apps running all the time. A changed builder's image is refused too, and one that fails its trial isn't used. The weekly release is made without a change in the repo and has none that isn't released, a `fix` after it is installed, and somebody is told if it stops: GitHub turns schedules off in a repo that is quiet for 60 days. With updates off nothing is installed. Installing and removing leave the rest of the computer as it was |
+| **HC6** | Small computers, and a friend | On the owner's older Raspberry Pi: HC3's refusals, the times and memory of each template's build, `go` with the builder's image, and `python` and `node` with and without being prepared too, and a week in use. The smallest computer is settled (OD7), and the installer refuses smaller ones. **M2**: a creator connects a computer from the page alone |
+
+HC1 comes first and is useful by itself. HC2 and HC3 can be built side by side after it.
+
+## Out of scope
+
+- **Moving an app** between the cloud and a computer. Its data has to be copied and its secrets entered
+  again. Until then, publish it under a new name.
+- **Mac and Windows** (D14).
+- **A graphics card** for apps.
+- **Apps that run on two computers** at once.
+- **Backups** of data at home. `download_data` works as it does for any app.
