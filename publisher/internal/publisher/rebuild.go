@@ -166,9 +166,9 @@ func (r *rebuild) one(ctx context.Context, a App, say func(format string, args .
 	}
 }
 
-// published lists the apps that had a version that worked.
+// published lists the apps in the cloud that had a version that worked.
 func (p *Publisher) published(ctx context.Context) ([]App, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped FROM apps WHERE live != 0 AND deleted IS NULL ORDER BY name`)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped FROM apps WHERE live != 0 AND deleted IS NULL AND computer IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -205,7 +205,9 @@ func (p *Publisher) missingKeys(ctx context.Context, app string, w *workerState)
 
 // lostSecrets names what was set and is neither there nor in the database.
 func (p *Publisher) lostSecrets(ctx context.Context, app string, there []string) (lost []string, err error) {
-	if p.sealer != nil {
+	if pl, err := p.placeOf(ctx, app); err != nil {
+		return nil, err
+	} else if pl.sealer != nil {
 		ours, err := p.savedOf(ctx, app)
 		if err != nil {
 			return nil, err

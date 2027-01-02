@@ -337,7 +337,7 @@ func run(log *slog.Logger) error {
 	led := make(chan struct{})
 	go func() {
 		defer close(led)
-		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill, p.KeepJoins)
+		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill, p.KeepJoins, p.TendHomes)
 	}()
 
 	s := publisher.Server(listen, p.Handler())

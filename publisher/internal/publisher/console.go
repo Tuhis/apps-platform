@@ -277,8 +277,12 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 		return err
 	}
 	ctx = context.WithoutCancel(ctx)
-	if p.sealer != nil {
-		return p.saveSecret(ctx, u, a, name, value)
+	pl, err := p.placeOf(ctx, app)
+	if err != nil {
+		return err
+	}
+	if pl.sealer != nil {
+		return p.saveSecret(ctx, u, pl, a, name, value)
 	}
 	// Only the worker would get the change, and what is sealed here would replace
 	// it once the public key is back.

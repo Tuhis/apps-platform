@@ -346,7 +346,7 @@ func (p *Publisher) sendData(rw http.ResponseWriter, r *http.Request, u User, ap
 	}); err != nil {
 		return p.noted(ctx, u, app, err)
 	}
-	data, err := p.worker.data(ctx, app)
+	data, err := p.at(ctx, app).data(ctx, app)
 	if err != nil {
 		return told(err)
 	}

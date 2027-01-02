@@ -409,6 +409,40 @@ BEGIN
 	END IF;
 	RETURN NULL;
 END $$;
+`, `
+-- Creators' own computers that run apps, see places.go.
+CREATE TABLE computers (
+	id      text COLLATE "C" PRIMARY KEY,
+	owner   text NOT NULL REFERENCES users(id),
+	name    text NOT NULL,
+	key     text NOT NULL, -- public: what its apps' secrets are sealed for
+	added   bigint NOT NULL,
+	seen    bigint NOT NULL DEFAULT 0, -- when it last answered
+	cut_off bigint
+);
+CREATE UNIQUE INDEX computers_name ON computers(owner, name) WHERE cut_off IS NULL;
+-- Where an app runs. NULL is the cloud. The release before would deploy an app that
+-- has one to the cloud, so nothing sets it yet.
+ALTER TABLE apps ADD COLUMN computer text COLLATE "C" REFERENCES computers(id);
+CREATE INDEX apps_computer ON apps(computer) WHERE computer IS NOT NULL;
+
+-- Deleted apps that a computer may still have: it can be away.
+CREATE TABLE computer_leftovers (
+	computer text COLLATE "C" NOT NULL REFERENCES computers(id),
+	app      text COLLATE "C" NOT NULL,
+	deleted  bigint NOT NULL,
+	PRIMARY KEY (computer, app)
+);
+-- A trigger, because the release before deletes apps too, and a name that is used
+-- again must not inherit the place.
+CREATE FUNCTION apps_leave() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	INSERT INTO computer_leftovers VALUES (OLD.computer, NEW.name, unixepoch()) ON CONFLICT DO NOTHING;
+	NEW.computer := NULL;
+	RETURN NEW;
+END $$;
+CREATE TRIGGER apps_leave BEFORE UPDATE ON apps FOR EACH ROW
+	WHEN (OLD.deleted IS NULL AND NEW.deleted IS NOT NULL AND OLD.computer IS NOT NULL) EXECUTE FUNCTION apps_leave();
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

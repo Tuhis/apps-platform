@@ -49,11 +49,12 @@ func (o orders) query() string {
 	return "?" + q.Encode()
 }
 
-// orders reads what the record says about one app, or about all if app is "".
+// orders reads what the record says about one app, or about all in the cloud if app is
+// "". An app at home gets none: its computer has its own limits.
 func (p *Publisher) orders(ctx context.Context, app string) (map[string]orders, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT apps.name, users.number, coalesce(apps.memory_mb, 0), coalesce(milli_cpu, 0), coalesce(data_mb, 0),
+	rows, err := p.db.QueryContext(ctx, `SELECT apps.name, computer IS NOT NULL, users.number, coalesce(apps.memory_mb, 0), coalesce(milli_cpu, 0), coalesce(data_mb, 0),
 			coalesce(users.memory_mb, 0), coalesce(disk_mb, 0) FROM apps JOIN users ON users.id = owner
-		WHERE deleted IS NULL AND $1 IN ('', apps.name)`, app)
+		WHERE deleted IS NULL AND ($1 = '' AND computer IS NULL OR $1 = apps.name)`, app)
 	if err != nil {
 		return nil, err
 	}
@@ -62,8 +63,12 @@ func (p *Publisher) orders(ctx context.Context, app string) (map[string]orders, 
 	for rows.Next() {
 		var name string
 		var o orders
-		if err := rows.Scan(&name, &o.Owner, &o.Limits.MemoryMB, &o.Limits.MilliCPU, &o.Limits.DataMB, &o.OwnerLimits.MemoryMB, &o.OwnerLimits.DiskMB); err != nil {
+		var atHome bool
+		if err := rows.Scan(&name, &atHome, &o.Owner, &o.Limits.MemoryMB, &o.Limits.MilliCPU, &o.Limits.DataMB, &o.OwnerLimits.MemoryMB, &o.OwnerLimits.DiskMB); err != nil {
 			return nil, err
+		}
+		if atHome {
+			o = orders{}
 		}
 		all[name] = o
 	}
@@ -227,7 +232,8 @@ func (p *Publisher) measure(ctx context.Context) error {
 	// Whatever else the worker names isn't an app.
 	maps.DeleteFunc(use.Apps, func(app string, _ *AppUse) bool { _, ok := record[app]; return !ok })
 	maps.DeleteFunc(p.corrections, func(app string, _ correction) bool { _, ok := record[app]; return !ok })
-	return errors.Join(p.remember(ctx, use), p.noteLimits(ctx, use), p.correct(ctx, use, record))
+	p.peaks, err = p.remember(ctx, use, p.peaks)
+	return errors.Join(err, p.noteLimits(ctx, use), p.correct(ctx, use, record))
 }
 
 // maxCorrections is for one round, as each may restart an app.

@@ -112,8 +112,8 @@ func (w *workerState) secretsNote(app string, ours *savedSet) string {
 	return ""
 }
 
-// savedSecrets reads the sets of these apps, or of all, without the values: the
-// newest row of each name. Deleted apps are left out.
+// savedSecrets reads the sets of these apps, or of all in the cloud, without the
+// values: the newest row of each name. Deleted apps are left out.
 func (p *Publisher) savedSecrets(ctx context.Context, apps ...string) (map[string]*savedSet, error) {
 	return savedIn(ctx, p.db, apps...)
 }
@@ -123,7 +123,7 @@ func savedIn(ctx context.Context, q interface {
 }, apps ...string) (map[string]*savedSet, error) {
 	rows, err := q.QueryContext(ctx, `SELECT apps.name, secrets_revision, secrets_unconfirmed, secrets_revision > 0 AND secrets_resealing = secrets_revision, s.name, s.key, s.sum FROM apps LEFT JOIN
 		(SELECT DISTINCT ON (app, name) app, name, key, sum FROM secrets ORDER BY app, name, revision DESC, key) AS s ON s.app = apps.name
-		WHERE deleted IS NULL AND ($1::text[] IS NULL OR apps.name = ANY($1))`, apps)
+		WHERE deleted IS NULL AND ($1::text[] IS NULL AND computer IS NULL OR apps.name = ANY($1))`, apps)
 	if err != nil {
 		return nil, err
 	}
@@ -189,17 +189,17 @@ func (p *Publisher) secretsOf(ctx context.Context, app string) (*secretSet, erro
 }
 
 // saveSecret seals a value and saves it, or removes it if it is nil, and then
-// sends the set to the worker. It needs the app's lock.
-func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string, value *string) error {
+// sends the set to where the app runs. It needs the app's lock.
+func (p *Publisher) saveSecret(ctx context.Context, u User, pl *place, a *App, name string, value *string) error {
 	app := a.Name
-	w, away := p.worker.state(ctx)
+	w, away := pl.state(ctx)
 	send := false
 	var err error
 	if away != nil {
 		p.log.Warn("asking the worker for its apps", "err", away)
-		err = p.maySaveAway(ctx, app)
+		err = p.maySaveAway(ctx, pl, app)
 	} else {
-		send, err = p.maySave(ctx, u, app, w, name, value)
+		send, err = p.maySave(ctx, u, pl, app, w, name, value)
 	}
 	if err != nil {
 		return err
@@ -209,7 +209,7 @@ func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string,
 	event := "secret.removed"
 	if value != nil {
 		event = "secret.set"
-		if sealed, err = p.sealer.seal(app, name, *value); err != nil {
+		if sealed, err = pl.sealer.seal(app, name, *value); err != nil {
 			return err
 		}
 	}
@@ -226,7 +226,7 @@ func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string,
 			return err
 		}
 		if value != nil {
-			if err := p.keyRetired(ctx, tx); err != nil {
+			if err := p.keyRetired(ctx, tx, pl.sealer.id); err != nil {
 				return err
 			}
 			var others int
@@ -255,7 +255,7 @@ func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string,
 	if _, known := w.apps[app]; !known || !send {
 		return nil // it gets the set with a deploy, or after an adoption
 	}
-	why, err := p.putSecrets(ctx, app)
+	why, err := p.putSecrets(ctx, pl, app)
 	var refused *workerError
 	switch {
 	case errors.As(err, &refused):
@@ -272,10 +272,12 @@ func (p *Publisher) saveSecret(ctx context.Context, u User, a *App, name string,
 }
 
 // maySaveAway is maySave for when the worker doesn't answer.
-func (p *Publisher) maySaveAway(ctx context.Context, app string) error {
-	// A value that it can't open would take the place of a good one.
-	var held bool
-	if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM secret_keys WHERE id = $1)`, p.sealer.id).Scan(&held); err != nil {
+func (p *Publisher) maySaveAway(ctx context.Context, pl *place, app string) error {
+	// A value that it can't open would take the place of a good one. A computer's key
+	// is its own, and never another.
+	held := pl.home != nil
+	if held {
+	} else if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM secret_keys WHERE id = $1)`, pl.sealer.id).Scan(&held); err != nil {
 		return err
 	} else if !held {
 		return refuse("nothing was changed: the app server doesn't answer, and hasn't shown yet that it can open what is saved here. Try again in a few minutes")
@@ -299,9 +301,9 @@ func (p *Publisher) maySaveAway(ctx context.Context, app string) error {
 // maySave refuses what would lose secrets. An app whose secrets only the worker
 // has is adopted first, and the worker gets back what it hasn't got back yet.
 // Afterwards the worker takes the changed set, if send is true.
-func (p *Publisher) maySave(ctx context.Context, u User, app string, w *workerState, name string, value *string) (send bool, err error) {
-	if !w.keys[p.sealer.id] {
-		p.log.Error("the worker doesn't hold the private key for SECRETS_PUBLIC_KEY", "key", p.sealer.id)
+func (p *Publisher) maySave(ctx context.Context, u User, pl *place, app string, w *workerState, name string, value *string) (send bool, err error) {
+	if !w.keys[pl.sealer.id] {
+		p.log.Error("the worker doesn't hold the private key for what is sealed for it", "place", pl.name(), "key", pl.sealer.id)
 		return false, refuse("nothing was changed: the app server couldn't open what is saved here. Tell the operator")
 	}
 	there := w.apps[app]
@@ -309,17 +311,18 @@ func (p *Publisher) maySave(ctx context.Context, u User, app string, w *workerSt
 	if err != nil {
 		return false, err
 	}
-	if w.mustAdopt(app, ours) {
+	// At home no operator settles it, and what it has is its owner's.
+	if w.mustAdopt(app, ours) || pl.home != nil && there.ahead(ours) {
 		if value == nil && tooMany(app, there, ours) != nil && slices.Contains(onlyHere(there, ours), name) {
 			return false, nil // the way out
 		}
-		if _, err := p.adopt(ctx, u, app, w); err != nil {
+		if _, err := p.adopt(ctx, u, pl, app, w); err != nil {
 			if asked := (*userError)(nil); errors.As(err, &asked) {
 				return false, err
 			}
 			return false, told(err)
 		}
-		return true, p.mustSendBack(ctx, app)
+		return true, p.mustSendBack(ctx, pl, app)
 	}
 	if there.unreadable() {
 		if there.SecretsPlaintext { // it takes no set at all
@@ -335,7 +338,7 @@ func (p *Publisher) maySave(ctx context.Context, u User, app string, w *workerSt
 		return false, refuse("nothing was changed: the app server has newer secrets of %s than are saved here, or others. Tell the operator, who can settle it with secrets-adopt", app)
 	}
 	if there.SecretsPlaintext {
-		if err := p.mustSendBack(ctx, app); err != nil {
+		if err := p.mustSendBack(ctx, pl, app); err != nil {
 			return false, err
 		}
 		p.sayReplaced(app, there, ours)
@@ -368,8 +371,8 @@ func (p *Publisher) sayReplaced(app string, there workerApp, ours *savedSet) (re
 	return replaced
 }
 
-func (p *Publisher) mustSendBack(ctx context.Context, app string) error {
-	err := p.sendBack(ctx, app)
+func (p *Publisher) mustSendBack(ctx context.Context, pl *place, app string) error {
+	err := p.sendBack(ctx, pl, app)
 	if err == nil {
 		return nil
 	}
@@ -385,11 +388,11 @@ func (p *Publisher) mustSendBack(ctx context.Context, app string) error {
 // set. Until then it keeps the plaintext, and refuses a set that lacks one of
 // those secrets. So nothing may change in the database before that. The app isn't
 // restarted, unless the database had more. It needs the app's lock.
-func (p *Publisher) sendBack(ctx context.Context, app string) error {
-	if _, err := p.putSecrets(ctx, app); err != nil {
+func (p *Publisher) sendBack(ctx context.Context, pl *place, app string) error {
+	if _, err := p.putSecrets(ctx, pl, app); err != nil {
 		return err
 	}
-	w, err := p.worker.state(ctx)
+	w, err := pl.state(ctx)
 	if err != nil {
 		return err
 	}
@@ -401,12 +404,12 @@ func (p *Publisher) sendBack(ctx context.Context, app string) error {
 
 // putSecrets sends an app's set, and notes that the worker has it. It needs the
 // app's lock.
-func (p *Publisher) putSecrets(ctx context.Context, app string) (why string, err error) {
+func (p *Publisher) putSecrets(ctx context.Context, pl *place, app string) (why string, err error) {
 	set, err := p.secretsOf(ctx, app)
 	if err != nil {
 		return "", err
 	}
-	if why, err = p.worker.putSecrets(ctx, app, set); err != nil {
+	if why, err = pl.putSecrets(ctx, app, set); err != nil {
 		return "", err
 	}
 	// If this fails, the set is sent once more.
@@ -428,8 +431,8 @@ type adopted struct {
 // adopt has the worker seal what it has for our key, and takes that as the app's
 // set. It returns nil if the database has the same already. It needs the app's
 // lock. The app isn't restarted. If it worked, sendBack is next.
-func (p *Publisher) adopt(ctx context.Context, u User, app string, w *workerState) (*adopted, error) {
-	if err := p.keyRetired(ctx, p.db); err != nil {
+func (p *Publisher) adopt(ctx context.Context, u User, pl *place, app string, w *workerState) (*adopted, error) {
+	if err := p.keyRetired(ctx, p.db, pl.sealer.id); err != nil {
 		return nil, err
 	}
 	there := w.apps[app]
@@ -449,7 +452,7 @@ func (p *Publisher) adopt(ctx context.Context, u User, app string, w *workerStat
 		return nil, p.nonsense(app, fmt.Sprintf("revision %d, where ours is %d", there.SecretsRevision, ours.Revision))
 	}
 	next := max(there.SecretsRevision, ours.Revision) + 1
-	theirs, err := p.sealThere(ctx, app, there.Secrets, next)
+	theirs, err := p.sealThere(ctx, pl, app, there.Secrets, next)
 	if err != nil {
 		return nil, err
 	}
@@ -500,7 +503,7 @@ func (p *Publisher) adopt(ctx context.Context, u User, app string, w *workerStat
 		detail += ", not taken: " + strings.Join(did.ours, " ")
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-		if err := p.keyRetired(ctx, tx); err != nil {
+		if err := p.keyRetired(ctx, tx, pl.sealer.id); err != nil {
 			return err
 		}
 		r, err := tx.ExecContext(ctx, `UPDATE apps SET secrets_revision = $1, secrets_unconfirmed = true WHERE name = $2 AND deleted IS NULL AND secrets_revision = $3`, revision, app, ours.Revision)
@@ -543,8 +546,8 @@ func (p *Publisher) adopt(ctx context.Context, u User, app string, w *workerStat
 // sealThere has the worker seal what it has for our key: secrets with these names.
 // The answer isn't trusted. A false value can't be told from a true one, but what
 // isn't even a set must not replace ours. The revision is for the caller to check.
-func (p *Publisher) sealThere(ctx context.Context, app string, names []string, revision int64) (*secretSet, error) {
-	theirs, err := p.worker.sealSecrets(ctx, app, p.sealer.id, revision)
+func (p *Publisher) sealThere(ctx context.Context, pl *place, app string, names []string, revision int64) (*secretSet, error) {
+	theirs, err := pl.sealSecrets(ctx, app, pl.sealer.id, revision)
 	if err != nil {
 		return nil, err
 	}
@@ -555,7 +558,7 @@ func (p *Publisher) sealThere(ctx context.Context, app string, names []string, r
 		switch size := len(s.Sealed); {
 		case !validSecretName(name):
 			return nil, p.nonsense(app, "a bad name")
-		case s.Key != p.sealer.id:
+		case s.Key != pl.sealer.id:
 			return nil, p.nonsense(app, name+" is sealed for another key")
 		case size < sealOverhead || size > sealOverhead+maxSecret:
 			return nil, p.nonsense(app, fmt.Sprintf("%s has %d bytes", name, size))
@@ -599,7 +602,11 @@ func (p *Publisher) catchUp(ctx context.Context, app string, deploying bool) err
 			return err // that deployment brings the set, or the next look does
 		}
 	}
-	w, err := p.worker.state(ctx)
+	pl, err := p.placeOf(ctx, app)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errNotNow, err)
+	}
+	w, err := pl.state(ctx)
 	if err != nil {
 		return err
 	}
@@ -607,7 +614,7 @@ func (p *Publisher) catchUp(ctx context.Context, app string, deploying bool) err
 	if !known && !deploying || !there.wants(ours) || w.mustAdopt(app, ours) {
 		return nil
 	}
-	why, err := p.putSecrets(ctx, app)
+	why, err := p.putSecrets(ctx, pl, app)
 	if err != nil {
 		return err
 	}
@@ -619,7 +626,11 @@ func (p *Publisher) catchUp(ctx context.Context, app string, deploying bool) err
 // secretsFirst brings the worker an app's set before a new version. It fails for
 // good only if the worker finds the set itself wrong.
 func (p *Publisher) secretsFirst(ctx context.Context, app string) error {
-	if p.sealer == nil {
+	pl, err := p.placeOf(ctx, app)
+	if err != nil {
+		return fmt.Errorf("%w: %w", errNotNow, err)
+	}
+	if pl.sealer == nil {
 		return nil
 	}
 	// Without the lock, which whoever asked for the deployment may still hold.
@@ -630,7 +641,7 @@ func (p *Publisher) secretsFirst(ctx context.Context, app string) error {
 	if ours.Revision == 0 {
 		return nil
 	}
-	w, err := p.worker.state(ctx)
+	w, err := pl.state(ctx)
 	if err != nil {
 		return err
 	}
@@ -710,8 +721,10 @@ func (p *Publisher) sendSecrets(ctx context.Context) error {
 	return failed
 }
 
+// allApps are those in the cloud: the operator's commands for secrets are about its
+// key only.
 func (p *Publisher) allApps(ctx context.Context) ([]string, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE deleted IS NULL ORDER BY name`)
+	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE deleted IS NULL AND computer IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}
@@ -760,7 +773,7 @@ func (p *Publisher) adoptOne(ctx context.Context, by User, app string) (did outc
 		return outcome{"same", "nothing done: not on the app server, and no secrets here", noSecrets}, nil
 	case w.mustAdopt(app, ours):
 	case there.plaintext():
-		if err := p.sendBack(ctx, app); err != nil {
+		if err := p.sendBack(ctx, p.cloud(), app); err != nil {
 			return p.notYet(app, "all of its secrets are here already, but the app server hasn't taken them, which is tried again: ", err,
 				"All of its secrets are here already, but the app server hasn’t taken them. That is tried again by itself."), nil
 		}
@@ -769,7 +782,7 @@ func (p *Publisher) adoptOne(ctx context.Context, by User, app string) (did outc
 	case there.behind(ours) && !there.SecretsPlaintext && !ours.unconfirmed:
 		return outcome{"same", "nothing done: the app server has older secrets, and gets the newer ones by itself", "The app server has older secrets, and gets the newer ones by itself."}, nil
 	case there.wants(ours) && !(there.unreadable() && there.SecretsPlaintext):
-		if err := p.sendBack(ctx, app); err != nil {
+		if err := p.sendBack(ctx, p.cloud(), app); err != nil {
 			return p.notYet(app, "the app server hasn't taken back what it had given, which is tried again: ", err,
 				"The app server hasn’t taken back what it had given. That is tried again by itself."), nil
 		}
@@ -789,7 +802,7 @@ func (p *Publisher) adoptOne(ctx context.Context, by User, app string) (did outc
 			}
 		}
 	}
-	took, err := p.adopt(ctx, by, app, w)
+	took, err := p.adopt(ctx, by, p.cloud(), app, w)
 	if err != nil {
 		return did, err
 	}
@@ -807,7 +820,7 @@ func (p *Publisher) adoptOne(ctx context.Context, by User, app string) (did outc
 	add(took.dropped, "Removed here, as it no longer had them", "Removed here, as it no longer had them")
 	add(took.kept, "Only the database had these", "Only the database had")
 	add(took.ours, "The database had its own values of these, and kept them", "Of which the database had its own values, and kept them")
-	if err := p.sendBack(ctx, app); err != nil {
+	if err := p.sendBack(ctx, p.cloud(), app); err != nil {
 		return p.notYet(app, did.text+". It hasn't taken them back yet, which is tried again: ", err,
 			did.page+" It hasn’t taken them back yet. That is tried again by itself."), nil
 	}
