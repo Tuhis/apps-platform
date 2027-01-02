@@ -7,10 +7,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"slices"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/Tuhis/apps-platform/internal/files"
 )
@@ -92,7 +94,9 @@ type fence struct {
 	mu   sync.Mutex
 	file string // outlives this program, so that it notices what happened meanwhile
 	last loaded
-	run  func(ctx context.Context, stdin string, args ...string) (string, error)
+	// How long one look may take.
+	within time.Duration
+	run    func(ctx context.Context, stdin string, args ...string) (string, error)
 }
 
 // loaded is a rule, and how nft shows it.
@@ -109,37 +113,42 @@ func nft(ctx context.Context, stdin string, args ...string) (string, error) {
 	return out.String(), nil
 }
 
-// keep sees that the rule holds which should says, asked when it is this one's turn. gone is true if it didn't hold for a while: then
-// apps may have opened connections that it wouldn't have let through.
-func (f *fence) keep(ctx context.Context, should func() string) (gone bool, err error) {
+// keep sees that the rule holds which should says, asked when it is this one's turn. If
+// it didn't hold for a while, apps may have opened connections that it wouldn't have let
+// through. Then away is called, before it is noted anywhere that it holds again.
+func (f *fence) keep(ctx context.Context, should func() string, away func()) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	// Whoever stops waiting hasn't removed the rule.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.within)
+	defer cancel()
 	text := should()
 	if f.last.Text == "" {
-		if err := files.ReadJSON(f.file, &f.last); err == nil && f.last.Text != text {
-			gone = true // another version of this program, or the file was changed meanwhile
+		err := files.ReadJSON(f.file, &f.last)
+		if err == nil && f.last.Text != text || err != nil && !errors.Is(err, os.ErrNotExist) {
+			away() // another version of this program, or the file was changed meanwhile
 		}
 	}
 	if f.last.Text == text {
 		if now, err := f.run(ctx, "", "list", "table", "inet", tableName); err == nil && now == f.last.Shown {
-			return false, nil
+			return nil
 		}
-		gone = true
+		away()
 	}
 	f.last = loaded{}
 	// In one step, so that there is no moment without one.
 	if _, err := f.run(ctx, "table inet "+tableName+"\ndelete table inet "+tableName+"\n"+text, "-f", "-"); err != nil {
-		return gone, fmt.Errorf("the firewall rule can't be loaded: %w", err)
+		return fmt.Errorf("the firewall rule can't be loaded: %w", err)
 	}
 	shown, err := f.run(ctx, "", "list", "table", "inet", tableName)
 	if err != nil {
-		return gone, fmt.Errorf("the firewall rule can't be read: %w", err)
+		return fmt.Errorf("the firewall rule can't be read: %w", err)
 	}
 	if !strings.Contains(shown, "apph-") {
-		return gone, errors.New("the firewall rule isn't there after it was loaded")
+		return errors.New("the firewall rule isn't there after it was loaded")
 	}
 	f.last = loaded{text, shown}
-	return gone, files.WriteJSON(f.file, f.last)
+	return files.WriteJSON(f.file, f.last)
 }
 
 // lost says whether an app that had before may now reach less. Then what it has

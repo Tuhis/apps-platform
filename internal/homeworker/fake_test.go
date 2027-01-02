@@ -29,6 +29,7 @@ type fakeDocker struct {
 	info       map[string]any
 	removed    []string         // images
 	images     []map[string]any // that are there, by what is asked with a label
+	slow       chan struct{}    // it holds up what is asked about images until this is closed
 	stuck      bool             // it doesn't stop containers
 	starts     int
 }
@@ -48,6 +49,13 @@ type fakeContainer struct {
 }
 
 func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
+	if d.slow != nil && strings.Contains(r.URL.Path, "/images/") {
+		select {
+		case <-d.slow:
+		case <-r.Context().Done():
+			return
+		}
+	}
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	path := strings.Split(strings.TrimPrefix(r.URL.Path, "/v1.44/"), "/")

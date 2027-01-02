@@ -77,18 +77,11 @@ func (w *Worker) buildOnce(ctx context.Context, archive string, log io.Writer) (
 		return nil, err
 	}
 	defer source.Close()
-	if err := w.readyBuild(ctx); err != nil {
-		return nil, err
-	}
 	clean := context.WithoutCancel(ctx)
-	defer w.docker.Remove(clean, buildContainer)
-
 	ctx, stop := context.WithCancelCause(ctx)
 	defer stop(nil)
-	late := time.AfterFunc(buildWithin, func() { stop(fmt.Errorf("the build took longer than %s", buildWithin)) })
-	defer late.Stop()
 	w.mu.Lock()
-	w.stop = stop
+	w.stop, w.building = stop, false
 	w.mu.Unlock()
 	defer func() {
 		w.mu.Lock()
@@ -99,6 +92,15 @@ func (w *Worker) buildOnce(ctx context.Context, archive string, log io.Writer) (
 			err = why
 		}
 	}()
+	defer w.docker.Remove(clean, buildContainer)
+	if err := w.readyBuild(ctx); err != nil {
+		return nil, err
+	}
+	late := time.AfterFunc(buildWithin, func() { stop(fmt.Errorf("the build took longer than %s", buildWithin)) })
+	defer late.Stop()
+	w.mu.Lock()
+	w.building = true
+	w.mu.Unlock()
 	go w.watchDisk(ctx, stop)
 
 	at, err := w.docker.Attach(ctx, buildContainer)
@@ -167,7 +169,7 @@ func (w *Worker) buildOnce(ctx context.Context, archive string, log io.Writer) (
 // endBuild ends the one that runs, and waits for its end. Those that wait for their
 // turn look first whether their app is still there.
 func (w *Worker) endBuild(ctx context.Context, why error) {
-	for range 300 { // a build can only be ended once its container is there
+	for range 300 {
 		if w.builds.TryLock() {
 			w.builds.Unlock()
 			return

@@ -645,7 +645,7 @@ func TestARuleThatWasAwayEndsTheBuild(t *testing.T) {
 	e := setup(t)
 	e.tend(t.Context())
 	var why error
-	e.stop = func(err error) { why = err }
+	e.stop, e.building = func(err error) { why = err }, true
 	if e.guard(t.Context()); why != nil {
 		t.Error("control: the rule was there: ", why)
 	}
@@ -767,6 +767,7 @@ func TestANewProcessTidiesUp(t *testing.T) {
 		{"Id": "gone", "RepoTags": []string{"apps-home/deleted:7", "the-owners:own"}},
 		{"Id": "nameless"},
 	}
+	e.docker.containers[lookContainer] = &fakeContainer{ID: "look"}
 	e.restart(e.port)
 	e.builds.Lock() // a build of this process
 	if e.tidy(t.Context()); e.docker.containers[buildContainer] == nil {
@@ -774,8 +775,11 @@ func TestANewProcessTidiesUp(t *testing.T) {
 	}
 	e.builds.Unlock()
 	e.tidy(t.Context())
-	if e.docker.containers[buildContainer] != nil {
+	if e.docker.containers[buildContainer] != nil || e.docker.containers[lookContainer] != nil {
 		t.Error("a build goes on, without its limits")
+	}
+	if err := e.sweepImages(t.Context()); err != nil {
+		t.Error(err)
 	}
 	if got := strings.Join(e.docker.removed, " "); got != "apps-home/recipes:2 apps-home/deleted:7 nameless" {
 		t.Errorf("removed %q", got)
@@ -784,6 +788,134 @@ func TestANewProcessTidiesUp(t *testing.T) {
 	if e.tidy(t.Context()); e.docker.containers[buildContainer] == nil {
 		t.Error("it tidies up again")
 	}
+}
+
+// Removing images can take long. The rule doesn't wait for it.
+func TestTheRuleComesBeforeImages(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	first := e.docker.get("recipes").ID
+	e.nft.text = ""
+	e.docker.images = []map[string]any{{"Id": "nameless"}}
+	e.docker.slow = make(chan struct{})
+	e.set.Every = 10 * time.Millisecond
+	e.restart(e.port)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); e.Watch(ctx) }()
+	for range 2 { // while the images are being removed too
+		for range 200 {
+			if c := e.docker.get("recipes"); c != nil && c.ID != first {
+				break
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		c := e.docker.get("recipes")
+		if c == nil || c.ID == first {
+			t.Error("the app goes on with what it opened while the rule was away")
+			break
+		}
+		first = c.ID
+		e.nft.mu.Lock()
+		e.nft.text = ""
+		e.nft.mu.Unlock()
+	}
+	close(e.docker.slow)
+	stop()
+	<-done
+}
+
+// The process ends after it has loaded the rule again, and before the apps were started
+// again.
+func TestTheNextProcessKnowsWhoMustStartAgain(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	first := e.docker.get("recipes").ID
+	e.nft.text = ""
+	if err := e.guard(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.restart(e.port)
+	e.tend(t.Context())
+	second := e.docker.get("recipes").ID
+	if second == first {
+		t.Error("the app goes on with what it opened while the rule was away")
+	}
+	e.restart(e.port)
+	e.tend(t.Context())
+	if e.docker.get("recipes").ID != second {
+		t.Error("it was started again twice")
+	}
+}
+
+func TestSecretsThatCantBeRead(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	c := e.docker.get("recipes")
+	os.WriteFile(e.sealedFile("recipes"), []byte("{"), 0o600)
+	c.Paused = true
+	e.restart(e.port)
+	e.tend(t.Context())
+	if e.docker.get("recipes") != c || c.Paused || e.apps["recipes"].addr == "" {
+		t.Error("the app that runs can't be visited")
+	}
+	e.nft.text = ""
+	e.tend(t.Context())
+	if e.docker.get("recipes") != nil {
+		t.Error("the app goes on with what it opened while the rule was away")
+	}
+}
+
+// Who waits for another look at the rule has its time still before it.
+func TestWaitingForTheRule(t *testing.T) {
+	e := setup(t)
+	e.fence.within = 50 * time.Millisecond
+	e.fence.run = func(ctx context.Context, in string, args ...string) (string, error) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return e.nft.run(ctx, in, args...)
+	}
+	e.fence.mu.Lock()
+	time.AfterFunc(200*time.Millisecond, e.fence.mu.Unlock)
+	if err := e.guard(t.Context()); err != nil {
+		t.Error(err)
+	}
+}
+
+// It can take long until a build runs, as the builder has to be downloaded first.
+func TestEndingABuildBeforeItRuns(t *testing.T) {
+	e := setup(t)
+	e.make = e.build
+	e.docker.slow = make(chan struct{})
+	defer close(e.docker.slow)
+	if err := e.Deploy(t.Context(), "recipes", 1, strings.NewReader("x")); err != nil {
+		t.Fatal(err)
+	}
+	for range 200 {
+		e.mu.Lock()
+		there := e.stop != nil
+		e.mu.Unlock()
+		if there {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	began := time.Now()
+	e.endBuild(t.Context(), errors.New("nobody wants it"))
+	if took := time.Since(began); took > 5*time.Second {
+		t.Error("it took ", took)
+	}
+	for range 200 {
+		if d, _ := e.deployment("recipes", 1); d.done() {
+			if d.Error != "nobody wants it" {
+				t.Error(d.Error)
+			}
+			return
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Error("the deployment goes on")
 }
 
 // Secrets were replaced, and the process ended before the app was.
@@ -845,7 +977,7 @@ func TestReloadDuringAStart(t *testing.T) {
 			c, _ := ReadConfig(e.set.File)
 			e.mu.Lock()
 			e.Worker.config = c
-			e.apps["recipes"].stale = true
+			e.mark(e.apps["recipes"], true)
 			e.mu.Unlock()
 		}
 		return normal(ctx, in, args...)
@@ -891,7 +1023,7 @@ func TestACancelledLook(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if err := e.guard(ctx); err != nil || e.apps["recipes"].stale {
+	if err := e.guard(ctx); err != nil || e.apps["recipes"].app.Stale {
 		t.Error(err, "the app has to start again")
 	}
 }

@@ -67,20 +67,21 @@ type Worker struct {
 	limit func(ctx context.Context, memory int64, processors float64) error
 	make  func(ctx context.Context, archive string, log io.Writer) (*Version, error)
 
-	mu     sync.Mutex // guards what follows, and every App and Deployment
-	config *Config
-	ended  []Allow // of apps that were deleted
-	apps   map[string]*entry
-	closed error // why no app may run now
-	fit    bool  // the computer can confine apps
-	began  time.Time
-	looked time.Time   // at what apps use
-	disk   string      // where Docker keeps images and the builds' cache. "" until it is known
-	cache  int64       // that it uses, or -1
-	stop   func(error) // ends the build that runs
+	mu       sync.Mutex // guards what follows, and every App and Deployment
+	config   *Config
+	ended    []Allow // of apps that were deleted
+	apps     map[string]*entry
+	closed   error // why no app may run now
+	fit      bool  // the computer can confine apps
+	began    time.Time
+	looked   time.Time   // at what apps use
+	disk     string      // where Docker keeps images and the builds' cache. "" until it is known
+	cache    int64       // that it uses, or -1
+	stop     func(error) // ends the build that runs or is made ready
+	building bool        // it runs
 
 	builds sync.Mutex // one at a time
-	tidied bool       // needs builds
+	tidied bool       // what an earlier process was building has ended
 }
 
 type entry struct {
@@ -89,7 +90,6 @@ type entry struct {
 	app    App
 	deploy *Deployment
 	use    use
-	stale  bool // it may have open what the rule no longer allows
 	visits chan struct{}
 	addr   string // of the running container, or ""
 }
@@ -104,6 +104,7 @@ type App struct {
 	Versions map[int]*Version `json:"versions"`
 	Pending  *Pending         `json:"pending,omitempty"`
 	Events   []Event          `json:"events,omitempty"` // limits that it hit, and its deaths
+	Stale    bool             `json:"stale,omitempty"`  // it may have open what the rule no longer allows, so it has to start again
 }
 
 type Version struct {
@@ -164,7 +165,7 @@ func imageName(app string, version int) string {
 // New reads what is kept. It starts nothing yet.
 func New(set Settings, log *slog.Logger) (*Worker, error) {
 	w := &Worker{set: set, docker: docker.New(set.Socket, "v1.44"), log: log, apps: map[string]*entry{}, began: time.Now(),
-		fence: &fence{file: filepath.Join(set.Dir, "rule.json"), run: nft}, closed: errStarting, cache: -1, port: "8080"}
+		fence: &fence{file: filepath.Join(set.Dir, "rule.json"), run: nft, within: 30 * time.Second}, closed: errStarting, cache: -1, port: "8080"}
 	w.limit, w.make = w.slice, w.build
 	for _, d := range []string{"apps", "trash", "prepared"} {
 		if err := os.MkdirAll(w.path(d), 0o700); err != nil {

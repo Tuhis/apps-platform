@@ -58,7 +58,7 @@ type look struct {
 // Watch keeps the rule and the apps as they should be, until ctx ends.
 func (w *Worker) Watch(ctx context.Context) {
 	var looked time.Time
-	said := ""
+	said, swept := "", false
 	for {
 		w.tidy(ctx)
 		if err := w.ready(ctx); err != nil {
@@ -71,7 +71,7 @@ func (w *Worker) Watch(ctx context.Context) {
 			closed := w.guard(ctx) != nil
 			w.tendAll(func(e *entry) {
 				w.mu.Lock()
-				end := closed || e.stale
+				end := closed || e.app.Stale
 				w.mu.Unlock()
 				if end && ctx.Err() == nil {
 					w.say(e, w.kill(ctx, e))
@@ -83,6 +83,14 @@ func (w *Worker) Watch(ctx context.Context) {
 				said = ""
 			}
 			w.tend(ctx)
+			if !swept { // beside this, as it can take long
+				swept = true
+				go func() {
+					if err := w.sweepImages(ctx); err != nil {
+						w.log.Warn("removing images that no app has", "err", err)
+					}
+				}()
+			}
 			if time.Since(looked) >= min(lookEvery, 12*w.set.Every) {
 				looked = time.Now()
 				w.look(ctx)
@@ -232,12 +240,11 @@ func (w *Worker) tendApp(ctx context.Context, e *entry) error {
 		return nil
 	}
 	w.mu.Lock()
-	stale, addr, next := e.stale, e.addr, e.use.next
+	stale, addr, next := e.app.Stale, e.addr, e.use.next
 	w.mu.Unlock()
 	digest := ""
-	if set, err := w.sealedSet(e.name); err != nil {
-		return err
-	} else if set != nil {
+	set, unread := w.sealedSet(e.name)
+	if set != nil {
 		digest = set.Digest()
 	}
 	if there && c.State.Paused { // this program ended while it copied the data
@@ -250,7 +257,7 @@ func (w *Worker) tendApp(ctx context.Context, e *entry) error {
 		case stale:
 			w.log.Info("starting an app again, as the rule changed or was away", "app", e.name)
 		case c.Config.Labels[labelVersion] != strconv.Itoa(a.Current):
-		case c.Config.Labels[labelSecrets] != digest: // this program ended while it set them
+		case unread != nil || c.Config.Labels[labelSecrets] != digest: // this program ended while it set them
 			if addr == "" { // it stays if the new ones can't be opened
 				if err := w.findAddress(ctx, e); err != nil {
 					return err
@@ -274,7 +281,9 @@ func (w *Worker) tendApp(ctx context.Context, e *entry) error {
 	e.use.next = time.Now().Add(wait)
 	w.mu.Unlock()
 	secrets, err := w.secrets(e.name)
-	if err != nil {
+	if err != nil && stale {
+		return errors.Join(err, w.kill(ctx, e))
+	} else if err != nil {
 		return err
 	}
 	return w.start(ctx, e, a.Current, secrets)
@@ -465,7 +474,7 @@ func (w *Worker) Reload(ctx context.Context) error {
 	allowed := w.allowed(c)
 	for _, e := range w.apps {
 		if lost(e.name, before, c, allowedBefore, allowed) || before.AppMemoryMB != c.AppMemoryMB {
-			e.stale = true
+			w.mark(e, true)
 		}
 	}
 	w.mu.Unlock()

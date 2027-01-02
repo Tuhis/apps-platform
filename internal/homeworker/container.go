@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/Tuhis/apps-platform/internal/docker"
+	"github.com/Tuhis/apps-platform/internal/files"
 )
 
 const (
@@ -107,7 +108,7 @@ func (w *Worker) start(ctx context.Context, e *entry, version int, secrets map[s
 	}
 	// Before the owner's file is looked at, which may change from here on.
 	w.mu.Lock()
-	e.stale = false
+	w.mark(e, false)
 	w.mu.Unlock()
 	name := containerName(a.Name)
 	if err := errors.Join(w.ready(ctx), w.confineAll(ctx), w.network(ctx, name, bridge(a.Name))); err != nil {
@@ -295,27 +296,44 @@ var errGone = errors.New("the computer's firewall rule was away for a moment: tr
 
 // guard sees that the rule holds. Without it no app and no build runs.
 func (w *Worker) guard(ctx context.Context) error {
-	// Whoever stops waiting hasn't removed the rule.
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
-	defer cancel()
-	gone, err := w.fence.keep(ctx, w.rule)
-	w.mu.Lock()
-	defer w.mu.Unlock()
-	if err != nil || gone {
-		// What ran may have used the moment, and the rule looks only at new
-		// connections. See tend.
+	gone := false
+	// What ran may have used the moment, and the rule looks only at new connections.
+	// See tend.
+	away := func() {
+		gone = true
+		w.mu.Lock()
+		defer w.mu.Unlock()
 		for _, e := range w.apps {
-			e.stale = true
+			w.mark(e, true)
 		}
-		if w.stop != nil {
+		if w.stop != nil && w.building {
 			w.stop(errGone)
 		}
 	}
-	if (err == nil) != (w.closed == nil) || gone {
+	err := w.fence.keep(ctx, w.rule, away)
+	if err != nil {
+		away()
+	}
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if (err == nil) != (w.closed == nil) || gone && err == nil {
 		w.log.Info("the firewall rule", "holds", err == nil, "was gone", gone, "err", err)
 	}
 	w.closed = err
 	return err
+}
+
+// mark notes whether an app has to start again, also for a later process. It needs w.mu.
+func (w *Worker) mark(e *entry, stale bool) {
+	if e.app.Stale == stale {
+		return
+	}
+	// It counts even if it can't be written. If that was false, the app starts once
+	// more than it has to.
+	e.app.Stale = stale
+	if err := files.WriteJSON(filepath.Join(w.appDir(e.name), "app.json"), &e.app); err != nil {
+		w.log.Warn("noting that an app has to start again", "app", e.name, "err", err)
+	}
 }
 
 // allowed are the exceptions that count: not those of an app that was deleted, until
@@ -348,23 +366,22 @@ func (w *Worker) image(ctx context.Context, id string) (*imageInfo, error) {
 	return i, w.docker.Call(ctx, "GET", "/images/"+id+"/json", nil, i)
 }
 
-// tidy ends what an earlier process was in the middle of, once: a build, which would go
-// on without its limits, and images that no app has.
+// tidy ends, once, what an earlier process was building: it would go on without its
+// limits.
 func (w *Worker) tidy(ctx context.Context) {
 	if w.tidied || !w.builds.TryLock() {
 		return // if a build of this process runs, later
 	}
 	defer w.builds.Unlock()
-	if err := errors.Join(w.docker.Remove(ctx, buildContainer), w.sweepImages(ctx)); err != nil {
-		w.log.Warn("removing what an earlier process left", "err", err)
-		return
-	}
-	w.tidied = true
+	// Without an answer from Docker, ready says so.
+	w.tidied = errors.Join(w.docker.Remove(ctx, buildContainer), w.docker.Remove(ctx, lookContainer)) == nil
 }
 
-// sweepImages needs w.builds. It looks only at images that were built here: the
-// computer's owner has others.
+// sweepImages removes those that no app has, as an earlier process was ended. It looks
+// only at images that were built here: the computer's owner has others.
 func (w *Worker) sweepImages(ctx context.Context) error {
+	w.builds.Lock()
+	defer w.builds.Unlock()
 	var all []imageInfo
 	if err := w.docker.Call(ctx, "GET", "/images/json?"+url.Values{"filters": {`{"label":["` + labelImage + `"]}`}}.Encode(), nil, &all); err != nil {
 		return err
