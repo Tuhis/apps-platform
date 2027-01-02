@@ -122,6 +122,7 @@ func TestAGapIsAGap(t *testing.T) {
 func TestOnlyEnforcedLimitsAreShown(t *testing.T) {
 	e := setup(t)
 	e.publish(anna, "todo")
+	e.settled()
 	e.worker.enforced = []string{"memory"}
 	e.app("todo", func(a *fakeApp) { a.use = args{"events": []Event{{time.Now().Unix(), "data", 1024}}} })
 	e.measured()

@@ -121,6 +121,7 @@ func TestTheFirstAppShowsUp(t *testing.T) {
 func TestFollowing(t *testing.T) {
 	e := setup(t)
 	e.publish(anna, "todo")
+	e.settled()
 	e.stop() // or its jobs would find out that version 2 isn't on the worker
 	for _, busy := range []bool{false, true} {
 		if busy {
@@ -130,7 +131,7 @@ func TestFollowing(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		f, err := e.p.following(t.Context(), "/state", apps, nil)
+		f, err := e.p.following(t.Context(), "/state", apps, nil, nil)
 		if _, text := e.open(anna, "GET", "/state", nil); err != nil || f.State != text || f.Busy != busy || f.Address != "/state" {
 			t.Errorf("%v %+v, not %s", err, f, text)
 		}

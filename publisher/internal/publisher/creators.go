@@ -562,7 +562,7 @@ func invitesTo(from, app string) string {
 // joinLeads is where one goes after joining.
 func (p *Publisher) joinLeads(app string) string {
 	if app == creatorPart {
-		return p.cfg.PublicURL + "/connect"
+		return p.cfg.PublicURL + "/"
 	}
 	return p.appURL(app)
 }

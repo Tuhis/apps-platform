@@ -153,7 +153,7 @@ func TestConsoleIsPrivate(t *testing.T) {
 	if status, text := e.browse(anna, "GET", "/apps/todo/secrets/Send%20me%20your%20password/saved", nil, nil); status != 400 || strings.Contains(text, "password") {
 		t.Fatal("a link can write on the page", text)
 	}
-	if _, text := e.browse(anna, "GET", "/connect", nil, nil); !strings.Contains(text, "claude plugin install ioio-vibe@ioio-vibe") {
+	if _, text := e.browse(anna, "GET", "/connect", nil, nil); !strings.Contains(text, theSteps) {
 		t.Fatal(text)
 	}
 }

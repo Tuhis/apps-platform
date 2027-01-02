@@ -82,6 +82,7 @@ type OperatorWho struct {
 	Unsure    bool // the login says they are gone, and an operator has to say whether that is so
 	Apps      string
 	Invites   int    // how many people they may still invite
+	NoAgent   bool   // a creator who hasn't connected an agent yet
 	InvitedBy string // the name of whose link made them a creator, or empty
 }
 

@@ -72,9 +72,9 @@ func TestSharedWithYou(t *testing.T) {
 	// Before their first app, a creator gets both.
 	e.role(carl, access.Creator)
 	page := e.wantOthers(carl, "poll by erin")
-	has(t, page, theSteps, "Connect your agent,", "Shared with you</h2>")
-	if strings.Index(page, "Shared with you") > strings.Index(page, "claude plugin") {
-		t.Error("the steps come first")
+	has(t, page, "Choose your agent", "Shared with you</h2>")
+	if strings.Index(page, "Shared with you") > strings.Index(page, "Choose your agent") {
+		t.Error("the guide come first")
 	}
 	if _, connect := e.browse(carl, "GET", "/connect", nil, nil); strings.Contains(connect, "poll") || !strings.Contains(connect, theSteps) {
 		t.Error(connect)
@@ -220,7 +220,7 @@ func TestSharedThatDoesNotRun(t *testing.T) {
 		t.Error("the same state without the app server")
 	}
 	e.role(bob, access.Creator)
-	has(t, e.wantOthers(bob, "todo by anna"), away, theSteps, "-"+down)
+	has(t, e.wantOthers(bob, "todo by anna"), away, guideStart, "-"+down)
 }
 
 func TestSharedWithoutAnAnswer(t *testing.T) {
@@ -236,7 +236,7 @@ func TestSharedWithoutAnAnswer(t *testing.T) {
 	has(t, page, cant, "Try again in a few minutes.", "-Nothing is shared", "-todo", "-poll", "-"+before)
 	has(t, e.wantOthers(anna), "todo", " is running.", "Shared with you</h2>", cant, "-poll")
 	e.role(carl, access.Creator)
-	has(t, e.wantOthers(carl), theSteps, cant, "-poll")
+	has(t, e.wantOthers(carl), guideStart, cant, "-poll")
 	// A page that has a list keeps it.
 	if resp, _ := e.open(bob, "GET", "/state", nil); resp.StatusCode != 503 {
 		t.Error(resp.StatusCode)

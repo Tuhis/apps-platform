@@ -194,20 +194,21 @@ func has(t *testing.T, text string, all ...string) {
 	}
 }
 
-const theSteps = "claude plugin marketplace add Tuhis/apps-platform\nclaude plugin install ioio-vibe@ioio-vibe</pre>"
+const theSteps = "claude plugin install ioio-vibe --marketplace Tuhis/apps-platform; claude mcp login plugin:ioio-vibe:ioio-vibe</pre>"
 
 func opens(app string) string { return `class="open" href="https://` + app + `.apps.example.com"` }
 
 func TestListOfApps(t *testing.T) {
 	e := setup(t)
 	_, text := e.browse(anna, "GET", "/", nil, nil)
-	has(t, text, theSteps, "Connect your agent,", `<a href="/" aria-current="page"`, `-class="tile`)
+	has(t, text, "make your first app.", "Choose your agent", "-"+theSteps, `<a href="/" aria-current="page"`, `-class="tile`)
 
 	e.worker.enforced = append(slices.Clone(today), "owner_memory", "disk")
 	for i := range maxApps - 1 {
 		e.publish(anna, fmt.Sprintf("annas%d", i))
 	}
 	e.publish(bob, "bobs")
+	e.settled()
 	e.measured()
 	_, text = e.browse(anna, "GET", "/", nil, nil)
 	has(t, text, "All four apps are running.", opens("annas0"), `href="/apps/annas0"`, "One more", "All your apps together", "124 of 2048 MB", `class="c4"`, "-Deleted apps", "-bobs", "-"+theSteps)
@@ -281,7 +282,7 @@ func TestListByRole(t *testing.T) {
 		}
 	}
 	_, text := e.browse(anna, "GET", "/connect", nil, nil)
-	has(t, text, theSteps, "<pre data-copy>", "Claude Desktop or claude.ai", "Add marketplace", "path:plugin&#39;</pre>", "<code>/mcps</code>", "-opencode mcp auth", `<a href="/connect" aria-current="page"`,
+	has(t, text, theSteps, "<pre data-copy>", "Claude, the app or claude.ai", "Add marketplace", "path:plugin&#39;</pre>", "<code>/mcps</code>", "-opencode mcp auth", `<a href="/connect" aria-current="page"`,
 		"Only you can open a new app.", "There are no backups.", "link to download its data", "The operator can read what your apps print", "a short note about it")
 
 	e.app("todo", func(a *fakeApp) { a.use = args{"crashed": true} })

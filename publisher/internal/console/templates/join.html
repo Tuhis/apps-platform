@@ -23,7 +23,7 @@
 {{define "join-heading"}}{{if .App}}<div class="invited">{{template "icon" .App}}</div>{{end}}
 <section class="say"><h1>{{template "name" .From}} invites you to {{if .App}}{{template "name" .App}}{{else}}make apps here{{end}}</h1></section>{{end}}
 
-{{define "join-open"}}<a class="button" href="{{.Open}}"><span>{{if .App}}Open {{template "name" .App}}{{else}}Connect your agent{{end}}</span></a>{{end}}
+{{define "join-open"}}<a class="button" href="{{.Open}}"><span>{{if .App}}Open {{template "name" .App}}{{else}}Make your first app{{end}}</span></a>{{end}}
 
 {{define "join-about"}}<ul class="facts">
 {{if .App}}<li>{{template "name" .App}} is a small app that {{template "name" .From}} made.</li>

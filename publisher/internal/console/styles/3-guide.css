@@ -1,0 +1,46 @@
+/* The guide to one's first app. */
+.guide { display: grid; gap: .875rem; max-width: 46rem; }
+.guide h2 { display: flex; align-items: center; gap: .8rem; }
+.guide h2 small { display: block; color: var(--soft); font: 400 .906rem/1.4 var(--text); letter-spacing: 0; }
+.guide .now { display: grid; gap: 1rem; }
+.guide .now > h2 { font-size: 1.6rem; margin: 0; }
+.guide .now pre { margin-top: .6rem; }
+.guide .copy { margin-top: .6rem; }
+.guide .now > .copy { margin-top: -.4rem; }
+.guide .steps { margin-top: 0; }
+.card .steps p { color: inherit; }
+.guide .done, .guide .later { display: flex; align-items: center; justify-content: space-between; gap: 1rem; min-height: 3.25rem; padding: .25rem 1.25rem; }
+.guide .later h2 { color: var(--soft); }
+.num { flex: none; width: 2rem; height: 2rem; border-radius: 50%; display: grid; place-items: center; background: var(--line); font: 600 1rem var(--head); }
+.now .num { background: var(--ink); color: var(--on-ink); }
+.done .num { background: var(--good); color: var(--bg); }
+.num svg { width: 1.1rem; height: 1.1rem; fill: none; stroke: currentColor; stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
+.agents { display: grid; gap: .6rem; }
+.way { display: block; border: 2px solid var(--line); border-radius: 1.1rem; padding: .8rem 1rem; text-decoration: none; }
+.way b { display: block; font: 600 1.125rem/1.3 var(--head); }
+.way span { color: var(--soft); font-size: .95rem; }
+.way:hover, .way[aria-current] { border-color: var(--ink); }
+.ideas { display: flex; flex-wrap: wrap; gap: .5rem; }
+.ideas .way { display: flex; align-items: center; min-height: 2.75rem; padding: .3rem 1rem; border-radius: 6rem; font-weight: 600; }
+.waiting { display: flex; align-items: center; gap: .8rem; border-radius: 1.1rem; background: var(--bg); padding: .9rem 1rem; }
+.waiting::before { content: ""; flex: none; width: .75rem; height: .75rem; border-radius: 50%; background: var(--c1); }
+.waiting b { color: var(--ink); }
+.stuck summary { display: flex; align-items: center; min-height: 2.75rem; font-weight: 600; cursor: pointer; }
+.stuck summary::before { content: "›" / ""; margin-right: .5rem; }
+.stuck[open] summary::before { transform: rotate(90deg); }
+.stuck .facts { margin-top: .4rem; }
+.stuck .facts li::before { content: "–" / ""; border: 0; transform: none; top: 0; left: .5rem; }
+.born { display: flex; align-items: center; gap: 1.1rem; }
+.born .icon { width: 5.5rem; flex: none; }
+.born b { display: block; font: 700 1.4rem/1.2 var(--head); }
+.choices { display: grid; gap: .6rem; }
+@media (min-width: 47.5em) {
+  .guide .done, .guide .later { padding-inline: 1.6rem; }
+  .choices { grid-template-columns: 1fr 1fr; }
+  .small-screen { display: none; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .waiting::before { animation: waiting 1.8s ease-in-out infinite; }
+  @keyframes waiting { 50% { opacity: .25; } }
+}
+@media (forced-colors: active) { .waiting, .num { border: 1px solid; } }

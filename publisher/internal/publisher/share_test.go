@@ -865,6 +865,7 @@ func TestCopyingMakesTheLink(t *testing.T) {
 // Whether people can join now is told in the panel and on Apps.
 func TestWhetherTheLinkIsActive(t *testing.T) {
 	e, _, _ := inviting(t)
+	e.settled()
 	const sign, noSign = `<span class="linked" data-link="on"><svg`, `<span class="linked" data-link="on" hidden>`
 	is := func(tile, panel, not string) {
 		t.Helper()

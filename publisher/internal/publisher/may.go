@@ -64,6 +64,9 @@ func (p *Publisher) onlyCreators(next mcp.MethodHandler) mcp.MethodHandler {
 			}
 			return nil, &jsonrpc.Error{Code: refusedCode, Message: capital(text) + ". Signing in again doesn't help."}
 		}
+		if err := p.agentSeen(ctx, u); err != nil { // which is no reason to refuse it
+			p.log.Error("noting an agent", "user", u.ID, "err", err)
+		}
 		return next(ctx, method, req)
 	}
 }

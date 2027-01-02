@@ -143,3 +143,10 @@ func (s *sharedApps) alone() console.Say {
 		return say("", capital(inWords(n))+" apps are shared with you.")
 	}
 }
+
+// awayToo is for a page that doesn't say otherwise that the app server is away.
+func (p *Publisher) awayToo(c *console.Shared, s *sharedApps) {
+	if c != nil && s.away {
+		c.Note = "The app server doesn’t answer right now. " + appsAwayToo
+	}
+}
