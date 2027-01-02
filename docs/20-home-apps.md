@@ -324,33 +324,53 @@ be lost. The home worker is compiled with what it accepts: this repo, and the re
 `main`. Not a tag: releases run from `main`, and a tag could point to a commit that was never merged. The
 version is in the signed list.
 
-**A release** goes as the publisher's. A `feat` or `fix` in the home worker makes one after the merge, when its
-tests have passed, `home.nix` included. Renovate's updates of Go, BuildKit and the base images are a `fix`
-too (D18), as they are for the publisher's image. The workflow:
+**A release** is made by `.github/workflows/release-home.yml` (*HC5, 2027-01-02*). A `feat` or `fix` that changes what
+is in the home worker makes one after the merge, when its tests have passed, `home.nix` included. Renovate's updates of
+Go, BuildKit and the base images are a `fix` too (D18), as they are for the publisher's image. The workflow:
 
-1. builds the program and Go's image, both for x86 and ARM. BuildKit's image is pinned in the program,
-2. writes a list with the version and the SHA-256 of each program and each of Go's images. The firewall rule is part of the program,
-3. has GitHub sign the list, and publishes the release.
+1. builds the programs and Go's image, both for x86 and ARM. BuildKit's image is pinned in the program. One pinned image
+   of Go, in `cmd/home-worker/Dockerfile`, compiles the programs and is Go's image,
+2. writes a list with the version and the SHA-256 of each file. The firewall rule is part of the program,
+3. has GitHub sign the list, checks that with the program that will check it on people's computers, and publishes
+   the release as `home-worker/vX.Y.Z`.
 
-**An update:**
+**An update**, which systemd starts a few times a day:
 
-1. The home worker asks the platform a few times a day which version is the newest. It downloads the list
-   and its signature, and then what it needs of the rest for its kind of processor.
+1. The updater asks GitHub which version is the newest. It downloads the list and its signature, and then what
+   it needs of the rest for its kind of processor. Go's image is 150 MB, and downloaded only if it changed.
 2. It checks the signature and who it names, then each file against the list. It refuses a version
    that isn't higher than its own, so an old release with a known flaw can't be put back.
-3. It starts the new version and keeps the old program and image. If the new one isn't connected
-   within five minutes or can't build a probe, all of them return. Otherwise they are deleted. Apps are Docker's, and keep running meanwhile.
+3. It looks at what the version that runs can do: whether it is connected, and builds a probe. It waits until no app is
+   being built, for an hour at most.
+4. It starts the new version and keeps the old one. If within five minutes the new one isn't connected, or then can't
+   build a probe, the old one returns, and that version is tried again after a day. Otherwise the old one is deleted. Apps
+   are Docker's, and keep running meanwhile.
 
-**Until HC5** there are no releases. The owner builds the program and the image from this repo, on a computer
-with the same kind of processor, such as the Raspberry Pi 5 itself, and installs them by hand.
+If the computer's owner turned updates off, with `[updates]` in the file there, the console shows that one is
+waiting. Until they run `apps-home update`, their apps are compiled with the old Go, and the page says so.
 
-If the computer's owner turned updates off, the console shows that one is waiting. Until they
-install it, their apps are compiled with the old Go, and the page says so.
+**The first installation** has nothing to check with, so it rests on HTTPS and on GitHub. A small script,
+`install.sh`, gets the newest program, which does the rest. `apps-home uninstall` takes all away but apps' data.
 
-**The first installation** has nothing to check with, so it rests on HTTPS and on GitHub.
+**What HC5 settled**, 2027-01-02:
 
-**To find out in HC5**: how a computer that was off for a year gets the newer roots that GitHub's
-signatures are checked against, and how much the check adds to the program.
+- **The newest version is asked of GitHub**, and was to be asked of the platform. So an update can mend a home worker that
+  can't connect any more. The answer isn't signed: whoever changes it on the way can hide a version, but not install one.
+- **Each version has a directory of its own**, with its programs, systemd's units and Go's image. Two links say which one
+  runs and which one has shown that it works. To go back is to change a link, and it needs no download. If the power is cut
+  during a trial, the version that has shown that it works decides after the restart.
+- **The updater is not the home worker that runs**, which can't write to where programs are. It is the same program, started
+  by systemd on its own.
+- **A new version needs to be no worse than the one before**, and not to be perfect: if the platform is away or the computer
+  can't build, no update is to blame, and one may be what mends it. The doc said only that it has to connect and build.
+- **What one version keeps, the one before must be able to read**, or going back loses it. It is for each change to see to.
+- **The signature is checked by a small program beside it**, `apps-home-verify`, with Sigstore's own library. The home
+  worker stays without libraries. It adds 7 MB to the download and 19 MB on the disk.
+- **A computer that was off for years** gets today's roots: each set of them is signed by the one before, and the program
+  has one. Tried with a set that had run out in April 2023. It needs the clock to be right, which a Raspberry Pi
+  gets from the network.
+- **The workflow accepts no other trigger than a push to `main`, and its file's name can't change**: installed programs know it.
+  They also know the repo's number at GitHub, which nobody gets who takes over its name.
 
 **What it doesn't do**: it shows where a file was built, not that it is free of flaws, or that the
 owner approved it. Whoever can release from this repo can install on every connected computer.

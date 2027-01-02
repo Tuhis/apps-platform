@@ -19,7 +19,7 @@ let
     mkdir $out && cd $out
     openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -days 3650 -subj "/CN=ca" -keyout ca.key -out ca.crt
     openssl req -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -subj "/CN=platform" -keyout platform.key -out platform.csr
-    printf "subjectAltName=DNS:console.test,DNS:relay.test" > ext
+    printf "subjectAltName=DNS:console.test,DNS:relay.test,DNS:github.test" > ext
     openssl x509 -req -in platform.csr -CA ca.crt -CAkey ca.key -CAcreateserial -days 3650 -extfile ext -out platform.crt
   '';
 
@@ -36,60 +36,69 @@ let
     ];
   };
 
+  # The computer, with the home worker on it.
   home =
     { config, ... }:
     {
-      virtualisation = {
-        docker.enable = true;
-        memorySize = 3072;
-        cores = 4;
-        diskSize = 12288;
-      };
-      # So that it is our rule which refuses.
-      networking.firewall.enable = false;
-      networking.dhcpcd.denyInterfaces = [
-        "veth*"
-        "apph-*"
-      ]; # the system's own, and no part of this
-      networking.hosts.${internet} = [
-        "console.test"
-        "relay.test"
-      ];
-      networking.interfaces.eth1.ipv4 = {
-        addresses = [
-          {
-            address = "203.0.113.1";
-            prefixLength = 24;
-          }
-        ];
-        routes = [
-          {
-            address = "1.1.1.1";
-            prefixLength = 32;
-            via = internet;
-          }
-        ];
-      };
-      security.pki.certificateFiles = [ "${certs}/ca.crt" ];
-      boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
-      environment.systemPackages = [
-        packages.homeWorker
-        pkgs.nftables
-        pkgs.curl
-      ];
-      # The unit as it is installed. A computer of today has these in its PATH.
+      imports = [ computer ];
+      environment.systemPackages = [ packages.homeWorker ];
+      # The unit as it is installed.
       systemd.packages = [ packages.homeWorker ];
       systemd.services.apps-home = {
         wantedBy = [ "multi-user.target" ];
-        path = [
-          pkgs.nftables
-          pkgs.coreutils
-          config.systemd.package
-        ];
-        environment.APPS_HOME_BUILDER = "${builder.imageName}:${builder.imageTag}";
+        path = tools config;
+        environment.APPS_HOME_BUILDER = builderName;
         unitConfig.ConditionPathExists = "!/var/hold"; # for the test of a reboot
       };
     };
+  # A computer of today has these in its PATH.
+  tools = config: [
+    pkgs.nftables
+    pkgs.coreutils
+    config.systemd.package
+  ];
+  builderName = "${builder.imageName}:${builder.imageTag}";
+
+  computer = {
+    virtualisation = {
+      docker.enable = true;
+      memorySize = 3072;
+      cores = 4;
+      diskSize = 12288;
+    };
+    # So that it is our rule which refuses.
+    networking.firewall.enable = false;
+    networking.dhcpcd.denyInterfaces = [
+      "veth*"
+      "apph-*"
+    ]; # the system's own, and no part of this
+    networking.hosts.${internet} = [
+      "console.test"
+      "relay.test"
+      "github.test"
+    ];
+    networking.interfaces.eth1.ipv4 = {
+      addresses = [
+        {
+          address = "203.0.113.1";
+          prefixLength = 24;
+        }
+      ];
+      routes = [
+        {
+          address = "1.1.1.1";
+          prefixLength = 32;
+          via = internet;
+        }
+      ];
+    };
+    security.pki.certificateFiles = [ "${certs}/ca.crt" ];
+    boot.kernel.sysctl."vm.panic_on_oom" = lib.mkForce 0;
+    environment.systemPackages = [
+      pkgs.nftables
+      pkgs.curl
+    ];
+  };
 
   device = {
     networking.firewall.enable = false;
@@ -171,6 +180,13 @@ let
           };
           "console.test" = tls 9000;
           "relay.test" = tls 9001;
+          # As GitHub has releases. tests put them into /srv.
+          "github.test" = {
+            onlySSL = true;
+            sslCertificate = "${certs}/platform.crt";
+            sslCertificateKey = "${certs}/platform.key";
+            root = "/srv";
+          };
         };
       appendHttpConfig = "map $http_upgrade $connection_upgrade { default upgrade; '' close; }";
     };
@@ -207,7 +223,10 @@ let
   };
 
   # Starts all, connects the computer, and gives the test script its words.
-  prelude = nodes: ''
+  prelude =
+    nodes:
+    preludeOf nodes "home.wait_for_unit('apps-home.service')\nhome.succeed('docker load < ${builder}')";
+  preludeOf = nodes: begin: ''
     import contextlib, json, shlex, time, traceback
 
     lan_ip = "${nodes.lan.networking.primaryIPAddress}"
@@ -217,8 +236,8 @@ let
     for number in [80, 443, 53, 9000, 9001, 9002, 9003]:
         platform.wait_for_open_port(number)
     home.wait_for_unit("docker.service")
-    home.wait_for_unit("apps-home.service")
-    home.succeed("docker load < ${ordinary}", "docker load < ${builder}")
+    home.succeed("docker load < ${ordinary}")
+    ${begin}
     home.succeed("docker run -d --name ordinary --restart always -p 9000:8080 ordinary")
     ordinary_since = home.succeed("docker inspect -f '{{.State.StartedAt}}' ordinary")
 
@@ -702,4 +721,275 @@ in
         no_failures()
       '';
   };
+
+  # Releases, as cmd/home-worker/release.sh makes them, but for what GitHub signs:
+  # the program that checks it is a script here, and its real one has tests of its own.
+  home-updates =
+    let
+      # One with another version in it takes no second build.
+      place = "7.7.7";
+      program =
+        change:
+        packages.homeWorker.overrideAttrs (_: {
+          ldflags = [
+            "-s"
+            "-w"
+            "-X main.version=${place}"
+          ];
+          postPatch = change;
+        });
+      good = program "";
+      deaf = program "substituteInPlace internal/home/link.go --replace-fail /v1/connect/ /v1/nothing/";
+      idle = program "sed -i '1i exit 97' internal/homeworker/build.sh";
+      verify = pkgs.writeScript "verify" ''
+        #!/bin/sh
+        [ "$(cat "$2")" = "signed $(sha256sum < "$1")" ] || { echo "nobody signed this"; exit 1; }
+      '';
+      # Go's image, which says which one it is.
+      image =
+        word:
+        pkgs.runCommand "go.tar" { nativeBuildInputs = [ pkgs.skopeo ]; } ''
+          skopeo --tmpdir . copy --insecure-policy docker-archive:${
+            pkgs.dockerTools.buildImage {
+              name = "golang";
+              tag = "1.27-alpine";
+              copyToRoot = [
+                pkgs.pkgsStatic.busybox
+                (pkgs.writeTextDir "www/which" word)
+              ];
+            }
+          } oci:layout
+          printf golang:1.27-alpine > layout/name
+          tar -cf $out -C layout name index.json oci-layout blobs
+        '';
+      release =
+        {
+          version,
+          from ? good,
+          word ? "one",
+        }:
+        assert lib.stringLength version == lib.stringLength place;
+        ''
+          mkdir -p $out/v${version} tmp && cd tmp
+          sed 's/${lib.escapeRegex place}/${version}/g' ${from}/bin/apps-home > apps-home
+          cp ${verify} apps-home-verify
+          cp ${../../cmd/home-worker}/*.service ${../../cmd/home-worker}/*.timer .
+          chmod -R u+w . && chmod 755 apps-home apps-home-verify
+          tar -czf $out/v${version}/apps-home-amd64.tar.gz *
+          cp ${image word} $out/v${version}/go-amd64.tar
+          cd $out/v${version}
+          for f in apps-home-amd64.tar.gz go-amd64.tar; do
+            printf '{"%s":{"sha256":"%s","size":%s}}\n' $f $(sha256sum $f | cut -d' ' -f1) $(stat -c %s $f)
+          done | jq -s '{version: "${version}", files: add}' > release.json
+          printf 'signed %s' "$(sha256sum < release.json)" > release.sigstore.json
+          cd $NIX_BUILD_TOP && rm -rf tmp
+        '';
+      releases = pkgs.runCommand "releases" { nativeBuildInputs = [ pkgs.jq ]; } (
+        lib.concatMapStrings release [
+          { version = "1.0.0"; }
+          {
+            version = "1.1.0";
+            word = "two";
+          }
+          {
+            version = "1.2.0";
+            from = deaf;
+            word = "three";
+          }
+          {
+            version = "1.3.0";
+            from = idle;
+            word = "four";
+          }
+          { version = "1.4.0"; }
+        ]
+      );
+      settings = {
+        # NixOS has no place for units that programs install.
+        APPS_HOME_UNITS = "/run/systemd/system";
+        APPS_HOME_TAGS = "https://github.test/tags";
+        APPS_HOME_FILES = "https://github.test/v";
+        APPS_HOME_WITHIN = "25s";
+        APPS_HOME_BUILDER = builderName;
+      };
+      begins = source {
+        dockerfile = ''
+          FROM golang:1.27-alpine
+          COPY bin/start /bin/start
+          CMD ["/bin/httpd", "-f", "-p", "8080", "-h", "/www"]
+        '';
+      };
+    in
+    {
+      nodes = nodes // {
+        home =
+          { config, ... }:
+          {
+            imports = [ computer ];
+            # It is installed where root's shell finds it elsewhere.
+            environment.systemPackages = [
+              pkgs.getconf
+              (pkgs.writeShellScriptBin "apps-home" ''exec /usr/local/bin/apps-home "$@"'')
+            ];
+            environment.variables = settings;
+            environment.etc."drop-in".text = ''
+              [Service]
+              Environment=PATH=${lib.makeBinPath (tools config)} ${
+                lib.concatStringsSep " " (lib.mapAttrsToList (n: v: "${n}=${v}") settings)
+              }
+              ReadWritePaths=-/run/systemd/system
+            '';
+          };
+      };
+      testScript =
+        { nodes, ... }:
+        ''
+          ${preludeOf nodes ""}
+
+          def offer(*versions):
+              platform.succeed("mkdir -p /srv", "cp -rn --no-preserve=mode ${releases}/* /srv/")
+              tags = json.dumps([{"ref": f"refs/tags/home-worker/v{v}"} for v in versions], indent=2)
+              platform.succeed(f"echo {shlex.quote(tags)} > /srv/tags")
+
+          def there():
+              "All that installing could leave."
+              return home.succeed(
+                  "(find /usr/local /run/systemd/system /etc/apps-home /var/lib/apps-home 2>/dev/null || true) | sort",
+                  "docker ps -a --format '{{.ID}} {{.Names}}'; docker network ls -q; docker volume ls -q; docker images -aq",
+                  "nft list tables; systemctl list-units --all --no-legend --plain 'apps*' | cat; ls /run/systemd/system.control 2>/dev/null || true",
+              )
+
+          def runs(version):
+              "Also that nothing else is left of another."
+              assert f"Version: {version}\n" in home.succeed("apps-home status")
+              assert home.succeed("ls /usr/local/lib/apps-home").split() == [version, "current", "proven"], home.succeed("ls /usr/local/lib/apps-home")
+              home.succeed("nft list table inet apps_home")
+              platform.wait_until_succeeds("curl -sf http://127.0.0.1:9000/orders/v1/apps", timeout=30)
+              assert order("GET", "/apps")["version"] == version
+
+          def update(expect=True):
+              "As the timer does it."
+              home.execute("systemctl start apps-home-update")
+              log = home.succeed("journalctl -u apps-home-update -o cat -I")
+              print(log)
+              failed = home.execute("systemctl is-failed -q apps-home-update")[0] == 0
+              assert failed != expect, log
+              return log
+
+          builds = 0
+          def begins_with(word):
+              "What builds of the Go template begin with."
+              global builds
+              builds += 1
+              deploy("build", builds, "${begins}")
+              assert get("build", "/which") == word, get("build", "/which")
+
+          with subtest("installing"):
+              # The directories that an ordinary computer has. The timer's own first run would
+              # come in the middle of a case.
+              home.succeed("mkdir -p /usr/local/bin /usr/local/lib /run/systemd/system/{multi-user,timers}.target.wants",
+                  "mkdir -p /run/systemd/system/{apps-home.service,apps-home-update.service,apps-home-update.timer}.d",
+                  "printf '[Timer]\nOnBootSec=\nOnBootSec=1d\n' > /run/systemd/system/apps-home-update.timer.d/test.conf",
+                  "cp /etc/drop-in /run/systemd/system/apps-home.service.d/test.conf", "cp /etc/drop-in /run/systemd/system/apps-home-update.service.d/test.conf")
+              before = there()
+              offer("1.0.0")
+              print(home.succeed("sh ${../../cmd/home-worker/install.sh} 2>&1"))
+              home.succeed("systemctl is-active apps-home apps-home-update.timer")
+              home.succeed("docker load < ${builder}")
+              connect()
+              runs("1.0.0")
+              deploy("notes", 1, "${sources.web}")
+              visits("notes", "build")
+              begins_with("one")
+              app = container("notes", ".Id") + container("notes", ".State.StartedAt")
+              # Somebody who uses it all the time, without the connection in between.
+              address = container("notes", "range .NetworkSettings.Networks}}{{.IPAddress}}{{end")
+              home.succeed("systemd-run --unit=visitor sh -c 'while ${pkgs.coreutils}/bin/sleep 0.1; do ${pkgs.curl}/bin/curl -sf -m 2 -o /dev/null http://" + address + ":8080/ || echo one >> /tmp/missed; done'")
+
+          def apps_went_on():
+              assert container("notes", ".Id") + container("notes", ".State.StartedAt") == app
+              home.succeed("systemctl is-active visitor")
+              assert home.succeed("cat /tmp/missed 2>/dev/null || true") == ""
+              assert "v1" in get("notes")
+
+          with case("nothing new changes nothing"):
+              since = home.succeed("systemctl show -p ActiveEnterTimestampMonotonic apps-home")
+              assert "is the newest" in update()
+              assert home.succeed("systemctl show -p ActiveEnterTimestampMonotonic apps-home") == since
+
+          with case("an update, with updates off and on"):
+              offer("1.0.0", "1.1.0")
+              home.succeed("printf '[updates]\nenabled = false\n' > /etc/apps-home/config.toml", "apps-home reload")
+              update()
+              runs("1.0.0")
+              assert order("GET", "/apps")["update"] == {"waiting": "1.1.0"}
+              home.succeed("echo > /etc/apps-home/config.toml", "apps-home reload")
+              update()
+              runs("1.1.0")
+              assert "update" not in order("GET", "/apps")
+              begins_with("two")
+              apps_went_on()
+
+          with case("one that doesn't connect is taken back"):
+              offer("1.1.0", "1.2.0")
+              assert "doesn't connect" in update(expect=False)
+              runs("1.1.0")
+              assert "1.2.0 was taken back" in order("GET", "/apps")["update"]["problem"]
+              begins_with("two")
+              apps_went_on()
+              assert "less than a day ago" in update()
+
+          with case("one that can't build is taken back"):
+              offer("1.1.0", "1.3.0")
+              assert "can't start" in update(expect=False)
+              runs("1.1.0")
+              begins_with("two")
+              apps_went_on()
+
+          with case("one that was cut off on trial is judged later"):
+              home.succeed("rm /var/lib/apps-home/update.json")
+              offer("1.1.0", "1.2.0")
+              home.succeed("systemctl start --no-block apps-home-update")
+              home.wait_until_succeeds("test $(readlink /usr/local/lib/apps-home/current) = 1.2.0", timeout=120)
+              home.succeed("systemctl kill -s KILL apps-home-update")
+              home.wait_until_succeeds("systemctl is-failed apps-home-update")
+              offer("1.1.0")
+              assert "was on trial" in update(expect=False)
+              runs("1.1.0")
+              apps_went_on()
+
+          with case("one that isn't rightly signed isn't installed, and then is"):
+              offer("1.1.0", "1.4.0")
+              platform.succeed("mv /srv/v1.4.0/release.sigstore.json /srv/kept")
+              assert "404" in update(expect=False)
+              platform.succeed("cp /srv/v1.1.0/release.sigstore.json /srv/v1.4.0/")
+              assert "nobody signed this" in update(expect=False)
+              platform.succeed("mv /srv/kept /srv/v1.4.0/release.sigstore.json", "cp /srv/v1.1.0/go-amd64.tar /srv/v1.4.0/")
+              assert "isn't the file that was signed" in update(expect=False)
+              runs("1.1.0")
+              platform.succeed("rm -r /srv/v1.4.0")
+              offer("1.1.0", "1.4.0")
+              update()
+              runs("1.4.0")
+              begins_with("one")
+              apps_went_on()
+
+          with case("removing leaves the computer as it was"):
+              home.succeed("systemctl stop visitor")
+              out = home.fail("apps-home uninstall 2>&1")
+              assert "disconnect" in out, out
+              home.succeed("apps-home disconnect")
+              out = home.succeed("apps-home uninstall 2>&1")
+              assert "data of apps is still" in out, out
+              # A case above changed it, and what a person changed stays.
+              assert "config.toml is still there" in out, out
+              home.succeed("rm -r /etc/apps-home")
+              home.succeed("test -d /var/lib/apps-home/trash/notes-*", "rm -r /var/lib/apps-home")
+              after = there()
+              assert after == before, f"{before}\n---\n{after}"
+              assert home.succeed("docker inspect -f '{{.State.StartedAt}}' ordinary") == ordinary_since
+
+          no_failures()
+        '';
+    };
 }

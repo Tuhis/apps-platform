@@ -290,11 +290,14 @@ func TestOwnersFile(t *testing.T) {
 		t.Errorf("the example isn't the defaults: %+v %v", c, err)
 	}
 	c, err = ParseConfig("[limits]\nmemory_mb = 2_000 # two\nprocessors = 1.5\n[firewall]\nenabled = false\n[[firewall.allow]]\napp = \"print-queue\"\nto = \"192.0.2.10:631\"\n[[firewall.allow]]\nto = \"192.0.2.11:80\"\napp = \"cam\"\n")
-	if err != nil || c.MemoryMB != 2000 || c.Processors != 1.5 || c.Firewall || len(c.Allow) != 2 || c.Allow[0] != (Allow{"print-queue", netip.MustParseAddrPort("192.0.2.10:631")}) {
+	if err != nil || c.MemoryMB != 2000 || c.Processors != 1.5 || c.Firewall || !c.Updates || len(c.Allow) != 2 || c.Allow[0] != (Allow{"print-queue", netip.MustParseAddrPort("192.0.2.10:631")}) {
+		t.Errorf("%+v %v", c, err)
+	}
+	if c, err = ParseConfig("[updates]\nenabled = false\n[firewall]\nenabled = true\n"); err != nil || c.Updates || !c.Firewall {
 		t.Errorf("%+v %v", c, err)
 	}
 	for _, bad := range []string{
-		"[firewall]\nenable = false", "enabled = false", "[firewall]\nenabled = no", "[firewall]\nenabled = false\nenabled = true", "[firewall]\n[firewall]",
+		"[updates]\nenabled = no", "[firewall]\nenable = false", "enabled = false", "[firewall]\nenabled = no", "[firewall]\nenabled = false\nenabled = true", "[firewall]\n[firewall]",
 		"[limits]\nmemory_mb = -1", "[limits]\nmemory_mb = lots", "[limits]\nmemory_mb = 5", "[limits]\nprocessors = NaN", "[limits]\napp_memory_mb = 0", "[nothing]", "what", "[limits]\ndisk_gb =",
 		"[[firewall.allow]]\napp = \"cam\"", "[[firewall.allow]]\napp = \"cam\"\nto = \"192.0.2.1\"", "[[firewall.allow]]\napp = \"cam\"\nto = \"printer:631\"",
 		"[[firewall.allow]]\napp = \"cam\"\nto = \"0.0.0.0:80\"", "[[firewall.allow]]\napp = \"cam\"\nto = \"192.0.2.0/24:80\"", "[[firewall.allow]]\napp = \"a b\"\nto = \"192.0.2.1:80\"",
@@ -485,8 +488,8 @@ func TestPrepared(t *testing.T) {
 		out.Close()
 		return &b
 	}
-	if ref, err := e.Prepare(make(func(map[string]string) {})); err != nil || ref != "golang:1.27-alpine" {
-		t.Fatal(ref, err)
+	if err := Unpack(make(func(map[string]string) {}), e.path("prepared")); err != nil {
+		t.Fatal(err)
 	}
 	installed := func() int { all, _ := filepath.Glob(e.path("prepared", "*", "digest")); return len(all) }
 	if installed() != 1 {
@@ -500,7 +503,7 @@ func TestPrepared(t *testing.T) {
 		"odd name":   func(f map[string]string) { f["name"] = "a:1 --opt x" },
 		"outside":    func(f map[string]string) { f["../x"] = "" },
 	} {
-		if _, err := e.Prepare(make(change)); err == nil {
+		if err := Unpack(make(change), e.path("prepared")); err == nil {
 			t.Error("taken: ", what)
 		}
 	}
@@ -516,7 +519,7 @@ func TestCommands(t *testing.T) {
 	defer stop()
 	socket := filepath.Join(filepath.Dir(e.set.Dir), "run", "c.sock")
 	go m.Serve(ctx, socket)
-	command := func(name string, args any) (string, error) {
+	command := func(name string, args map[string]string) (string, error) {
 		var out bytes.Buffer
 		var err error
 		for range 100 {
@@ -537,6 +540,50 @@ func TestCommands(t *testing.T) {
 	if out, err := command("status", none); err != nil || !strings.Contains(out, "App recipes: running, version 1") || !strings.Contains(out, "Connection: none") {
 		t.Error(out, err)
 	}
+	// What an update asks: also while something is built.
+	if out, err := command("about", none); err != nil || out != `{"version":"test","connected":false,"busy":false}`+"\n" {
+		t.Errorf("%q %v", out, err)
+	}
+	e.builds.Lock()
+	if out, _ := command("about", none); !strings.Contains(out, `"busy":true`) {
+		t.Error("it can be ended while it builds: ", out)
+	}
+	e.builds.Unlock()
+	e.mu.Lock()
+	deploy := e.apps["recipes"].deploy
+	before := deploy.State
+	deploy.State = "starting"
+	e.mu.Unlock()
+	if out, _ := command("about", none); !strings.Contains(out, `"busy":true`) {
+		t.Error("it can be ended while it starts an app: ", out)
+	}
+	e.mu.Lock()
+	deploy.State = before
+	e.mu.Unlock()
+	m.link = map[string]error{"orders": nil, "visits": errNotYet}
+	if out, _ := command("about", none); !strings.Contains(out, `"connected":false`) {
+		t.Error("half a connection is one: ", out)
+	}
+	m.link["visits"] = nil
+	if out, _ := command("about", none); !strings.Contains(out, `"connected":true`) {
+		t.Error(out)
+	}
+	m.link = map[string]error{}
+	// And what it tells of one, here and to the platform.
+	files.WriteJSON(e.path(UpdateFile), map[string]string{"waiting": "1.2.0", "failed": "x"})
+	e.config("[updates]\nenabled = false\n")
+	command("reload", none)
+	if out, _ := command("status", none); !strings.Contains(out, "Updates: turned off") || !strings.Contains(out, "1.2.0 is waiting") {
+		t.Error(out)
+	}
+	if u := e.state().Update; u == nil || *u != (Update{Waiting: "1.2.0"}) {
+		t.Errorf("%+v", u)
+	}
+	os.Remove(e.path(UpdateFile))
+	if u := e.state().Update; u != nil {
+		t.Errorf("%+v", u)
+	}
+
 	e.config("[firewall]\nenabled = maybe\n")
 	if _, err := command("reload", none); err == nil || !strings.Contains(err.Error(), "line 2") {
 		t.Error(err)

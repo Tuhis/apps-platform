@@ -29,13 +29,14 @@ import (
 
 // Settings say where things are. The tests have others.
 type Settings struct {
-	Dir     string // all that it keeps
-	File    string // the owner's
-	Socket  string // Docker's
-	Builder string // BuildKit's image
-	Cgroups string
-	Version string
-	Every   time.Duration // it looks after the apps and the rule
+	Dir      string // all that it keeps
+	File     string // the owner's
+	Socket   string // Docker's
+	Builder  string // BuildKit's image
+	Prepared string // images that builds can begin with. Made if it isn't there
+	Cgroups  string
+	Version  string
+	Every    time.Duration // it looks after the apps and the rule
 }
 
 const (
@@ -167,15 +168,21 @@ func New(set Settings, log *slog.Logger) (*Worker, error) {
 	w := &Worker{set: set, docker: docker.New(set.Socket, "v1.44"), log: log, apps: map[string]*entry{}, began: time.Now(),
 		fence: &fence{file: filepath.Join(set.Dir, "rule.json"), run: nft, within: 30 * time.Second}, closed: errStarting, cache: -1, port: "8080"}
 	w.limit, w.make = w.slice, w.build
-	for _, d := range []string{"apps", "trash", "prepared"} {
+	for _, d := range []string{"apps", "trash"} {
 		if err := os.MkdirAll(w.path(d), 0o700); err != nil {
 			return nil, err
 		}
 	}
-	// Left by one that ended: half an upload, half a download. And the builder, an
-	// ordinary user, reads what is prepared.
-	if err := errors.Join(os.RemoveAll(w.path("tmp")), os.MkdirAll(w.path("tmp"), 0o700), os.Chmod(w.path("prepared"), 0o755)); err != nil {
+	// Left by one that ended: half an upload, half a download.
+	if err := errors.Join(os.RemoveAll(w.path("tmp")), os.MkdirAll(w.path("tmp"), 0o700)); err != nil {
 		return nil, err
+	}
+	// A release brings them beside its program. One that was built by hand has none.
+	if _, err := os.Stat(set.Prepared); err != nil {
+		w.set.Prepared = w.path("prepared")
+		if err := os.MkdirAll(w.set.Prepared, 0o755); err != nil {
+			return nil, err
+		}
 	}
 	var err error
 	if w.memory, err = totalMemory(); err != nil {
@@ -277,6 +284,22 @@ func (w *Worker) all() []App {
 	}
 	slices.SortFunc(apps, func(a, b App) int { return strings.Compare(a.Name, b.Name) })
 	return apps
+}
+
+// busy says whether an update should wait, as it would cut something off.
+func (w *Worker) busy() bool {
+	if !w.builds.TryLock() {
+		return true
+	}
+	w.builds.Unlock()
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	for _, e := range w.apps {
+		if e.deploy != nil && !e.deploy.done() {
+			return true
+		}
+	}
+	return false
 }
 
 func (w *Worker) owners() *Config {

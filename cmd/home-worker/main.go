@@ -10,10 +10,13 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
+	"runtime"
 	"syscall"
 	"time"
 
 	"github.com/Tuhis/apps-platform/internal/homeworker"
+	"github.com/Tuhis/apps-platform/internal/homeworker/release"
 )
 
 // version is set when it is built.
@@ -27,8 +30,9 @@ const usage = `apps-home runs your apps of the platform on this computer.
   apps-home cache clear     removes what builds keep for the next ones
   apps-home check           tries what connecting tries
   apps-home disconnect      removes all apps. Their data is kept for two weeks
-  apps-home prepared <tar>  an image that builds can begin with
-  apps-home run             what systemd starts
+  apps-home update          installs the newest version
+  apps-home uninstall [--data]   removes all of this, and with --data what apps kept too
+  apps-home version
 `
 
 func main() {
@@ -44,13 +48,36 @@ func command(args []string) error {
 		Dir: env("DIR", "/var/lib/apps-home"), File: env("CONFIG", "/etc/apps-home/config.toml"), Socket: env("DOCKER", "/run/docker.sock"),
 		Builder: env("BUILDER", homeworker.Builder), Cgroups: "/sys/fs/cgroup", Version: version, Every: 5 * time.Second,
 	}
+	self, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	// The path that it was started with may be a link.
+	if self, err = filepath.EvalSymlinks(self); err != nil {
+		return err
+	}
+	settings.Prepared = filepath.Join(filepath.Dir(self), "prepared")
 	socket := env("SOCKET", "/run/apps-home/control.sock")
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer cancel()
-	tell := func(name string, args any) error {
+	tell := func(name string, args map[string]string) error {
 		return homeworker.Command(ctx, socket, name, args, os.Stdout)
 	}
-	none := map[string]string{}
+	installed := func() (*release.Updater, error) {
+		if os.Geteuid() != 0 {
+			return nil, errors.New("only root can do this: use sudo")
+		}
+		syscall.Umask(0o022) // others read what is installed
+		within, err := time.ParseDuration(env("WITHIN", "5m"))
+		if err != nil {
+			return nil, err
+		}
+		return release.New(release.Updater{
+			Lib: env("LIB", "/usr/local/lib/apps-home"), Bin: env("BIN", "/usr/local/bin/apps-home"), Units: env("UNITS", "/etc/systemd/system"),
+			Dir: settings.Dir, Config: settings.File, Socket: socket, Tags: env("TAGS", release.DefaultTags), Files: env("FILES", release.DefaultFiles),
+			Arch: runtime.GOARCH, Within: within, Say: func(s string) { fmt.Println(s) },
+		}), nil
+	}
 	if len(args) == 0 {
 		fmt.Print(usage)
 		return nil
@@ -66,16 +93,28 @@ func command(args []string) error {
 	case name == "connect":
 		return connect(args[1:], tell)
 	case name == "cache" && len(args) == 2 && args[1] == "clear":
-		return tell("cache-clear", none)
+		return tell("cache-clear", nil)
 	case (name == "status" || name == "reload" || name == "check" || name == "disconnect") && len(args) == 1:
-		return tell(name, none)
-	case name == "prepared" && len(args) == 2:
-		f, err := os.Open(args[1])
+		return tell(name, nil)
+	// What cmd/home-worker/install.sh runs, from where it downloaded this program.
+	case name == "install" && len(args) == 1:
+		u, err := installed()
 		if err != nil {
 			return err
 		}
-		defer f.Close()
-		return tell(name, f)
+		return u.Install(ctx, filepath.Join(filepath.Dir(self), "apps-home-verify"))
+	case name == "update" && (len(args) == 1 || len(args) == 2 && args[1] == "--automatic"):
+		u, err := installed()
+		if err != nil {
+			return err
+		}
+		return u.Update(ctx, len(args) == 2)
+	case name == "uninstall" && (len(args) == 1 || len(args) == 2 && args[1] == "--data"):
+		u, err := installed()
+		if err != nil {
+			return err
+		}
+		return u.Uninstall(ctx, len(args) == 2, func(ctx context.Context) error { return homeworker.Remove(ctx, settings) })
 	}
 	return errors.New(usage)
 }
@@ -87,7 +126,7 @@ func env(name, otherwise string) string {
 	return otherwise
 }
 
-func connect(args []string, tell func(string, any) error) error {
+func connect(args []string, tell func(string, map[string]string) error) error {
 	set := flag.NewFlagSet("connect", flag.ContinueOnError)
 	name := set.String("name", "", "what the console calls this computer")
 	var words []string

@@ -265,7 +265,7 @@ func (w *Worker) readyBuild(ctx context.Context) error {
 			"LogConfig":     m{"Type": "none"},
 			"Mounts": list{
 				m{"Type": "volume", "Source": cacheVolume, "Target": "/home/user/.local/share/buildkit"},
-				m{"Type": "bind", "Source": w.path("prepared"), "Target": "/prepared", "ReadOnly": true},
+				m{"Type": "bind", "Source": w.set.Prepared, "Target": "/prepared", "ReadOnly": true},
 			},
 		},
 	}, nil)

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/Tuhis/apps-platform/internal/docker"
+	"github.com/Tuhis/apps-platform/internal/files"
 	"github.com/Tuhis/apps-platform/internal/sealed"
 )
 
@@ -220,7 +221,18 @@ type state struct {
 	Problem  string      `json:"problem,omitempty"`
 	Limits   limits      `json:"limits"`    // of each app
 	MemoryMB int64       `json:"memory_mb"` // for all apps together
+	Update   *Update     `json:"update,omitempty"`
 }
+
+// Update is what its owner should know about newer versions of this program. The
+// command that installs them writes it, into a file beside the apps.
+type Update struct {
+	Waiting string `json:"waiting,omitempty"` // a version that isn't installed, as updates are off
+	Problem string `json:"problem,omitempty"` // why the newest was taken back, or not installed
+}
+
+// UpdateFile is where it is, in Settings.Dir.
+const UpdateFile = "update.json"
 
 func (w *Worker) state() *state {
 	keys, err := w.keys()
@@ -236,6 +248,10 @@ func (w *Worker) state() *state {
 		s.Problem = w.closed.Error()
 	}
 	w.mu.Unlock()
+	u := &Update{}
+	if err := files.ReadJSON(w.path(UpdateFile), u); err == nil && *u != (Update{}) {
+		s.Update = u
+	}
 	for _, a := range w.all() {
 		one := appStatus{Name: a.Name, State: "running", Current: a.Current, Last: a.Last, Limits: w.each(c), Versions: append([]int{}, slices.Sorted(maps.Keys(a.Versions))...), Secrets: []string{}}
 		if a.Current == 0 {

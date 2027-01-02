@@ -20,19 +20,22 @@ var (
 	refRE    = regexp.MustCompile(`^[a-z0-9]+([._/-][a-z0-9]+)*:[A-Za-z0-9._-]{1,100}$`)
 )
 
-// Prepare takes an image for builds to begin with in the place of another: a tar of
+// Unpack puts an image into dir, for builds to begin with in the place of another: a tar of
 // an OCI layout, with the other's name in the file `name`. It is checked here once,
 // because a build with an image that is incomplete would fail. Without one, builds only
 // take longer.
-func (w *Worker) Prepare(in io.Reader) (ref string, err error) {
-	tmp, err := os.MkdirTemp(w.path("tmp"), "prepared-*")
+func Unpack(in io.Reader, dir string) (err error) {
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		return err
+	}
+	tmp, err := os.MkdirTemp(dir, ".new-*")
 	if err != nil {
-		return "", err
+		return err
 	}
 	defer os.RemoveAll(tmp)
 	layout := filepath.Join(tmp, "layout")
 	if err := os.MkdirAll(filepath.Join(layout, "blobs", "sha256"), 0o755); err != nil {
-		return "", err
+		return err
 	}
 	blobs := map[string]bool{}
 	for t := tar.NewReader(in); ; {
@@ -40,51 +43,45 @@ func (w *Worker) Prepare(in io.Reader) (ref string, err error) {
 		if err == io.EOF {
 			break
 		} else if err != nil {
-			return "", err
+			return err
 		}
 		if h.Typeflag == tar.TypeDir {
 			continue
 		}
 		name := strings.TrimPrefix(h.Name, "./")
 		if h.Typeflag != tar.TypeReg || !layoutRE.MatchString(name) {
-			return "", fmt.Errorf("unexpected %.80q in the image", h.Name)
+			return fmt.Errorf("unexpected %.80q in the image", h.Name)
 		}
 		f, err := os.OpenFile(filepath.Join(layout, name), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o644)
 		if err != nil {
-			return "", err
+			return err
 		}
 		hash := sha256.New()
 		_, err = io.Copy(io.MultiWriter(f, hash), t)
 		if err := errors.Join(err, f.Close()); err != nil {
-			return "", err
+			return err
 		}
 		if strings.HasPrefix(name, "blobs/") {
 			if got := fmt.Sprintf("%x", hash.Sum(nil)); got != filepath.Base(name) {
-				return "", fmt.Errorf("%s is damaged", name)
+				return fmt.Errorf("%s is damaged", name)
 			}
 			blobs["sha256:"+filepath.Base(name)] = true
 		}
 	}
 	b, err := os.ReadFile(filepath.Join(layout, "name"))
-	ref = strings.TrimSpace(string(b))
+	ref := strings.TrimSpace(string(b))
 	if err != nil || !refRE.MatchString(ref) {
-		return "", errors.New("it doesn't say which image it stands for")
+		return errors.New("it doesn't say which image it stands for")
 	}
 	digest, err := complete(layout, blobs)
 	if err != nil {
-		return "", err
+		return err
 	}
 	if err := errors.Join(os.Rename(filepath.Join(layout, "name"), filepath.Join(tmp, "name")), files.WriteFile(filepath.Join(tmp, "name"), []byte(ref), 0o644),
 		files.WriteFile(filepath.Join(tmp, "digest"), []byte(digest), 0o644), os.Chmod(tmp, 0o755)); err != nil {
-		return "", err
+		return err
 	}
-	w.builds.Lock() // none reads it now
-	defer w.builds.Unlock()
-	place := w.path("prepared", fmt.Sprintf("%x", sha256.Sum256([]byte(ref)))[:16])
-	if err := errors.Join(os.RemoveAll(place), os.Rename(tmp, place)); err != nil {
-		return "", err
-	}
-	return ref, nil
+	return os.Rename(tmp, filepath.Join(dir, fmt.Sprintf("%x", sha256.Sum256([]byte(ref)))[:16]))
 }
 
 // complete returns the digest of the image's manifest, if all that it names is there.

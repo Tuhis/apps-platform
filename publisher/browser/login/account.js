@@ -2,7 +2,7 @@
 // is real but the authenticator: the console, its proxy, the login and its theme.
 import { expect, test } from '@playwright/test';
 import { createHash } from 'node:crypto';
-import { look, title } from './look.js';
+import { addIt, look, title } from './look.js';
 
 const { E2E_USER: user, E2E_PASSWORD: given } = process.env;
 const first = 'several words of my own', second = 'other words, also my own';
@@ -120,7 +120,7 @@ test('someone new gets a password, a passkey and another password', async ({ pag
 
   page.on('dialog', (d) => d.accept('My phone'));
   await page.getByRole('link', { name: 'Try again' }).click();
-  await page.getByRole('button', { name: 'Add it' }).click();
+  await addIt(page);
   await title(page, 'Your passkey is ready.');
   expect((await cdp.send('WebAuthn.getCredentials', { authenticatorId })).credentials).toHaveLength(1);
   await touch(false);

@@ -1,0 +1,11 @@
+# Updates can be turned off in /etc/apps-home/config.toml. Then it only looks.
+[Unit]
+Description=Looks for a newer apps-home a few times a day
+
+[Timer]
+OnBootSec=3min
+OnUnitInactiveSec=6h
+RandomizedDelaySec=10min
+
+[Install]
+WantedBy=timers.target

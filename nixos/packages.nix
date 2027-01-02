@@ -59,7 +59,8 @@ let
       root = ../.;
       fileset = lib.fileset.unions [
         ../go.mod
-        ../cmd/home-worker
+        ../cmd/home-worker/main.go
+        ../cmd/home-worker/apps-home.service
         (lib.fileset.fileFilter (f: !lib.hasSuffix "_test.go" f.name) ../internal)
       ];
     };
