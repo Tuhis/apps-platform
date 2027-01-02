@@ -21,6 +21,7 @@ import (
 type computer struct {
 	id, owner, name string
 	key             string    // what its apps' secrets are sealed for
+	identity        string    // with which it proves who it is, in base64. Empty for none
 	seen            time.Time // when it last answered. Zero for never
 }
 
@@ -80,18 +81,19 @@ func (p *Publisher) homeOf(c *computer) (*place, error) {
 	}
 	client := &workerClient{base: "http://home", home: c}
 	if reach := p.cfg.Reach; reach != nil {
-		if by := reach(c.id); by != nil {
+		if by := reach(c.id, c.identity); by != nil {
 			client.http = &http.Client{Transport: by, CheckRedirect: noRedirect}
 		}
 	}
 	return &place{client, s, c}, nil
 }
 
-// placeOf finds where an app runs, also one that was deleted.
+// placeOf finds where an app runs, also one that was deleted. A computer that is
+// cut off has no identity, so nothing reaches it, whatever the relay knows.
 func (p *Publisher) placeOf(ctx context.Context, app string) (*place, error) {
 	c := &computer{}
 	var seen int64
-	err := p.db.QueryRowContext(ctx, `SELECT id, c.owner, c.name, c.key, c.seen FROM apps JOIN computers AS c ON c.id = computer WHERE apps.name = $1`, app).Scan(&c.id, &c.owner, &c.name, &c.key, &seen)
+	err := p.db.QueryRowContext(ctx, `SELECT id, c.owner, c.name, c.key, CASE WHEN c.cut_off IS NULL THEN coalesce(c.identity, '') ELSE '' END, c.seen FROM apps JOIN computers AS c ON c.id = computer WHERE apps.name = $1`, app).Scan(&c.id, &c.owner, &c.name, &c.key, &c.identity, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p.cloud(), nil
 	} else if err != nil {
@@ -114,7 +116,7 @@ func (p *Publisher) at(ctx context.Context, app string) *place {
 
 // computers are those that may be used. which is a condition of ours.
 func (p *Publisher) computers(ctx context.Context, which string, args ...any) ([]*computer, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, owner, name, key, seen FROM computers WHERE cut_off IS NULL AND `+which+` ORDER BY id`, args...)
+	rows, err := p.db.QueryContext(ctx, `SELECT id, owner, name, key, coalesce(identity, ''), seen FROM computers WHERE cut_off IS NULL AND `+which+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -123,7 +125,7 @@ func (p *Publisher) computers(ctx context.Context, which string, args ...any) ([
 	for rows.Next() {
 		c := &computer{}
 		var seen int64
-		if err := rows.Scan(&c.id, &c.owner, &c.name, &c.key, &seen); err != nil {
+		if err := rows.Scan(&c.id, &c.owner, &c.name, &c.key, &c.identity, &seen); err != nil {
 			return nil, err
 		}
 		if seen > 0 {

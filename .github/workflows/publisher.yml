@@ -4,7 +4,8 @@
 # GitHub's own runners, never self-hosted ones: this repo is public, so anyone
 # can open a pull request that changes what runs here.
 #
-# The sealed values in the worker's testdata are read by the tests here too.
+# The sealed values in the worker's testdata are read by the tests here too, and
+# internal/home is the other side of the relay's connections.
 #
 # It should take at most 90 seconds. So nothing waits for anything, and the slow
 # tests are divided over several runners.
@@ -15,9 +16,9 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: [publisher/**, login-theme/**, internal/worker/testdata/*.json, .github/workflows/publisher.yml]
+    paths: [publisher/**, login-theme/**, internal/worker/testdata/*.json, internal/home/**, .github/workflows/publisher.yml]
   pull_request:
-    paths: [publisher/**, login-theme/**, internal/worker/testdata/*.json, .github/workflows/publisher.yml]
+    paths: [publisher/**, login-theme/**, internal/worker/testdata/*.json, internal/home/**, .github/workflows/publisher.yml]
 
 permissions:
   contents: read

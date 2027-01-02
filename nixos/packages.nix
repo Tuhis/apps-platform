@@ -15,7 +15,8 @@ let
       fileset = lib.fileset.unions [
         ../go.mod
         ../cmd
-        ../internal
+        # Not what runs on creators' computers, or a change there would restart this.
+        (lib.fileset.difference ../internal ../internal/home)
       ];
     };
     inherit doCheck;
@@ -55,7 +56,10 @@ let
         ../publisher/go.mod
         ../publisher/go.sum
         ../publisher/main.go
-        (lib.fileset.fileFilter (f: !lib.hasSuffix "_test.go" f.name) ../publisher/internal)
+        (lib.fileset.difference
+          (lib.fileset.fileFilter (f: !lib.hasSuffix "_test.go" f.name) ../publisher/internal)
+          ../publisher/internal/home # for its tests only: a link to ../internal/home
+        )
       ];
     };
     vendorHash = "sha256-dueT7ipzmqHfgON1zLGdIDyEvhr/ohEktLoeEfPQN00=";

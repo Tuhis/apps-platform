@@ -19,6 +19,9 @@ func (p *Publisher) Handler() http.Handler {
 	mux.HandleFunc("GET /downloads/{id}", p.downloadHandler)
 	mux.HandleFunc(console.AssetPattern, console.ServeAsset)
 	mux.HandleFunc("GET "+console.JoinStyles, console.ServeJoinStyles)
+	if p.relay != nil {
+		mux.HandleFunc("POST /connect-computer", p.joinComputer)
+	}
 	join := http.NewServeMux()
 	p.joinRoutes(join)
 	mux.Handle(joinPath, http.NewCrossOriginProtection().Handler(join))

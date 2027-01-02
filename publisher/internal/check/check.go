@@ -40,9 +40,13 @@ var (
 	noAnswer = render(refusal{Title: "Try again later", Text: "Access can't be checked right now. Try again in a few minutes."})
 )
 
-type answer struct{ html, text []byte }
+// Page is what is shown instead of an app.
+type Page struct{ html, text []byte }
 
-func render(r refusal) answer {
+// NewPage is for other programs between a visitor and an app.
+func NewPage(title, text string) Page { return render(refusal{Title: title, Text: text}) }
+
+func render(r refusal) Page {
 	var b bytes.Buffer
 	if err := template.Must(template.New("").Parse(refusedHTML)).Execute(&b, r); err != nil {
 		panic(err)
@@ -51,7 +55,7 @@ func render(r refusal) answer {
 	if r.Console != "" {
 		text += " If someone wants to share it with you, open the console once, so that they can find you: " + r.Console
 	}
-	return answer{b.Bytes(), []byte(text + "\n")}
+	return Page{b.Bytes(), []byte(text + "\n")}
 }
 
 type asker interface {
@@ -61,8 +65,9 @@ type asker interface {
 // Handler answers every method and path: they are those of the request that it
 // is asked about. So it must not be behind a ServeMux, which redirects some.
 //
-// Apps are <name>.<domain>, and console is the address of the console.
-func Handler(a asker, domain, console string, log *slog.Logger) http.Handler {
+// Apps are <name>.<domain>, and console is the address of the console. With its
+// answer goes where the app is, by which the proxy sends the request on.
+func Handler(a asker, places *Places, domain, console string, log *slog.Logger) http.Handler {
 	notYours := render(refusal{"You can't open this", NotYoursText, console})
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		// The proxy sets it from a checked login. Without exactly one, MayOpen gets
@@ -73,17 +78,24 @@ func Handler(a asker, domain, console string, log *slog.Logger) http.Handler {
 		} else {
 			log.Error("the proxy asked without one user's ID", "ids", len(ids), "host", r.Host)
 		}
-		apps, this, err := a.MayOpen(r.Context(), user, appName(r.Host, domain))
+		app := AppName(r.Host, domain)
+		apps, this, err := a.MayOpen(r.Context(), user, app)
 		switch {
 		case err != nil:
-			refuse(rw, r, noAnswer)
+			noAnswer.Send(rw, r, http.StatusForbidden)
 		case !apps:
 			log.Info("refused", "user", user, "host", r.Host, "why", "no role")
-			refuse(rw, r, noRole)
+			noRole.Send(rw, r, http.StatusForbidden)
 		case !this:
 			log.Info("refused", "user", user, "host", r.Host, "why", "not theirs to open, or no app")
-			refuse(rw, r, notYours)
+			notYours.Send(rw, r, http.StatusForbidden)
 		default:
+			// Always set, so that it takes the place of one that a visitor sent.
+			place := "cloud"
+			if places.AtHome(app) {
+				place = "home"
+			}
+			rw.Header().Set("X-Apps-Place", place)
 			rw.WriteHeader(http.StatusOK)
 		}
 	})
@@ -91,10 +103,10 @@ func Handler(a asker, domain, console string, log *slog.Logger) http.Handler {
 
 var appRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}[a-z0-9]$`) // as in the publisher and the worker
 
-// appName is the app that a request is for, or "" if its host isn't an app's.
+// AppName is the app that a request is for, or "" if its host isn't an app's.
 // Whatever the VM would also take for that app must not matter here: anything
 // but the plain form is refused.
-func appName(host, domain string) string {
+func AppName(host, domain string) string {
 	host = strings.ToLower(host)
 	if name, port, ok := strings.Cut(host, ":"); ok && strings.Trim(port, "0123456789") == "" {
 		host = name
@@ -106,7 +118,8 @@ func appName(host, domain string) string {
 	return name
 }
 
-func refuse(rw http.ResponseWriter, r *http.Request, a answer) {
+// Send answers with it, as a page if the visitor would see one.
+func (a Page) Send(rw http.ResponseWriter, r *http.Request, status int) {
 	h := rw.Header()
 	h.Set("Cache-Control", "no-store")
 	h.Set("X-Content-Type-Options", "nosniff")
@@ -119,7 +132,7 @@ func refuse(rw http.ResponseWriter, r *http.Request, a answer) {
 		h.Set("Content-Type", "text/plain; charset=utf-8")
 	}
 	h.Set("Content-Length", strconv.Itoa(len(body)))
-	rw.WriteHeader(http.StatusForbidden)
+	rw.WriteHeader(status)
 	rw.Write(body)
 }
 

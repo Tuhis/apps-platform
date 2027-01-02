@@ -489,6 +489,36 @@ ALTER TABLE pauses
 -- The row stays for what refers to it, without the name. Not "deleted", which the
 -- release before takes from apps in queries that join the two.
 ALTER TABLE users ADD COLUMN removed bigint;
+`, `
+-- A computer proves with its identity key who it is. A key that was cut off is
+-- never let in again, so none is used twice. Without one, a computer is refused.
+ALTER TABLE computers ADD COLUMN identity text UNIQUE;
+-- How many someone may have connected. An operator decides.
+ALTER TABLE users ADD COLUMN max_computers integer NOT NULL DEFAULT 0 CHECK (max_computers >= 0);
+
+-- Computers that aren't confirmed yet, see computers.go. At first there is only
+-- the code. They are in a table of their own, so that nothing takes them for more.
+CREATE TABLE computer_codes (
+	id       text COLLATE "C" PRIMARY KEY, -- the computer's, once it is confirmed
+	owner    text NOT NULL REFERENCES users(id),
+	code     text NOT NULL UNIQUE, -- its SHA-256
+	until    bigint NOT NULL,      -- for the code, then for the confirmation
+	name     text,                 -- NULL until the code is used, like the rest
+	identity text UNIQUE,
+	key      text,
+	system   text -- what it says that it is: untrusted
+);
+
+-- It was the creator who was approved, so it ends with that role, as invites do.
+-- What is connected stays, as apps do.
+CREATE FUNCTION max_computers_end() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+	UPDATE users SET max_computers = 0 WHERE id = split_part(NEW.detail, ' ', 1) AND max_computers > 0;
+	DELETE FROM computer_codes WHERE owner = split_part(NEW.detail, ' ', 1);
+	RETURN NULL;
+END $$;
+CREATE TRIGGER max_computers_end AFTER INSERT ON audit FOR EACH ROW
+	WHEN (NEW.event = 'role.changed' AND split_part(NEW.detail, ' ', 2) <> 'creator') EXECUTE FUNCTION max_computers_end();
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

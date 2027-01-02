@@ -140,6 +140,7 @@ and a change to it doesn't restart the worker.
 | `/`, the console | The proxy signs the browser in and sets `X-Apps-User-Id` and `X-Apps-User`, and also `X-Apps-First-Name` and `X-Apps-Last-Name`, which may be missing. Apps get the same four |
 | `/mcp` | The proxy checks the OAuth token and sets the first two of these headers |
 | `/uploads/<id>`, `/downloads/<id>` | A token in a header, good for one request within 10 minutes |
+| `/connect-computer`, only with `RELAY_URL` | A code from the console, good once within 10 minutes |
 | `/.well-known/oauth-protected-resource` | None. Tells agents where to sign in |
 
 **It trusts those headers.** The proxy in front must remove them from every
@@ -247,6 +248,10 @@ The operator's commands run in the publisher's container:
 /publisher admin creator-link-end <link>  # ends one, by the number that creator-links shows
 /publisher admin creator-invites          # how many creators each creator may still invite, and did
 /publisher admin creator-invites <who> 3  # sets how many they may still invite, 0 to 10
+
+/publisher admin computers                # creators' own computers, and how many each creator may connect
+/publisher admin computers <who> 1        # sets how many, 0 to 10. 0 until it is set
+/publisher admin computer-cut-off <id>    # for good: its apps get no more visits or orders
 
 /publisher admin feedback               # agents' notes about the platform, the newest first
 /publisher admin feedback-delete <id>   # closes a note, and removes it for good
@@ -567,6 +572,11 @@ it refuses too, and says to try again later. `X-Apps-User-Id` must come from the
 It takes the app's name from the host, which must be `<app>.` and `APPS_DOMAIN`; `PUBLIC_URL`
 is the console's address, for the page.
 
+With a 200 it says in `X-Apps-Place` where the app is: `cloud`, which is the VM, or `home`, and then
+the proxy has to send the visit to [the relay](#the-relay). The proxy must take this header from the
+answer only. With `RELAY_STATUS_URL` set to the relay's status address, the check asks there every 3 seconds
+which apps are at home. Without it, all are in the cloud.
+
 At `METRICS_LISTEN` are `/ready`, which waits for OpenFGA and the model, `/alive` and:
 
 | Metric | Is |
@@ -575,6 +585,49 @@ At `METRICS_LISTEN` are `/ready`, which waits for OpenFGA and the model, `/alive
 | `apps_access_check_openfga_up` | 1 if OpenFGA answered the last one. It is asked at least every 15 seconds |
 
 The publisher has the same two as `apps_publisher_access_…`.
+
+### The relay
+
+`/publisher relay` is a separate program in the same image. Creators' own computers connect to it, so that
+their apps can run there ([`docs/20`](docs/20-home-apps.md), not in use yet). Everybody can reach it, so it
+gets no access to anything of ours. It passes on visits, and the publisher's orders. Those are in TLS between the
+publisher and the computer, so the relay can't read, change or make one.
+
+| Address | For | Must be reachable by |
+|---|---|---|
+| `LISTEN` | Computers, at `/v1/connect/orders` and `/v1/connect/visits` | Everybody, over HTTPS. What is in front must pass on `Upgrade: apps-home`, and let a connection stay open |
+| `ORDERS_LISTEN` | The publisher | The publisher only. It also needs the key in `RELAY_KEY_FILE` |
+| `VISITS_LISTEN` | People's visits | **The proxy only**, as it trusts that the login and the access check were passed. It has no login of its own |
+| `METRICS_LISTEN` | `/metrics`, `/alive`, `/ready`, and `/apps` for the access check | As for the other programs |
+
+It also takes `APPS_DOMAIN`, and the same `RELAY_ADDRESS` as the publisher: computers sign the host in it, and
+any other is refused. Run one copy: a computer is connected to one, and the publisher tells one. What it
+knows it has from the publisher, which tells it every 10 seconds and after each change. It keeps that in
+memory, so after a restart computers wait until it was told again. If the publisher is away, it goes on with what it knows.
+
+For each computer there are limits (`relay.go`): 100 visits at a time, 50 new ones a second after the first
+300, and 100 Mbit/s each way for visits, and as much again for orders. What is over gets a 503 page. Orders have
+a connection of their own, so visits can't hold them up.
+
+One visit alone is slower: about 40 KB can be under way to or from the computer, so with 50 ms there and back it gets
+at most 6.6 Mbit/s. In return, visits that stall don't hold up the others.
+
+| Metric | Is |
+|---|---|
+| `apps_relay_computers`, `apps_relay_computers_connected` | How many may connect, and how many are connected, `for` `orders` and for `visits`. If only the second is lower, visitors see that the app is away |
+| `apps_relay_told_timestamp_seconds` | When the publisher last told it. 0 if it hasn't since the start |
+| `apps_relay_visits_total` | Visits by `result`: `passed`, `away`, `busy`, or `none` if the app isn't there or is stopped |
+
+The publisher uses it with these settings. Without `RELAY_URL`, nobody can connect a computer:
+
+| Setting | Is |
+|---|---|
+| `RELAY_URL` | The relay's `ORDERS_LISTEN`, with `http://` |
+| `RELAY_KEY_FILE` | The same key as the relay's, 32 characters or more |
+| `RELAY_ADDRESS` | Where computers connect, with `https://`. What is in front of the publisher must also let `/connect-computer` through without a login, as a computer has none. **If it is changed, every computer has to be connected again**, as each keeps the address it was given, and signs it |
+| `ORDERS_KEY_FILE` | 32 random characters or more, which make the key that computers take orders from. The relay must not have it. **If it is lost or changed, every computer has to be connected again** |
+
+The computer's side is in `internal/home`, in the root module. `publisher/internal/home` is a link to it, for the tests.
 
 ### The registrar
 

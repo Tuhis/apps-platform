@@ -36,5 +36,6 @@
 <li>If something here gets in your agent’s way, it may send the operator a short note about it. It should tell you when it does. If you don’t want that, tell your agent.</li>
 </ul></section>
 </div>
+{{with .Computers}}{{template "computers-row" .}}{{end}}
 {{with .Invites}}{{template "invites-row" .}}{{end}}
 {{template "bottom" .}}{{end}}

@@ -68,6 +68,8 @@ running apps on hardware that one owns, with the same login, sharing and agents.
 | D16 | **How many computers a person may connect is a number that an operator sets for each person.** It is 0 until they are approved, and then 1 unless set otherwise. | OD2 |
 | D17 | **BuildKit's cache is kept on the computer, and all apps there share it**, as on any computer with Docker. It has a limit, and its owner can empty it. *Revised 2027-01-02: for some hours nothing was to be kept.* | The owner, 2027-01-02: it is the person's own machine. In the cloud nothing is kept ([R17](17-faster-builds.md#decisions)), and that stays. What it costs is under [Containment](#containment) |
 | D18 | **All that goes into a release is pinned in this repo, by version and digest, and Renovate raises it.** A release is made when something changed, and never on a schedule. *Revised 2027-01-02: it was to be made every week too.* | The owner, 2027-01-02. What a release has in it can be read in the repo, and a new Go is tested in a pull request like any change. In return, a fix in Go waits until that pull request is merged |
+| D19 | **The computer uses its code at the publisher, not at the relay**, and gets the publisher's key in the answer. *Added 2027-01-02, with HC2.* | Otherwise the relay could put its own key in the place of the publisher's, and give orders after all |
+| D20 | **The relay keeps nothing on disk.** The publisher tells it which computers and apps there are, every few seconds and after each change. *Added 2027-01-02, with HC2.* | Nobody who was cut off comes back through an old file. In return, computers can't connect after a restart of the relay while the publisher is away too |
 
 ## Considered and rejected
 
@@ -214,10 +216,21 @@ to = "192.0.2.10:631"
 2. The command checks the system, Docker, and that a probe can be built by the rootless builder
    and can't reach the home network. Then it asks for the limits.
 3. It makes the keys and connects. The console shows the computer, and the creator confirms.
-   Before that they are told what OD1 and OD4 say.
+   Before that they are told what OD1 and OD4 say. Both the computer and the console show a number
+   made from its key, so that they see it is the same one.
+
+An unconfirmed computer is forgotten after an hour. A key that was connected once is never
+taken again, so a computer that was cut off comes back only as a new one.
 
 The creator or an operator can cut a computer off. Its apps then can't be visited, and the relay
 refuses its key from then on.
+
+**The connection** (HC2, 2027-01-02) is HTTP/2, over connections that the computer opened, with the relay
+as the one who asks. There are two, one for orders and one for visits: what nobody takes fills a connection, so
+with a single one, a few stalled visits could hold up the publisher's orders. Each stream in it is used as a connection of its own: one with an order has
+TLS inside, for which the publisher and the computer each know the other's key. One with visits has plain
+HTTP/1.1, so WebSockets need nothing special. To get in, the computer signs a number that the relay made
+up, together with the address it meant to reach and which of the two connections it is.
 
 **Visits.** The access check already answers for each visit. It also says where the app is, and
 the proxy sends the visit to the VM or to the relay. If the computer is away, the visitor gets a page that

@@ -49,8 +49,9 @@ func (*Apps) template() string { return "apps" }
 // see instead of a list.
 type Connect struct {
 	Frame
-	Shared  *Shared     // or nothing
-	Invites *InvitesRow // or nothing
+	Shared    *Shared       // or nothing
+	Invites   *InvitesRow   // or nothing
+	Computers *ComputersRow // or nothing
 }
 
 func (*Connect) template() string { return "connect" }

@@ -58,7 +58,7 @@ func (w *ways) set(id string, by http.RoundTripper) {
 func (e *env) homes() *ways {
 	e.t.Helper()
 	w := &ways{by: map[string]http.RoundTripper{}}
-	e.cfg.Reach = func(id string) http.RoundTripper {
+	e.cfg.Reach = func(id, _ string) http.RoundTripper {
 		w.Lock()
 		defer w.Unlock()
 		return w.by[id]

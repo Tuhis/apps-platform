@@ -26,7 +26,7 @@ func serve(t *testing.T, c *access.Client) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := Server("", Handler(c, "apps.example.com", "https://console.example.com", slog.New(slog.DiscardHandler)))
+	s := Server("", Handler(c, nil, "apps.example.com", "https://console.example.com", slog.New(slog.DiscardHandler)))
 	go s.Serve(l)
 	t.Cleanup(func() { s.Close() })
 	return "http://" + l.Addr().String()
@@ -229,7 +229,7 @@ func TestAnErrorIsNeverAYes(t *testing.T) {
 		rw := httptest.NewRecorder()
 		r := httptest.NewRequest("GET", "http://todo.apps.example.com/", nil)
 		r.Header.Set("X-Apps-User-Id", "id-anna")
-		Handler(b, "apps.example.com", "https://console.example.com", slog.New(slog.DiscardHandler)).ServeHTTP(rw, r)
+		Handler(b, nil, "apps.example.com", "https://console.example.com", slog.New(slog.DiscardHandler)).ServeHTTP(rw, r)
 		if rw.Code != 403 || !strings.Contains(rw.Body.String(), "can't be checked") {
 			t.Error(b, rw.Code, rw.Body)
 		}

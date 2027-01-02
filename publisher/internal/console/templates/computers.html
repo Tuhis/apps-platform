@@ -1,0 +1,52 @@
+{{define "computers-row"}}<section class="section"><div class="card"><ul class="rows"><li><span>Your computers<small>{{.Text}}</small></span><a class="link" href="/computers" aria-label="See your computers">See</a></li></ul></div></section>{{end}}
+
+{{define "computers"}}{{template "top" .}}
+<div class="ask">
+<section class="say"><h1>Your computers.</h1><p>{{if .Computers}}Apps can run on them instead of here.{{else if .Room}}You can connect one of your own, and run your apps on it instead of here.{{else}}You have none connected. An operator can let you connect one.{{end}}</p></section>
+{{range .New}}<section class="section card"><h2>{{template "name" .Name}} wants to connect</h2>
+<p>Look at it before it can do anything.</p>
+<a class="button" href="/computers/{{.ID}}/confirm" aria-label="Look at it: {{.Name}}">Look at it</a></section>{{end}}
+{{if .Computers}}<section class="section"><div class="card"><ul class="rows">{{range .Computers}}<li><span>{{template "name" .Name}}<small>{{if .Here}}Connected{{else if .Seen.IsZero}}Hasn’t been here yet{{else}}Away. Last here {{template "time" .Seen}}{{end}}. {{if .Apps}}{{.Apps}} {{if eq .Apps 1}}app{{else}}apps{{end}}{{else}}No apps{{end}}</small></span><a class="link" href="/computers/{{.ID}}/cut-off" aria-label="Cut off {{.Name}}">Cut off</a></li>{{end}}</ul></div></section>{{end}}
+{{if .Room}}<form class="section" method="post" action="/computers/code"><button class="button{{if or .New .Computers}} quiet{{end}}">Connect a computer</button></form>
+<ul class="facts"><li>It needs Linux and Docker, and has to stay on. Nothing has to be opened in your router.</li></ul>{{end}}
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "computer-code"}}{{template "top" .}}
+<div class="ask">
+<section class="say"><h1>Run this on the computer.</h1><p>The command works once, for 10 minutes. It isn’t shown again.</p></section>
+<section class="card">{{template "copy" .Command}}
+<p>When it has run, the computer shows up under your computers, and you confirm it there.</p>
+<a class="button" href="/computers">Your computers</a></section>
+<ul class="facts"><li class="mind">Don’t send the command to anyone. Whoever runs it offers you their computer as yours.</li></ul>
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "computer-confirm"}}{{template "top" .}}
+<div class="ask">
+<section class="say below"><h1>Is this your computer?</h1><p>{{template "name" .Computer.Name}} wants to connect. The computer where you ran the command shows the number <b>{{.Computer.Number}}</b>. If it shows another one, this isn’t it.</p></section>
+{{if .Computer.System}}{{template "words" .Says}}{{end}}
+<div class="card">
+<h2>Before you connect it</h2>
+<ul class="facts">
+<li class="mind"><b>Less stands between your apps and that computer than here.</b> A flaw in its Linux could let an app out, to everything on that computer and in your home network.</li>
+<li class="mind"><b>It installs updates of the platform’s program by itself, with full rights.</b> GitHub signs them. Whoever gets into the platform’s account at GitHub could install something else. You can turn updates off on the computer.</li>
+<li>What your apps do on the internet comes from your home’s connection.</li>
+<li>When you share an app that runs there, its visitors don’t learn your home’s address.</li>
+</ul>
+<form method="post" action="/computers/{{.Computer.ID}}/confirm"><button class="button">Connect it</button></form>
+<form method="post" action="/computers/{{.Computer.ID}}/decline"><button class="button quiet">It isn’t mine</button></form>
+</div>
+<p class="cancel"><a class="link" href="/computers">Not now</a></p>
+</div>
+{{template "bottom" .}}{{end}}
+
+{{define "computer-cut-off"}}{{template "top" .}}
+<div class="ask">
+<section class="say"><h1>Cut off {{template "name" .Name}}?</h1><p>{{if .Apps}}Nobody can visit the {{if eq .Apps 1}}app{{else}}{{.Apps}} apps{{end}} on it any more, and your agent can’t change {{if eq .Apps 1}}it{{else}}them{{end}}.{{else}}No app runs on it.{{end}} It can’t be undone.</p></section>
+<form class="card" method="post" action="/computers/{{.ID}}/cut-off"><button class="button delete">Cut it off</button></form>
+<p class="cancel"><a class="link" href="/computers">Keep it</a></p>
+<ul class="facts"><li>What is on the computer stays there. Its apps run on until you remove them on the computer.</li>
+<li>You can connect it again, as a new computer without apps.</li></ul>
+</div>
+{{template "bottom" .}}{{end}}

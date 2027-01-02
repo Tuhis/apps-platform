@@ -317,6 +317,9 @@ func (p *Publisher) inviteRoutes(handle func(pattern string, f func(ctx context.
 	handle("GET /creator-links", p.adminCreatorLinks)
 	handle("GET /creator-invites", p.adminCreatorInvites)
 	handle("POST /creator-invites/{user}/{n}", p.adminSetInvites)
+	handle("GET /computers", p.adminComputers)
+	handle("POST /computers/{user}/{n}", p.adminSetComputers)
+	handle("POST /computer-cut-off/{computer}", p.adminCutOff)
 	handle("POST /creator-link-end/{link}", func(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
 		err := p.endCreatorLink(ctx, operator, r.PathValue("link"))
 		if err == nil {

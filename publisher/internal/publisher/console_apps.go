@@ -108,7 +108,11 @@ func (p *Publisher) connectPage(rw http.ResponseWriter, r *http.Request, u User)
 	if f.Viewer { // has nothing to connect
 		return p.appsPage(rw, r, u)
 	}
-	p.show(rw, http.StatusOK, &console.Connect{Frame: f})
+	row, err := p.computersRow(r.Context(), u)
+	if err != nil {
+		return err
+	}
+	p.show(rw, http.StatusOK, &console.Connect{Frame: f, Computers: row})
 	return nil
 }
 
