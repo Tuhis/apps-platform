@@ -40,7 +40,7 @@ change on the private side".
 | R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | ✅ done 2027-01-02, from [`docs/21`](docs/21-people-from-the-login.md) |
 | R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | ✅ done 2027-01-02, from [`docs/22`](docs/22-share-panel.md) |
 | R23 | [The first app](#r23--the-first-app) | 🔧 built 2027-01-02, from [`docs/23`](docs/23-first-app.md). Left: following each agent's steps by hand, and someone new |
-| R24 | [Joining without a one-time password](#r24--joining-without-a-one-time-password) | 🔧 `VF1` to `VF3` built 2027-01-02, behind a setting, from [`docs/24`](docs/24-joining-without-a-one-time-password.md). Left: the private side, then the checks in production, then `VF4` |
+| R24 | [Joining without a one-time password](#r24--joining-without-a-one-time-password) | 🔧 `VF1` and `VF2` done 2027-01-02, from [`docs/24`](docs/24-joining-without-a-one-time-password.md). In use since 2027-01-02. Left of `VF3`: someone new joins on their own phone without help. Then `VF4`, two weeks after that day without trouble |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items

@@ -230,6 +230,13 @@ in use (D6), a real phone, and browsers that are built into chat programs.
 | **VF3** | Asking for a passkey, after OD4 and OD5, and switching it all on | Browser test: after joining, a passkey is added and signs in, and so does the password. "Not now", cancelling, and a browser that can't have one all lead to the app. Nobody is asked twice. An address to go on to that isn't ours or the app's is ignored. In production: a test account goes the whole way, and the VM doesn't reach the new port. Then **someone who has never been here joins on their phone, from a link in a chat, without help**. README is updated, R3's D3 to D5 are revised, and so is R18's "Out of scope" |
 | **VF4** | The old way goes, two weeks after `VF3` without trouble | No page, order or setting for one-time passwords is left. On the private side the credential that makes accounts is taken away. Test: with everything that the registrar has, making, changing, disabling and deleting an account and setting a password are refused, for accounts that came through a link too. The notes about taking accounts out of the group are gone from the commands, the pages and README |
 
+*Checked in production, 2027-01-02, with a test account:* from an app's link to the app with a password chosen and a passkey
+added, and both signed in afterwards. Leaving at the password page and opening the link again went on. The same
+username and the same address were refused to another browser. The login reaches the registrar's new port. The VM's
+side and another program beside it were refused there, while the login got an answer. The proxy's logs had no address
+of these pages, and no log that was looked at had an email address or a code. The account and the app are deleted.
+**Not checked**: a real phone, and somebody who has never been here.
+
 ## Out of scope
 
 - **Getting back in after losing everything.** The login sends no email. The operator sets a new password, as today.
