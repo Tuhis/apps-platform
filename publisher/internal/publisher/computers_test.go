@@ -442,3 +442,27 @@ func TestTwoNewComputersOfOneName(t *testing.T) {
 		}
 	}
 }
+
+// Gone from the login, see gone.go.
+func TestADeletedPersonsComputerIsCutOff(t *testing.T) {
+	r := withRelay(setup(t))
+	r.allow(anna, "1")
+	r.allow(bob, "1")
+	attic, cellar := r.connects(anna, "attic"), r.connects(bob, "cellar")
+	r.place(anna, "recipes", attic.ID)
+	r.deployed(anna, "recipes")
+	r.exec(`INSERT INTO pauses (user_id, since, role, operator, why, gone, at_once) VALUES ('id-anna', 1, 'creator', false, 'gone', 1, true)`)
+	r.exec(`INSERT INTO login_people (user_id, name, full_name, email, checked, enabled, missing) VALUES ('id-anna', 'anna', '', '', false, true, 3)`)
+	if err := r.p.deletePerson(t.Context(), anna.id); err != nil {
+		t.Fatal(err)
+	}
+	if n := r.count(`SELECT count(*) FROM computers WHERE cut_off IS NULL`); n != 1 {
+		t.Error("there are ", n)
+	}
+	if got := r.now.Load().Connected(attic.ID); got {
+		t.Error("the relay still has it")
+	}
+	if !r.now.Load().Connected(cellar.ID) || r.count(`SELECT max_computers FROM users WHERE id = 'id-anna'`) != 0 {
+		t.Error("the other one is gone, or anna may still connect one")
+	}
+}

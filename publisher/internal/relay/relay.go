@@ -396,6 +396,9 @@ func (g *Relay) Close() {
 	}
 }
 
+// Connected says whether a computer is.
+func (g *Relay) Connected(id string) bool { return g.linkTo(id) != nil }
+
 func (g *Relay) linkTo(id string) *link {
 	g.mu.Lock()
 	defer g.mu.Unlock()

@@ -270,7 +270,7 @@ func (p *Publisher) deleteAllOf(ctx context.Context, id string) error {
 	if err := p.access.SetStanding(ctx, id, access.None, false); err != nil {
 		return err
 	}
-	return inTx(ctx, p.db, func(tx *sql.Tx) error {
+	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		if err := stillToDelete(ctx, tx, id); err != nil {
 			return err
 		}
@@ -305,7 +305,11 @@ func (p *Publisher) deleteAllOf(ctx context.Context, id string) error {
 			with = ", with their apps and the data"
 		}
 		return p.audit(ctx, tx, theLogin, "", personDeleted, id, fmt.Sprintf("%s is deleted%s. The login doesn't know them any more", name, with))
-	})
+	}); err != nil {
+		return err
+	}
+	p.tellRelayNow(ctx) // their computers are cut off
+	return nil
 }
 
 func (p *Publisher) deleteAppOfGone(ctx context.Context, id, app string) error {
