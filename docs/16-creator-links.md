@@ -72,7 +72,8 @@ the link itself. Ending one asks first. Making, ending and each joining reach th
 phone.
 
 **A person** sees the pages of R3, with other words: "*olga* invites you to make apps here". At
-the end they come to the page that says how to connect an agent, not to an app.
+the end they come to the page that says how to connect an agent, not to an app. *Since 2027-01-02* that
+is [the guide to their first app](23-first-app.md).
 
 **Joining** goes as [in R3](03-invite-links.md#joining), without the guest: a place is taken,
 the registrar makes the account, and then one transaction checks the link and the place again

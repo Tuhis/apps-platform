@@ -25,8 +25,8 @@ func init() {
 	add("join-creator", &console.Join{Frame: makes, From: "olga", New: "/join/-/1.abc/new"})
 	makes.User = "robin"
 	add("joining-creator", &console.Joining{Frame: makes, From: "olga", For: "-"})
-	add("joined-creator", &console.Joined{Frame: f("You can publish apps"), Open: "https://apps.example.com/connect"})
-	add("joined-new-creator", &console.JoinedNew{Frame: f("Your account"), Open: "https://apps.example.com/connect", Name: "robin", Password: "not-a-real-password-1234", Soon: true})
+	add("joined-creator", &console.Joined{Frame: f("You can publish apps"), Open: "https://apps.example.com/"})
+	add("joined-new-creator", &console.JoinedNew{Frame: f("Your account"), Open: "https://apps.example.com/", Name: "robin", Password: "not-a-real-password-1234", Soon: true})
 
 	awful := f(Awful)
 	awful.User = Awful

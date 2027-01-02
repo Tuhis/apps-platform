@@ -39,6 +39,7 @@ change on the private side".
 | R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` and `HC2` are built 2027-01-02, which nobody notices yet. Next: `HC3` |
 | R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` to `PL4` are built, and their checks in production are left |
 | R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | ✅ done 2027-01-02, from [`docs/22`](docs/22-share-panel.md) |
+| R23 | [The first app](#r23--the-first-app) | 🔧 built 2027-01-02, from [`docs/23`](docs/23-first-app.md). Left: following each agent's steps by hand, and someone new |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -47,13 +48,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R23 — Title
+## R24 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/23-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/24-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -562,3 +563,24 @@ link. It suggests guests of one's other apps. It replaces the page that this had
 **Acceptance**: [SP1](docs/22-share-panel.md#chunks).
 
 **Status**: ✅ done 2027-01-02. In use, and the owner has tried it in production.
+
+## R23 — The first app
+
+**Goal**: a new creator is led by the hand from the invitation to an app of their own that they
+have opened: choosing and connecting an agent, asking for the app, and seeing it go live.
+
+**Why**: today they get one page with the steps for three agents. Nothing says whether connecting
+worked, what to ask for, or what happens meanwhile.
+
+**Design**: [`docs/23-first-app.md`](docs/23-first-app.md). A guide on the first page with one step
+open at a time, which goes on by itself when it sees that the step is done. Ideas to copy, and
+agents are told that it is the person's first app.
+
+**Order**: Needs R4. The private side doesn't have to change.
+
+**Acceptance**: [FA1 to FA3](docs/23-first-app.md#chunks).
+
+**Status**: 🔧 `FA1` to `FA3` are built and their tests pass, 2027-01-02. A real agent made a first app
+from each of the three ideas, and shared none. Left: following the steps by hand up to a live app, with Claude Code,
+with Claude in the browser on a free account and with opencode, and someone who has never been
+here, with the guide alone.

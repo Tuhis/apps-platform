@@ -401,6 +401,12 @@ The Apps page also lists the apps of others that one can open
 ([docs/05](docs/05-shared-with-you.md)), by name and author. The database says which apps to ask
 about, and OpenFGA answers for each as it does for the access check.
 
+Creators who have never had a live app get a guide there instead
+([docs/23](docs/23-first-app.md)): choose an agent, connect it, ask for an app, open it. What is done is read
+from what happened (`internal/publisher/first.go`), such as the first request of theirs that `/mcp` accepted,
+which `users.agent_since` keeps. Operators see on People who has no agent yet. Until the first app is
+live, `list_apps` and `create_app` also tell the agent that it is one.
+
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one
 types a secret don't load it, and neither do refusals and those of an invite link, except
 `/joining`.
@@ -701,9 +707,11 @@ For people with an invitation. `.claude-plugin/marketplace.json` makes this repo
 a marketplace with one plugin, `plugin/`:
 
 ```bash
-claude plugin marketplace add Tuhis/apps-platform
-claude plugin install ioio-vibe@ioio-vibe
+claude plugin install ioio-vibe --marketplace Tuhis/apps-platform; claude mcp login plugin:ioio-vibe:ioio-vibe
 ```
+
+That needs Claude Code 2.1.292. The console shows the same line (`guide.html`), so change both. Keep it
+one line: pasted as two, the first command takes the second for its input.
 
 The same folder is a plugin for opencode 2, which doesn't read Claude Code's:
 

@@ -29,7 +29,7 @@ func text(s ...string) (all []console.Phrase) {
 }
 
 func who(name, role, apps string) console.OperatorWho {
-	return console.OperatorWho{Name: name, ID: "0b0b0b0b-0000-4000-8000-0000000000" + map[string]string{"alex": "0a", "sam": "0b", "robin": "0c", "mika": "0d", "toni": "0e"}[name], Role: role, Apps: apps, First: morning}
+	return console.OperatorWho{Name: name, ID: "0b0b0b0b-0000-4000-8000-0000000000" + map[string]string{"alex": "0a", "sam": "0b", "robin": "0c", "mika": "0d", "toni": "0e"}[name], Role: role, Apps: apps, First: morning, NoAgent: name == "mika"}
 }
 
 func facts(s ...string) (all []console.OperatorFact) {

@@ -56,6 +56,21 @@ has that image ready with SQLite compiled, and building with another takes minut
 Go here: upload the sources, and the server compiles them. A package that `go.mod`
 doesn't list yet only needs its `import`.
 
+## Someone's first app
+
+If the server says that it is the person's first app here, they may never have made one
+at all. Guide them:
+
+- Ask at most two short questions, and only about what the app does. Choose the template, the
+  name and the looks yourself. Don't ask about frameworks, Docker or versions.
+- Build the smallest thing that is fun to open, and publish it. The rest can come after.
+- Say in a sentence what you do before each longer step, and why if they have to allow
+  something. Leave out output and terms that they don't need.
+- If a deployment fails, say that it happens, fix it and try again. Don't hand them the error.
+- At the end, give them the address first. It may ask them to sign in, as the console did. Then say
+  that only they can open it, one thing to try, one thing that you could change, and that they can share
+  it when they like. Don't share it or make a link unasked.
+
 ## An app that already exists
 
 If it is published already and its source isn't here, get that with

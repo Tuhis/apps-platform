@@ -299,7 +299,8 @@ func whoIs(u person, now *access.Standing, paused map[string]*pausedPerson) cons
 		deletion = one.deletion()
 	}
 	return console.OperatorWho{Paused: one.since, Gone: one.why == whyGone, Deletion: deletion, Held: one.held, AtOnce: one.atOnce, Unsure: one.unsure, Name: u.name, ID: u.id, Role: roleTexts[now.Roles[u.id]], Operator: now.Operators[u.id], First: u.firstSeen,
-		Apps: capital(counted(u.apps, "app", "apps")) + ".", Invites: u.invites, InvitedBy: u.invitedBy}
+		Apps: capital(counted(u.apps, "app", "apps")) + ".", Invites: u.invites, InvitedBy: u.invitedBy,
+		NoAgent: u.noAgent && now.Roles[u.id] == access.Creator}
 }
 
 func (p *Publisher) operatorPeople(rw http.ResponseWriter, r *http.Request, u User) error {

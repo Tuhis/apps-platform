@@ -211,7 +211,7 @@ func (p *Publisher) addTools(s *mcp.Server) {
 				return "", err
 			}
 			if len(all) == 0 {
-				return "No apps yet. create_app makes one.", nil
+				return "No apps yet. create_app makes one." + p.firstApp(ctx, u), nil
 			}
 			var b strings.Builder
 			for _, a := range all {
@@ -243,7 +243,7 @@ func (p *Publisher) addTools(s *mcp.Server) {
 				}
 				b.WriteString(a.Use.lines())
 			}
-			return b.String() + together.String(), nil
+			return b.String() + together.String() + p.firstApp(ctx, u), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "create_app", Annotations: adds,
@@ -252,7 +252,7 @@ func (p *Publisher) addTools(s *mcp.Server) {
 			if err := p.CreateApp(ctx, u, in.Name); err != nil {
 				return "", err
 			}
-			return fmt.Sprintf("Created %s. Its address will be %s. Next, upload the source: prepare_upload, or put_files if you have no shell with network access.%s", in.Name, p.appURL(in.Name), p.openTo(ctx, u, in.Name)), nil
+			return fmt.Sprintf("Created %s. Its address will be %s. Next, upload the source: prepare_upload, or put_files if you have no shell with network access.%s", in.Name, p.appURL(in.Name), p.openTo(ctx, u, in.Name)) + p.firstApp(ctx, u), nil
 		})
 
 	add(p, s, &mcp.Tool{Name: "prepare_upload", Annotations: adds,

@@ -70,8 +70,8 @@ func (p *Publisher) refused(rw http.ResponseWriter, r *http.Request, u User, sta
 
 // following is what a page that shows these apps puts into its Frame, so that the
 // script loads it again when it would look different. address is the one of
-// state that answers for the same apps. shared is only on the list.
-func (p *Publisher) following(ctx context.Context, address string, apps []Status, shared *sharedApps) (console.Follow, error) {
+// state that answers for the same apps. shared and first are only on the list.
+func (p *Publisher) following(ctx context.Context, address string, apps []Status, shared *sharedApps, first *firstSteps) (console.Follow, error) {
 	f := console.Follow{Address: address}
 	h := sha256.New()
 	// Nothing that changes all the time, such as what an app uses.
@@ -91,6 +91,8 @@ func (p *Publisher) following(ctx context.Context, address string, apps []Status
 		f.Busy = f.Busy || s.shown().Kind == "building"
 	}
 	shared.differs(h)
+	first.differs(h)
+	f.Busy = f.Busy || first.waits()
 	f.State = hex.EncodeToString(h.Sum(nil))[:16]
 	return f, nil
 }
@@ -121,7 +123,13 @@ func (p *Publisher) state(rw http.ResponseWriter, r *http.Request, u User) error
 	if app != "" {
 		apps = slices.DeleteFunc(apps, func(s Status) bool { return s.Name != app })
 	}
-	f, err := p.following(r.Context(), r.URL.Path, apps, shared)
+	var first *firstSteps
+	if app == "" {
+		if first, err = p.firstSteps(r.Context(), u, apps); err != nil {
+			return err
+		}
+	}
+	f, err := p.following(r.Context(), r.URL.Path, apps, shared, first)
 	if err != nil {
 		return err
 	}

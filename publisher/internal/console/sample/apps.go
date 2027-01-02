@@ -91,7 +91,28 @@ func init() {
 		Unknown:  console.Words{From: "The app server says", Text: Awful}, Old: []console.OldUse{{Name: Awful, Text: "Memory 121 of 512 MB", Age: "2 hours ago"}}})
 
 	add("connect", &console.Connect{Frame: frame("Your agent", "agent")})
-	add("connect-first-visit", &console.Connect{Frame: list})
+	add("connect-no-apps", &console.Connect{Frame: list})
+	first := frame("Your first app", "apps")
+	guide := func(name string, g console.Guide) {
+		g.Frame, g.Address = first, "https://apps.example.com"
+		if g.Idea.Key == "" {
+			g.Idea = console.IdeaOf("")
+		}
+		add("guide-"+name, &g)
+	}
+	guide("choose", console.Guide{Step: console.StepChoose})
+	for _, a := range console.Agents {
+		guide("connect-"+a.Key, console.Guide{Step: console.StepConnect, Agent: console.AgentOf(a.Key)})
+		guide("ask-"+a.Key, console.Guide{Step: console.StepAsk, Agent: console.AgentOf(a.Key)})
+	}
+	guide("ask", console.Guide{Step: console.StepAsk, Idea: console.IdeaOf("own")})
+	born := func(kind, text string) *console.Tile { t := tile("film-night", kind, text); return &t }
+	guide("named", console.Guide{Step: console.StepOpen, App: born("unknown", "Nothing published yet")})
+	guide("building", console.Guide{Step: console.StepOpen, Agent: console.AgentOf("claude-code"), App: born("building", "Building version 1")})
+	guide("failed", console.Guide{Step: console.StepOpen, Failed: true, App: born("stopped", "No version has worked yet")})
+	guide("live", console.Guide{Step: console.StepOpen, Live: true, App: born("live", "Running")})
+	guide("shared", console.Guide{Step: console.StepChoose, Shared: some, Invites: &console.InvitesRow{Title: "Invite a friend", Text: "You can invite 2 more", Do: "Invite"}})
+	guide("awful", console.Guide{Step: console.StepOpen, Live: true, App: &console.Tile{Name: Awful, Link: "/apps/x", Open: "https://x.apps.example.com", State: console.State{Kind: "live", Text: "Running"}}})
 	invite := &console.InvitesRow{Title: "Invite a friend", Text: "You can invite 2 more", Do: "Invite"}
 	add("apps-invites", &console.Apps{Frame: list, Say: say("All four apps are running."), Tiles: running, More: true, Shared: some, Invites: invite, Together: together("", "")})
 	add("apps-invites-used", &console.Apps{Frame: list, Say: say("Both apps are running."), Tiles: running[:2], More: true, Invites: &console.InvitesRow{Title: "Your invites", Text: "None left. 2 friends joined", Do: "See"}})

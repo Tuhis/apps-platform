@@ -1,0 +1,76 @@
+{{/* How each agent is connected. The guide and Your agent both have these. */}}
+{{define "steps-claude-code"}}<p>Paste this into a terminal. It adds the plugin, and opens your browser to sign in.</p>
+{{template "copy" "claude plugin install ioio-vibe --marketplace Tuhis/apps-platform; claude mcp login plugin:ioio-vibe:ioio-vibe"}}{{end}}
+
+{{define "steps-claude"}}<li><p>Open <a href="https://claude.ai/customize/plugins" target="_blank" rel="noreferrer">Plugins in Claude</a>. In the app, it is in the sidebar or under <b>Customize</b>.</p></li>
+<li>Choose <b>Add</b>, then <b>Add marketplace</b>, and enter this:{{template "copy" "Tuhis/apps-platform"}}</li>
+<li>Add <code>ioio-vibe</code> from the list.</li>
+<li>On its page, find <code>ioio-vibe</code> under <b>Connectors</b>, connect it and sign in.</li>{{end}}
+
+{{define "steps-opencode"}}<li>Paste this into a terminal:{{template "copy" "opencode plugin add 'github:Tuhis/apps-platform#main::path:plugin'"}}</li>
+<li>Start <code>opencode</code> and type <code>/mcps</code>.</li>
+<li>Choose <code>ioio-vibe</code> and sign in.</li>{{end}}
+
+{{define "help-claude-code"}}<li><b>On Windows:</b> use PowerShell.</li>
+<li><b>“command not found”:</b> Claude Code isn’t on this computer yet. <a href="https://code.claude.com/docs/en/setup" target="_blank" rel="noreferrer">Install it</a>, or choose another agent.</li>
+<li><b>“unknown option” or “unknown command”:</b> it is an old version. Run <code>claude update</code>, then try again.</li>
+<li><b>The browser didn’t open:</b> start <code>claude</code>, type <code>/mcp</code>, choose <code>ioio-vibe</code> and sign in there.</li>{{end}}
+
+{{define "help-claude"}}<li><b>There is no “Add marketplace”:</b> in a work account, its owner decides that. Use a personal one.</li>{{end}}
+
+{{define "help-opencode"}}<li><b>There is no <code>/mcps</code>:</b> this needs opencode 2. Check with <code>opencode --version</code>.</li>{{end}}
+
+{{define "guide-wait"}}<div class="waiting"><p><b>{{.}}</b> This page goes on by itself.<noscript> Load it again to see whether it is time.</noscript></p></div>{{end}}
+
+{{define "guide-num"}}<span class="num" aria-hidden="true">{{.}}</span>{{end}}
+{{define "guide-tick"}}<span class="num"><svg viewBox="0 0 24 24" role="img" aria-label="Done"><path d="m5 12.5 5 5 9-11"/></svg></span>{{end}}
+
+{{define "guide"}}{{template "top" .}}
+{{if .Live}}<section class="say"><h1>Your first app is live.</h1><p>Only you can open it so far.</p></section>
+{{else}}<section class="say"><h1>Let’s make your first app.</h1><p>Four steps, and your agent does most of the work.</p></section>{{end}}
+{{with .Shared}}{{template "shared-with-you" .}}{{end}}
+<ol class="guide{{if .Shared}} section{{end}}">
+{{if eq .Step 1}}<li class="card now" id="now" aria-current="step"><h2>{{template "guide-num" 1}}Choose your agent</h2>
+<p>An AI agent makes your app. Which one do you use?</p>
+<ul class="agents">{{range .Agents}}<li><a class="way" href="/?agent={{.Key}}#now"><b>{{.Name}}</b><span>{{.About}}</span></a></li>{{end}}</ul></li>
+{{else}}<li class="done"><h2>{{template "guide-tick"}}<span>Choose your agent{{with .Agent}}{{if eq .Key "new"}}<small>Claude, in your browser</small>{{else}}<small>{{.Name}}</small>{{end}}{{end}}</span></h2>{{if eq .Step 2}}<a class="link" href="/" aria-label="Change your agent">Change</a>{{end}}</li>{{end}}
+{{if eq .Step 2}}<li class="card now" id="now" aria-current="step"><h2>{{template "guide-num" 2}}Connect it</h2>
+{{if .Agent.Command}}<p class="small-screen">You need a computer for this. Open <b>{{.Address}}</b> there, and go on.</p>{{end}}
+{{if eq .Agent.Steps "claude-code"}}{{template "steps-claude-code"}}
+{{else if eq .Agent.Steps "opencode"}}<ol class="steps">{{template "steps-opencode"}}</ol>
+{{else}}<ol class="steps">{{if eq .Agent.Key "new"}}<li><p>Make an account at <a href="https://claude.ai" target="_blank" rel="noreferrer">claude.ai</a>.</p></li>{{end}}{{template "steps-claude"}}</ol>{{end}}
+<p>Sign in there as <b>{{template "name" .User}}</b>, as you did here. You may be asked to give your agent access.</p>
+{{template "guide-wait" "Waiting for your agent."}}
+<details class="stuck"><summary>It doesn’t work</summary><ul class="facts">{{if eq .Agent.Steps "claude-code"}}{{template "help-claude-code"}}{{else if eq .Agent.Steps "opencode"}}{{template "help-opencode"}}{{else}}{{template "help-claude"}}{{end}}
+<li><b>It says that you can’t publish, or have no access:</b> you signed in as someone else. Sign out there, and in again as {{template "name" .User}}.</li>
+<li><b>Something else:</b> ask whoever invited you.</li></ul></details></li>
+{{else if gt .Step 2}}<li class="done"><h2>{{template "guide-tick"}}<span>Connect it<small>Your agent is connected</small></span></h2></li>
+{{else}}<li class="later"><h2>{{template "guide-num" 2}}Connect it</h2></li>{{end}}
+{{if eq .Step 3}}<li class="card now" id="now" aria-current="step"><h2>{{template "guide-num" 3}}Ask for an app</h2>
+<p>Choose something small to begin with. You can change everything later.</p>
+<ul class="ideas">{{range .Ideas}}<li><a class="way" href="{{$.With .Key}}"{{if eq .Key $.Idea.Key}} aria-current="true"{{end}}>{{.Name}}</a></li>{{end}}</ul>
+{{if and .Agent .Agent.Command}}<ol class="steps"><li>Start your agent in a new folder:{{if eq .Agent.Command "claude"}}{{template "copy" "mkdir first-app; cd first-app; claude"}}{{else}}{{template "copy" "mkdir first-app; cd first-app; opencode"}}{{end}}</li>
+<li>Paste this to it:{{template "copy" .Prompt}}</li></ol>
+{{else if .Agent}}<ol class="steps"><li><p>Open <a href="https://claude.ai/new" target="_blank" rel="noreferrer">a new chat</a> in Claude.</p></li><li>Paste this to it:{{template "copy" .Prompt}}</li></ol>
+{{else}}<p>Paste this to your agent:</p>{{template "copy" .Prompt}}{{end}}
+<p>It may ask you a question or two, and whether it may do something.</p>
+{{template "guide-wait" "Waiting for your app."}}</li>
+{{else if gt .Step 3}}<li class="done"><h2>{{template "guide-tick"}}<span>Ask for an app</span></h2></li>
+{{else}}<li class="later"><h2>{{template "guide-num" 3}}Ask for an app</h2></li>{{end}}
+{{if eq .Step 4}}<li class="card now" id="now" aria-current="step"><h2>{{template "guide-num" 4}}Open it</h2>
+<div class="born">{{template "icon" .App.Name}}<div><b>{{template "name" .App.Name}}</b>{{template "state" .App.State}}</div></div>
+{{if .Live}}<div class="choices"><a class="button" href="{{.App.Open}}"><span>Open {{template "name" .App.Name}}</span></a><a class="button quiet" href="{{.App.Link}}/sharing">Choose who else can</a></div>
+<p>Want something different? Tell your agent, for example: “Make the buttons bigger.”</p>
+<p><a href="{{.App.Link}}">The app’s page</a> has its versions and what it uses. Ask your agent for more apps whenever you like.</p>
+{{else if .Failed}}<p>That didn’t work yet, which is nothing unusual. Your agent can see why. If it isn’t at it already, paste this to it:</p>{{template "copy" "My app didn’t start. Look at why, fix it and publish it again."}}
+{{template "guide-wait" "Waiting for the next version."}}
+{{else}}<p>It usually takes a minute or two. If something goes wrong, your agent sees why and can try again.</p>{{template "guide-wait" "Waiting for it to start."}}{{end}}</li>
+{{else}}<li class="later"><h2>{{template "guide-num" 4}}Open it</h2></li>{{end}}
+</ol>
+<ul class="facts section">
+<li>Only you can open a new app, until you share it.</li>
+<li>The operator can read what your apps store and print.</li>
+<li class="mind"><b>There are no backups.</b> Don’t keep the only copy of something in an app.</li>
+</ul>
+{{with .Invites}}{{template "invites-row" .}}{{end}}
+{{template "bottom" .}}{{end}}

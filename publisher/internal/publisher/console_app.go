@@ -20,7 +20,7 @@ func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, vie
 	}
 	if d.Panel != nil { // which isn't loaded again under one's hands
 		f.Title = "Who can open " + d.Name
-	} else if f.Follow, err = p.following(r.Context(), "/apps/"+url.PathEscape(d.Name)+"/state", []Status{d.Status}, nil); err != nil {
+	} else if f.Follow, err = p.following(r.Context(), "/apps/"+url.PathEscape(d.Name)+"/state", []Status{d.Status}, nil, nil); err != nil {
 		return err
 	}
 	lastDay, err := p.hitsSince(r.Context(), d.Name, time.Now().Add(-24*time.Hour).Unix())

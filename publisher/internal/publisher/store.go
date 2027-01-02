@@ -519,6 +519,12 @@ BEGIN
 END $$;
 CREATE TRIGGER max_computers_end AFTER INSERT ON audit FOR EACH ROW
 	WHEN (NEW.event = 'role.changed' AND split_part(NEW.detail, ' ', 2) <> 'creator') EXECUTE FUNCTION max_computers_end();
+`, `
+-- When an agent of theirs first got in (docs/23, D5). NULL if none has. Whoever
+-- made an app had one.
+ALTER TABLE users ADD COLUMN agent_since bigint;
+UPDATE users SET agent_since = made.at FROM (SELECT user_id, min(time) AS at FROM audit WHERE event = 'app.created' GROUP BY user_id) AS made
+	WHERE id = user_id AND removed IS NULL;
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

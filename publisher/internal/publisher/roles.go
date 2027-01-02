@@ -341,11 +341,12 @@ type person struct {
 	firstSeen time.Time // zero if only the login told of them
 	apps      int
 	invites   int    // how many people they may still invite
+	noAgent   bool   // none of theirs has ever got in
 	invitedBy string // whose link made them a creator, or nobody's
 }
 
 func (p *Publisher) people(ctx context.Context) ([]person, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, users.name, full_name, first_seen, count(apps.name) FILTER (WHERE deleted IS NULL), invites,
+	rows, err := p.db.QueryContext(ctx, `SELECT id, users.name, full_name, first_seen, count(apps.name) FILTER (WHERE deleted IS NULL), invites, agent_since IS NULL,
 			coalesce((SELECT m.name FROM creator_joins j JOIN creator_links l ON l.id = j.link JOIN users m ON m.id = maker
 				WHERE user_id = users.id AND state IN ('recorded', 'done') ORDER BY j.id DESC LIMIT 1), '')
 		FROM users LEFT JOIN apps ON owner = id WHERE users.removed IS NULL GROUP BY id ORDER BY users.name, id`)
@@ -357,7 +358,7 @@ func (p *Publisher) people(ctx context.Context) ([]person, error) {
 	for rows.Next() {
 		var u person
 		var seen int64
-		if err := rows.Scan(&u.id, &u.name, &u.full, &seen, &u.apps, &u.invites, &u.invitedBy); err != nil {
+		if err := rows.Scan(&u.id, &u.name, &u.full, &seen, &u.apps, &u.invites, &u.noAgent, &u.invitedBy); err != nil {
 			return nil, err
 		}
 		u.firstSeen = time.Unix(seen, 0).UTC()

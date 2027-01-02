@@ -46,7 +46,7 @@ func (e *env) becomes(who as, link string) {
 	if status, text := e.joining(who, "GET", link); status != 200 || !strings.Contains(plainText(text), "Join as "+who.name) {
 		e.t.Fatal(status, text)
 	}
-	if status, text := e.joining(who, "POST", link); status != 200 || !strings.Contains(text, "You can publish apps") || !strings.Contains(text, `href="https://console.example.com/connect"`) {
+	if status, text := e.joining(who, "POST", link); status != 200 || !strings.Contains(text, "You can publish apps") || !strings.Contains(text, `href="https://console.example.com/"`) {
 		e.t.Fatal(status, text)
 	}
 	if e.roles()[who.id] != access.Creator {

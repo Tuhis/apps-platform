@@ -23,13 +23,17 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 	if err != nil {
 		return err
 	}
+	first, err := p.firstSteps(r.Context(), u, apps)
+	if err != nil {
+		return err
+	}
 	var panel *console.SharePanel
 	if app := r.URL.Query().Get("share"); app != "" && !f.Viewer {
 		if panel, err = p.sharePanel(rw, r, u, app, nil, true); err != nil {
 			return err
 		}
 		f.Title = "Who can open " + app // and it isn't loaded again under one's hands
-	} else if f.Follow, err = p.following(r.Context(), "/state", apps, shared); err != nil {
+	} else if f.Follow, err = p.following(r.Context(), "/state", apps, shared, first); err != nil {
 		return err
 	}
 	var invites *console.InvitesRow
@@ -38,11 +42,17 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 			return err
 		}
 	}
+	if first != nil && panel == nil {
+		f.Title = "Your first app"
+		pg := p.guide(f, first, r.URL.Query())
+		pg.Shared, pg.Invites = p.section(shared, false), invites
+		p.awayToo(pg.Shared, shared)
+		p.show(rw, http.StatusOK, pg)
+		return nil
+	}
 	if len(apps) == 0 && !f.Viewer {
 		pg := &console.Connect{Frame: f, Shared: p.section(shared, false), Invites: invites}
-		if pg.Shared != nil && shared.away {
-			pg.Shared.Note = "The app server doesn’t answer right now. " + appsAwayToo
-		}
+		p.awayToo(pg.Shared, shared)
 		p.show(rw, http.StatusOK, pg)
 		return nil
 	}

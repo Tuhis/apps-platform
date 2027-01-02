@@ -3,25 +3,14 @@
 {{with .Shared}}{{template "shared-with-you" .}}{{end}}
 <div class="cards{{if .Shared}} section{{end}}">
 <section class="card three"><h2>Claude Code</h2>
-<ol class="steps">
-<li>Run these once in a terminal:{{template "copy" "claude plugin marketplace add Tuhis/apps-platform\nclaude plugin install ioio-vibe@ioio-vibe"}}</li>
-<li>Start <code>claude</code> and type <code>/mcp</code>.</li>
-<li>Choose <code>ioio-vibe</code> and sign in.</li>
-</ol></section>
-<section class="card three"><h2>Claude Desktop or claude.ai</h2>
-<ol class="steps">
-<li>Open <b>Customize</b>, then <b>Plugins</b>, and choose <b>Add marketplace</b>.</li>
-<li>Enter <code>Tuhis/apps-platform</code>.</li>
-<li>Install <code>ioio-vibe</code> from the list.</li>
-<li>Connect the plugin’s <code>ioio-vibe</code> connector and sign in.</li>
-</ol></section>
+{{template "steps-claude-code"}}
+<details class="stuck"><summary>It doesn’t work</summary><ul class="facts">{{template "help-claude-code"}}</ul></details></section>
+<section class="card three"><h2>Claude, the app or claude.ai</h2>
+<ol class="steps">{{template "steps-claude"}}</ol>
+<details class="stuck"><summary>It doesn’t work</summary><ul class="facts">{{template "help-claude"}}</ul></details></section>
 <section class="card three"><h2>opencode</h2>
-<ol class="steps">
-<li>You need opencode 2. Check with <code>opencode --version</code>.</li>
-<li>Run this once in a terminal:{{template "copy" "opencode plugin add 'github:Tuhis/apps-platform#main::path:plugin'"}}</li>
-<li>Start <code>opencode</code> and type <code>/mcps</code>.</li>
-<li>Choose <code>ioio-vibe</code> and sign in.</li>
-</ol></section>
+<ol class="steps">{{template "steps-opencode"}}</ol>
+<details class="stuck"><summary>It doesn’t work</summary><ul class="facts">{{template "help-opencode"}}</ul></details></section>
 <section class="card three"><h2>Then ask for an app</h2>
 <p class="example">“Make a page where we can vote on Friday’s film, and publish it.”</p>
 <p>The first time you sign in, you may be asked to give your agent access.</p></section>
