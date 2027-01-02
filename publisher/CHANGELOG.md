@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.9.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.8.0...publisher/v1.9.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** whoever is gone from the login is deleted here after a week ([#148](https://github.com/Tuhis/apps-platform/issues/148)) ([3c25c4a](https://github.com/Tuhis/apps-platform/commit/3c25c4a722d518926671b1946e7e83b85349bb98))
+
 ## [1.8.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.7.0...publisher/v1.8.0) (2027-01-02)
 
 
