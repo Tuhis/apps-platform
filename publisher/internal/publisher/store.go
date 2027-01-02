@@ -531,6 +531,13 @@ UPDATE users SET agent_since = made.at FROM (SELECT user_id, min(time) AS at FRO
 ALTER TABLE users ADD COLUMN default_computer text COLLATE "C" REFERENCES computers(id);
 -- What a computer last said about itself: see claims in places.go. Its claims.
 ALTER TABLE computers ADD COLUMN said jsonb;
+`, `
+-- The login made the account, as the registrar vouched for its owner (docs/24). So
+-- it isn't in the registrar's reach, and nobody knows a password for it.
+ALTER TABLE joins ADD COLUMN vouched boolean NOT NULL DEFAULT false;
+ALTER TABLE creator_joins ADD COLUMN vouched boolean NOT NULL DEFAULT false;
+-- When someone said whether they want a passkey, or had one. NULL: ask them.
+ALTER TABLE users ADD COLUMN passkey_asked bigint;
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

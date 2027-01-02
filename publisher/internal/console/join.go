@@ -42,6 +42,8 @@ type Join struct {
 	Frame
 	App, From string // the author's name
 	New       string // where one makes an account, or empty if none can be made
+	GoOn      string // where one goes on who began to make one called Name, or empty
+	Name      string
 }
 
 func (*Join) template() string { return "join" }
@@ -86,6 +88,81 @@ type JoinedNew struct {
 
 func (*JoinedNew) template() string { return "joined-new" }
 func (*JoinedNew) Scripts() bool    { return false }
+
+// JoinPerson is where someone new says who they are
+// (docs/24-joining-without-a-one-time-password.md).
+type JoinPerson struct {
+	Frame
+	App, To                      string
+	Form                         string // as in JoinNew
+	First, Last, Email, Username JoinField
+	GoOn                         string // where one goes on with this username, if one began with it
+}
+
+func (*JoinPerson) template() string { return "join-person" }
+func (*JoinPerson) Scripts() bool    { return false }
+
+// JoinField is what someone typed, and why it can't be that.
+type JoinField struct {
+	Value, Wrong string
+
+	// What is the same each time.
+	Name, Label, Help, Type, Complete string
+	Longest                           int
+	Plain                             bool // no capitals and no corrections
+	Focus                             bool
+}
+
+// Fields are in the order of the page. The first one that is wrong has the focus.
+func (p *JoinPerson) Fields() []JoinField {
+	fix := func(f JoinField, name, label, help, kind, complete string, longest int, plain bool) JoinField {
+		return JoinField{f.Value, f.Wrong, name, label, help, kind, complete, longest, plain, false}
+	}
+	all := []JoinField{
+		fix(p.First, "first", "First name", "", "text", "given-name", 100, false),
+		fix(p.Last, "last", "Last name", "", "text", "family-name", 100, false),
+		fix(p.Email, "email", "Email address", "", "email", "email", 254, true),
+		fix(p.Username, "username", "Username", "You sign in with it, and it can’t be changed later.", "text", "username", 100, true),
+	}
+	at := 0
+	for i, f := range all {
+		if f.Wrong != "" {
+			at = i
+			break
+		}
+	}
+	all[at].Focus = true
+	return all
+}
+
+// JoinOn leads to the login, where they choose a password.
+type JoinOn struct {
+	Frame
+	To string
+}
+
+func (*JoinOn) template() string { return "join-on" }
+func (*JoinOn) Scripts() bool    { return false }
+
+// JoinOther is for a browser in which the login knew somebody else than who began
+// to make the account Name. That is the Frame's User.
+type JoinOther struct {
+	Frame
+	App, From string
+	For       string // as in Joining
+	Name      string
+}
+
+func (*JoinOther) template() string { return "join-other" }
+
+// FirstPasskey asks for one after joining. The script shows the question only if
+// the browser can have one, and otherwise leads on.
+type FirstPasskey struct {
+	Frame
+	App, Open string
+}
+
+func (*FirstPasskey) template() string { return "first-passkey" }
 
 // JoinFailed says why someone can't join. Its Title is the heading.
 type JoinFailed struct {

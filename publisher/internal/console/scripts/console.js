@@ -340,3 +340,20 @@ if (close) {
     close.click();
   }, true);
 }
+
+// 8. Asking for a passkey after joining. Without the script, or if the browser can
+// have none on this device, the page leads on.
+const question = document.querySelector('[data-passkey=yes]');
+if (question) {
+  const without = document.querySelector('[data-passkey=no]');
+  let can = false;
+  try {
+    can = await PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable();
+  } catch { /* an old browser, or one within a chat */ }
+  if (can) {
+    without.hidden = true;
+    question.hidden = false;
+  } else {
+    location.replace(without.querySelector('a').href);
+  }
+}

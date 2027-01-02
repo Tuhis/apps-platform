@@ -9,6 +9,7 @@ type Apps struct {
 	More     bool        // one may create another
 	Shared   *Shared     // or nothing
 	Invites  *InvitesRow // or nothing
+	Passkey  bool        // ask whether they want one
 	Facts    []string    // at the end
 	Together []SharedBar // or
 	Unknown  Words       // why there is none, and

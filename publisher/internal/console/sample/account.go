@@ -19,6 +19,10 @@ func init() {
 	add("account-passkey-done", &console.AccountDone{Frame: f, What: "passkey", Done: true})
 	add("account-password-done", &console.AccountDone{Frame: f, What: "password", Done: true})
 	add("account-cancelled", &console.AccountDone{Frame: f, What: "passkey", Cancelled: true})
+	const again = "/joining/passkey/add"
+	add("account-first-passkey-done", &console.AccountDone{Frame: f, What: "passkey", Done: true, Lists: true, App: "plant-diary", Next: "https://plant-diary.apps.example.com", Again: again})
+	add("account-first-passkey-cancelled", &console.AccountDone{Frame: f, What: "passkey", Cancelled: true, Next: "https://apps.example.com/", Again: again})
+	add("awful-account-first-passkey", &console.AccountDone{Frame: awful, What: "passkey", App: Awful, Next: "https://apps.example.com/", Again: again})
 	add("account-failed", &console.AccountDone{Frame: f, What: "password"})
 	add("account-removal-done", &console.AccountDone{Frame: f, What: "removal", Done: true, Lists: true})
 	add("account-removal-failed", &console.AccountDone{Frame: f, What: "removal", Lists: true})

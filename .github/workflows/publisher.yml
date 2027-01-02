@@ -191,7 +191,7 @@ jobs:
       - run: go test -c -o /dev/null ./internal/publisher
       - name: Wait for the servers
         run: docker compose -f compose.test.yaml --profile proxy up -d --wait || { cat "$RUNNER_TEMP/compose.log"; exit 1; }
-      - run: go test -count=1 -run '^TestTheLoginInABrowser$' -v ./internal/publisher
+      - run: go test -count=1 -run '^(TestTheLoginInABrowser|TestJoiningInABrowser)$' -v ./internal/publisher
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: ${{ !cancelled() }}
         with:

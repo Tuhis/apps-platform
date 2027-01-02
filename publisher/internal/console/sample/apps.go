@@ -52,6 +52,7 @@ func init() {
 	say := func(text string) console.Say { return console.Say{Text: []console.Phrase{{Text: text}}} }
 
 	add("apps", &console.Apps{Frame: list, Say: say("All four apps are running."), Tiles: running, More: true, Together: together("high", "close to the limit")})
+	add("apps-passkey", &console.Apps{Frame: list, Say: say("All four apps are running."), Tiles: running, More: true, Passkey: true, Invites: &console.InvitesRow{Title: "Invite a friend", Text: "You can invite 2", Do: "Invite"}})
 	add("apps-stopped", &console.Apps{Frame: list, More: true,
 		Say: console.Say{Level: "bad", Text: []console.Phrase{named("trip-split", " crashed too often, so it was stopped."), {Text: "The other three are running."}},
 			Help: []string{"Ask your agent to read its log and fix the cause. If the cause was elsewhere, such as a service that was down, it only has to be started again."}},

@@ -10,10 +10,14 @@ const names = execFileSync('go', ['run', './gallery', '-names'], { cwd: '..', en
 const sizes = { phone: { width: 390, height: 844 }, narrow: { width: 320, height: 640 }, computer: { width: 1280, height: 900 } };
 const sideways = (page) => page.evaluate(() => document.documentElement.scrollWidth - innerWidth);
 
+// Without this, the page that asks for a passkey would lead on.
+const canHavePasskeys = () => { (window.PublicKeyCredential ??= class {}).isUserVerifyingPlatformAuthenticatorAvailable = async () => true; };
+
 for (const name of names) {
   for (const javaScriptEnabled of [true, false]) {
     test(`${name}, ${javaScriptEnabled ? 'with' : 'without'} scripts`, async ({ browser, baseURL }, info) => {
       const context = await browser.newContext({ baseURL, javaScriptEnabled, reducedMotion: 'reduce' });
+      await context.addInitScript(canHavePasskeys);
       const page = await context.newPage();
       const wrong = [];
       page.on('console', (m) => ['error', 'warning'].includes(m.type()) && wrong.push(m.text()));
@@ -51,6 +55,7 @@ for (const name of names) {
 
   test(`${name}, twice as large and with forced colours`, async ({ browser, baseURL }) => {
     const context = await browser.newContext({ baseURL, viewport: sizes.computer, forcedColors: 'active' });
+    await context.addInitScript(canHavePasskeys);
     const page = await context.newPage();
     await page.goto(`/gallery/${name}`);
     // Text alone at 200 %, which the sizes in rem follow.

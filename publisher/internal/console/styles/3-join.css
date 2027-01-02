@@ -11,3 +11,6 @@
 .account-new code { font-size: 1.2rem; user-select: all; }
 .share .two .button + .button { margin-top: .6rem; }
 .share .help + .help { margin-top: .5rem; }
+.person .field { margin-bottom: 1.1rem; }
+.person .help { margin-bottom: 0; }
+.join .card > .cancel:last-child { margin-bottom: 0; }

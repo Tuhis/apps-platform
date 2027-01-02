@@ -79,6 +79,11 @@ func (p *Publisher) keysList(rw http.ResponseWriter, r *http.Request, u User) er
 		for _, key := range k.Passkeys {
 			page.Keys = append(page.Keys, console.Passkey{ID: key.ID, Name: key.Name, Made: key.Made})
 		}
+		if len(k.Passkeys) > 0 {
+			if err := p.asked(r.Context(), u); err != nil {
+				return err
+			}
+		}
 	}
 	p.show(rw, http.StatusOK, page)
 	return nil

@@ -53,6 +53,12 @@ type Config struct {
 	InviteKeyFile                  string
 	RegistrarURL, RegistrarKeyFile string
 
+	// Optional, and needs the registrar: somebody new chooses a password at the login,
+	// which the registrar vouches to for them (docs/24). These are the login's client
+	// for the way there and back, and its name for the registrar. Without them, people
+	// get a one-time password.
+	JoinClient, JoinProvider string
+
 	// Whether the login tells, through the registrar, whom people are
 	// (docs/21-people-from-the-login.md), and whether only those email addresses
 	// count that it has checked.
@@ -137,6 +143,9 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	}
 	if cfg.PeopleFromLogin && cfg.RegistrarURL == "" {
 		return nil, errors.New("only the registrar can ask the login about people, and it isn't configured")
+	}
+	if cfg.JoinClient != "" && (cfg.JoinProvider == "" || cfg.RegistrarURL == "") {
+		return nil, errors.New("only the registrar can vouch for new people, and it or the login's name for it isn't configured")
 	}
 	var seals *sealer
 	if cfg.SecretsPublicKey != "" {
