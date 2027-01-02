@@ -83,13 +83,17 @@ func (g *Registrar) create(ctx context.Context, o order) result {
 // token gets one that is good for a minute or so. Accounts are made too rarely to
 // keep it.
 func (g *Registrar) token(ctx context.Context) (string, error) {
-	secret, err := readKey(g.cfg.SecretFile)
+	return g.tokenOf(ctx, g.cfg.ClientID, g.cfg.SecretFile)
+}
+
+func (g *Registrar) tokenOf(ctx context.Context, client, secretFile string) (string, error) {
+	secret, err := readKey(secretFile)
 	if err != nil {
 		return "", err
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.tokenIn)
 	defer cancel()
-	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {g.cfg.ClientID}, "client_secret": {secret}}
+	form := url.Values{"grant_type": {"client_credentials"}, "client_id": {client}, "client_secret": {secret}}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, g.cfg.URL+"/realms/"+url.PathEscape(g.cfg.Realm)+"/protocol/openid-connect/token", strings.NewReader(form.Encode()))
 	if err != nil {
 		return "", err

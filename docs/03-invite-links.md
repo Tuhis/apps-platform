@@ -40,7 +40,7 @@ the app, and that lets people without an account register.
 |---|---|---|
 | D1 | **An app has at most one link.** Its author can see it again, end it, or replace it with a new one. | One thing to look at and to end. It is reached from the app's page, like the guests. |
 | D2 | **The database holds only a random number for each link, never used twice, and which key it belongs to. The link itself is computed from the number, the app's name and a key in the publisher's settings.** Without a key, nobody can join and no link is shown. | It can be shown again although the database and its backups hold nothing that opens anything. Replacing the key ends all links at once, and taking it away switches joining off. |
-| D3 | **Accounts are made by a program of its own, the *registrar*,** in the same image, like the access check. It can do one thing for the publisher: make an account with a new name. *Revised 2026-12-31:* two things. It also lists somebody's own passkeys, for a code that the login gave to that person and without its credential ([docs/18](18-your-account.md#decisions), D10). | It needs a credential for the login, which the publisher must not have. The publisher reads what people upload and answers the internet. |
+| D3 | **Accounts are made by a program of its own, the *registrar*,** in the same image, like the access check. It can do one thing for the publisher: make an account with a new name. *Revised 2026-12-31:* two things. It also lists somebody's own passkeys, for a code that the login gave to that person and without its credential ([docs/18](18-your-account.md#decisions), D10). *Revised 2027-01-02:* three. With another credential, which can only look, it tells about people's accounts ([docs/21](21-people-from-the-login.md#decisions), D2). | It needs a credential for the login, which the publisher must not have. The publisher reads what people upload and answers the internet. |
 | D4 | **That credential reaches only accounts that the registrar made.** The login puts them into a group, and the credential has rights over that group's members and nothing else. | [Tried](#the-registrar). With the usual right to manage users, breaking into it would mean taking over everyone. |
 | D5 | **The person gets a one-time password on the page, and the login makes them choose their own.** | It is how the operator does it by hand. Our pages never see the password that they will use, and no email has to be sent. |
 | D6 | **Joining gives the viewer role only to an account that never had its role changed.** One that the operator set to `none` is refused. Creators stay creators. An account that is to stay without a role is set to `none`, not just left alone. | The operator's decision must outlast a link. *This changes [docs/01](01-roles.md#decisions), D8: only the operator makes creators, but a link can now make viewers.* |
@@ -78,7 +78,7 @@ is. What is new is that the internet can reach a page that makes accounts.
 | An app talks its author's agent into making a link | **Only what the agent was told, and whether its client asks the person** (OD3, accepted). The link must then still get out. Whoever has it becomes a viewer, and so can open every app that is open to all viewers. The operator hears of each | IL2: tried with a real agent and a log that asks for it |
 | Pass a link on | **Nothing** (OD4, accepted). The author sees who joined, and ends the link | – |
 | Take over the publisher | It can have accounts made, and give roles, which it always could. It sees the one-time passwords that it shows, so it can use such an account until its owner has signed in. It can't change an account or see the password that they chose | IL1 |
-| Take over the registrar | **The accounts made through links are lost to it**: it can set their passwords. No others are | IL1 |
+| Take over the registrar | **The accounts made through links are lost to it**: it can set their passwords. No others are. *Since 2027-01-02* it can also read all accounts, once it has [the credential for that](21-people-from-the-login.md#containment) | IL1 |
 | The VM reaches the registrar | The layers that keep it from everything private | IL1, from the VM |
 
 Since a creator can publish code, an account made through a link should leave the group once
@@ -184,7 +184,7 @@ role on purpose. R1 kept no record of those, and to D6 they would look new.
 `/publisher registrar` listens for the publisher alone, with a key of its own, and takes one
 order: a username and a one-time password of at least 20 characters. It makes the account in
 the group, enabled, and answers with its ID. It logs the name and never the password. It has no order to change, read, list or delete
-accounts. *Since 2026-12-31* a second order [lists somebody's own passkeys](18-your-account.md#the-list).
+accounts. *Since 2026-12-31* a second order [lists somebody's own passkeys](18-your-account.md#the-list), and *since 2027-01-02* a third [tells about people's accounts](21-people-from-the-login.md#design).
 
 *Added 2026-12-30, with IL1:*
 

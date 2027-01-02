@@ -37,6 +37,10 @@ const (
 	// The client for listing one's own passkeys, and where it returns to.
 	KeysClient = "account-keys"
 	KeysReturn = "http://localhost:8199/account/passkeys/list"
+
+	// The client for looking at accounts.
+	PeopleClient = "people"
+	peopleSecret = "test-people-secret"
 )
 
 // Server is the Keycloak of ../../../compose.test.yaml. All tests share its
@@ -44,6 +48,7 @@ const (
 type Server struct {
 	URL        string
 	SecretFile string
+	PeopleFile string            // the secret of PeopleClient
 	Groups     map[string]string // the IDs by name
 }
 
@@ -63,6 +68,10 @@ func New(t testing.TB) *Server {
 	if err := os.WriteFile(s.SecretFile, []byte(secret+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	s.PeopleFile = filepath.Join(t.TempDir(), "people")
+	if err := os.WriteFile(s.PeopleFile, []byte(peopleSecret+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	once.Do(func() { once.groups, once.err = s.setUp() })
 	if once.err != nil {
 		t.Fatal(once.err)
@@ -71,8 +80,8 @@ func New(t testing.TB) *Server {
 	return s
 }
 
-// setUp gives the registrar's client the right to make accounts in one group. It
-// can be repeated, and by several packages' tests at once. The private side sets
+// setUp gives the registrar's client the right to make accounts in one group, and
+// the other one the role view-users, which can look at all. It can be repeated, and by several packages' tests at once. The private side sets
 // up the same.
 func (s *Server) setUp() (map[string]string, error) {
 	admin, err := s.adminToken()
@@ -119,6 +128,14 @@ func (s *Server) setUp() (map[string]string, error) {
 		"name": "registrar-joined", "resourceType": "Groups", "resources": []string{groups[Group]},
 		"scopes": []string{"manage-members", "manage-membership"}, "policies": []string{policy}, "decisionStrategy": "UNANIMOUS",
 	}, nil, 201, 409)
+	// The client for looking has one role, and its token can have no other.
+	call("PUT", "/clients/"+client[PeopleClient]+"/default-client-scopes/"+scopes["kc-admin-api"], nil, nil, 204)
+	var role, account map[string]any
+	call("GET", "/clients/"+client["realm-management"]+"/roles/view-users", nil, &role, 200)
+	call("GET", "/clients/"+client[PeopleClient]+"/service-account-user", nil, &account, 200)
+	id, _ := account["id"].(string)
+	call("POST", "/users/"+id+"/role-mappings/clients/"+client["realm-management"], []any{role}, nil, 204)
+	call("POST", "/clients/"+client[PeopleClient]+"/scope-mappings/clients/"+client["realm-management"], []any{role}, nil, 204)
 	// The first account after a start is slow, which isn't what the tests are about.
 	call("POST", "/users", NewUser(Name(), "test-first-password"), nil, 201)
 	return groups, failed
@@ -187,7 +204,18 @@ func (s *Server) adminToken() (string, error) {
 // Credential returns a token of the registrar's, as whoever took it over has one.
 func (s *Server) Credential(t testing.TB) string {
 	t.Helper()
-	token, err := s.token(Realm, url.Values{"grant_type": {"client_credentials"}, "client_id": {ClientID}, "client_secret": {secret}})
+	return s.credential(t, ClientID, secret)
+}
+
+// Looking is the same for the client that looks at accounts.
+func (s *Server) Looking(t testing.TB) string {
+	t.Helper()
+	return s.credential(t, PeopleClient, peopleSecret)
+}
+
+func (s *Server) credential(t testing.TB, client, secret string) string {
+	t.Helper()
+	token, err := s.token(Realm, url.Values{"grant_type": {"client_credentials"}, "client_id": {client}, "client_secret": {secret}})
 	if err != nil {
 		t.Fatal(err)
 	}

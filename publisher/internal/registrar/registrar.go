@@ -2,7 +2,8 @@
 // through a link (docs/03-invite-links.md, D3 to D5). It is a program of its own
 // because the publisher must not have the credential that this takes. This file
 // is that program, client.go is the publisher's side. It also lists somebody's
-// own passkeys, without that credential: keys.go.
+// own passkeys, without that credential: keys.go. And with another one, which
+// can only look, it tells the publisher about people's accounts: people.go.
 package registrar
 
 import (
@@ -34,6 +35,10 @@ type Config struct {
 	// The login's client for looking at one's own passkeys, and where in the
 	// console it returns to. Without them there is no list.
 	KeysClient, KeysReturn string
+
+	// The login's client for looking at people's accounts, and its secret. Without
+	// them nobody is told about those.
+	PeopleClient, PeopleSecretFile string
 }
 
 const (
@@ -78,7 +83,9 @@ type Registrar struct {
 	http *http.Client
 	now  func() time.Time
 	// The constants, which tests change.
-	tokenIn, createIn, keysIn time.Duration
+	tokenIn, createIn, keysIn, peopleIn time.Duration
+
+	peopleHTTP *http.Client // keeps its connections, as looking can be repeated
 
 	ready atomic.Bool
 	up    atomic.Bool
@@ -94,16 +101,22 @@ type Registrar struct {
 }
 
 func New(cfg Config, log *slog.Logger) *Registrar {
-	return &Registrar{cfg: cfg, log: log, http: oneShot(), now: time.Now, tokenIn: tokenIn, createIn: createIn, keysIn: keysIn}
+	return &Registrar{cfg: cfg, log: log, http: oneShot(), now: time.Now, tokenIn: tokenIn, createIn: createIn, keysIn: keysIn, peopleIn: peopleIn,
+		peopleHTTP: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: atOnce, IdleConnTimeout: 30 * time.Second, MaxResponseHeaderBytes: 64 << 10},
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// Handler takes two orders, POST /accounts and POST /keys. It isn't a ServeMux,
+// Handler takes three orders, POST /accounts, /keys and /people. It isn't a ServeMux,
 // which would answer some requests before the key is looked at.
 func (g *Registrar) Handler() http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		status, res := g.allowed(r)
 		if status == 0 && r.RequestURI == keysPath && g.cfg.KeysClient != "" {
 			g.serveKeys(rw, r)
+			return
+		}
+		if status == 0 && r.RequestURI == peoplePath && g.cfg.PeopleClient != "" {
+			g.servePeople(rw, r)
 			return
 		}
 		if status == 0 {

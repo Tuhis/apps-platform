@@ -260,6 +260,9 @@ func makeAccounts(log *slog.Logger) error {
 	if cfg.KeysClient = os.Getenv("KEYCLOAK_KEYS_CLIENT_ID"); cfg.KeysClient != "" { // optional
 		cfg.KeysReturn = env("PUBLIC_URL") + publisher.KeysReturn
 	}
+	if cfg.PeopleClient = os.Getenv("KEYCLOAK_PEOPLE_CLIENT_ID"); cfg.PeopleClient != "" { // optional
+		cfg.PeopleSecretFile = env("KEYCLOAK_PEOPLE_CLIENT_SECRET_FILE")
+	}
 	listen, status := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
