@@ -137,9 +137,11 @@ func (p *Publisher) keepGone(ctx context.Context) error {
 			return err
 		}
 		switch now := time.Now(); {
+		case !still: // they are back, and the pause couldn't end yet
+			continue
 		case one.atOnce:
 			err = p.deletePerson(ctx, id)
-		case one.held || !fresh || !still:
+		case one.held || !fresh:
 			continue
 		case one.reminded.IsZero() && now.After(one.gone.Add(keptFor-warned)):
 			err = p.remindOfGone(ctx, id)

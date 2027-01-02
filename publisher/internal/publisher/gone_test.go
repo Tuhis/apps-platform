@@ -442,6 +442,29 @@ func TestAnIDThatComesBackIsAsBefore(t *testing.T) {
 	}
 }
 
+// The pause can't end while OpenFGA is away, and that deletes nobody.
+func TestWhoeverIsBackIsntDeletedEvenAtOnce(t *testing.T) {
+	e, s, f := knowing(t)
+	e.hears()
+	f.loses(anna)
+	e.hearsThrice()
+	e.admin("POST", "/delete-person/id-anna")
+	f.has(anna, "", "", "")
+	e.asks()
+	s.Fail("error")
+	if err := e.p.keepPauses(t.Context()); err == nil {
+		t.Fatal("no error")
+	}
+	s.Fail("")
+	e.wantPaused(anna)
+	e.wantThere(true, "todo")
+	if err := e.p.keepPauses(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	e.wantPaused()
+	e.runs("todo", true)
+}
+
 func TestANewAccountWithTheOldNameGetsNothing(t *testing.T) {
 	e, _, f := knowing(t)
 	e.hears()
