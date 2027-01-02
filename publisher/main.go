@@ -328,6 +328,7 @@ func makeAccounts(log *slog.Logger) error {
 	// orders, and the publisher can't redeem what it was given.
 	login := ""
 	if cfg.VouchKeyFile = os.Getenv("VOUCH_KEY_FILE"); cfg.VouchKeyFile != "" {
+		env("KEYCLOAK_PEOPLE_CLIENT_ID") // it looks first whether a name is in use
 		cfg.VouchSecretFile, cfg.VouchIssuer, login = env("VOUCH_SECRET_FILE"), env("PUBLIC_URL"), env("VOUCH_LISTEN")
 	}
 	listen, status := env("LISTEN"), env("METRICS_LISTEN")

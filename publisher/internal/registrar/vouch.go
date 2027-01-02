@@ -206,9 +206,7 @@ func (g *Registrar) vouch(ctx context.Context, o vouchOrder) (int, result) {
 		return g.refuse(http.StatusBadRequest, err.Error())
 	}
 	// The same order again is from a form that was sent twice.
-	same := func() (int, result, bool) {
-		g.mu.Lock()
-		defer g.mu.Unlock()
+	same := func() (int, result, bool) { // with the lock
 		v := g.vouches[o.Ticket]
 		switch {
 		case v == nil:
@@ -220,7 +218,10 @@ func (g *Registrar) vouch(ctx context.Context, o vouchOrder) (int, result) {
 		}
 		return http.StatusOK, result{Result: vouched}, true
 	}
-	if status, res, ok := same(); ok {
+	g.mu.Lock()
+	status, res, ok := same()
+	g.mu.Unlock()
+	if ok {
 		return status, res
 	}
 	// Each try counts, as it also tells whether an address has an account.
@@ -239,11 +240,11 @@ func (g *Registrar) vouch(ctx context.Context, o vouchOrder) (int, result) {
 			return http.StatusConflict, result{Result: what}
 		}
 	}
+	g.mu.Lock()
+	defer g.mu.Unlock()
 	if status, res, ok := same(); ok { // meanwhile
 		return status, res
 	}
-	g.mu.Lock()
-	defer g.mu.Unlock()
 	g.vouches[o.Ticket] = &vouch{person: o.Person, id: rand.Text() + rand.Text(), made: g.now()}
 	time.AfterFunc(VouchFor, g.forget)
 	time.AfterFunc(rememberIt, g.forget)

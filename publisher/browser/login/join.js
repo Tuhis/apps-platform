@@ -173,7 +173,7 @@ test('the login is signed in as someone else', async ({ page }, info) => {
   const name = `${some}-e`;
   await makes(page, many, name);
   await title(page, `You are signed in as ${other}`);
-  await expect(page.getByText(`no account was made for ${name}`)).toBeVisible();
+  await expect(page.getByText(`You filled in the form for ${name}`)).toBeVisible();
   await look(page, info, 'join-other');
   // They sign out, and go on as somebody new.
   await page.getByRole('link', { name: 'Sign out' }).click();

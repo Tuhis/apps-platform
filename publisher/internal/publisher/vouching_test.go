@@ -420,7 +420,7 @@ func TestSignedInAsSomeoneElse(t *testing.T) {
 		if resp.StatusCode != 200 || resp.Header.Get("Refresh") != "" {
 			t.Fatal(resp.StatusCode, text)
 		}
-		wantText(t, plainText(text), "You are signed in as dave", "no account was made for zoe", "Join as dave", "To go on as zoe, sign out, then open the link again")
+		wantText(t, plainText(text), "You are signed in as dave", "You filled in the form for zoe", "Join as dave", "To go on as zoe, sign out, then open the link again")
 		if e.count(`SELECT count(*) FROM audit`) != before {
 			t.Fatal("something changed")
 		}
@@ -692,7 +692,7 @@ func TestPlacesOfWhoDidNotComeBack(t *testing.T) {
 	e.keep()
 	e.keep()
 	e.wantStates("zoe lost", "yuri lost")
-	if e.told("zoe %") != 0 || e.told("yuri began to join todo, and didn't finish. Look in the login%") != 1 {
+	if e.told("zoe %") != 0 || e.told("yuri began to join todo, and didn't finish. Look in the login%Only if it has no password and no role%") != 1 {
 		t.Fatal(e.news())
 	}
 	// They come back after all.
@@ -700,6 +700,17 @@ func TestPlacesOfWhoDidNotComeBack(t *testing.T) {
 		t.Fatal(resp.StatusCode, text)
 	}
 	e.wantStates("zoe lost", "yuri lost", "yuri done")
+
+	// The name is somebody's who is here. The login refused it to this one.
+	n = e.newcomer(f)
+	n.begins(link, "wim")
+	n.chooses()
+	e.exec(`INSERT INTO users (id, name, first_seen) VALUES ('id-wim', 'wim', 1)`)
+	e.expire()
+	e.keep()
+	if e.told("wim %") != 0 {
+		t.Fatal(e.news())
+	}
 
 	// Nobody knows after a restart.
 	e.newcomer(f).begins(link, "xena")

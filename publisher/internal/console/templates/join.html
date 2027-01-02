@@ -106,7 +106,7 @@
 {{template "join-bottom" .}}{{end}}
 
 {{define "join-other"}}{{template "join-top" .}}
-<section class="say"><h1>You are signed in as {{template "name" .User}}</h1><p>So no account was made for {{template "name" .Name}}.</p></section>
+<section class="say"><h1>You are signed in as {{template "name" .User}}</h1><p>You filled in the form for {{template "name" .Name}}.</p></section>
 <form class="card" method="post" action="/joining"><input type="hidden" name="app" value="{{.For}}">
 <button class="button"><span>Join as {{template "name" .User}}</span></button>
 <a class="button quiet" href="/oauth2/logout">Sign out</a>

@@ -94,6 +94,7 @@ func TestWhoeverIsGoneIsPausedAndDeletedAfterAWeek(t *testing.T) {
 	e.admin("POST", "/operator/"+anna.id+"/on")
 	e.give(anna, "2")
 	e.must(anna, "send_feedback", note("It failed."))
+	e.exec(`UPDATE users SET passkey_asked = 7 WHERE id = 'id-anna'`)
 	creators, hers, erins := e.invites(anna), e.link("todo"), e.linkOf(erin, "poll")
 	quiz := e.linkOf(erin, "quiz")
 	e.hears()
@@ -149,7 +150,7 @@ func TestWhoeverIsGoneIsPausedAndDeletedAfterAWeek(t *testing.T) {
 			t.Error(table, n)
 		}
 	}
-	if n := e.count(`SELECT count(*) FROM users WHERE id = 'id-anna' AND name = '' AND full_name = '' AND invites = 0 AND removed IS NOT NULL`); n != 1 {
+	if n := e.count(`SELECT count(*) FROM users WHERE id = 'id-anna' AND name = '' AND full_name = '' AND invites = 0 AND passkey_asked IS NULL AND removed IS NOT NULL`); n != 1 {
 		t.Error("the name is still there")
 	}
 	if n := e.count(`SELECT count(*) FROM versions JOIN apps ON name = app WHERE owner = 'id-anna'`); n != 0 {

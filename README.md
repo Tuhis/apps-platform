@@ -550,7 +550,8 @@ creator loses their invites and open links, and whom they invited stays a creato
 - Disable accounts in the login, don't delete them: a deleted one's name can be had again.
 - Someone who lost their one-time password gets a new one in the login.
 - With vouching, a notification names whoever began to join and didn't finish, if the login may have made
-  their account. Delete it there, or nobody can have that name or email address.
+  their account. If it is there, and has no password and no role, delete it there, or nobody can have that name or
+  email address.
 - Before an account with a one-time password that came through a link becomes a creator or an operator, take it out of
   the group of such accounts in the login. The commands and the operator's pages say so too.
   Who came through a link for creators is one already: do it when the notification comes.
@@ -573,6 +574,7 @@ once whether they want a passkey. People who were here before find the same ques
 |---|---|
 | `VOUCH_KEY_FILE` | Switches it on there. Private RSA keys in PEM, of at least 2048 bits. The first one signs. To replace it, put the new one behind it for an hour first, then in front, and take the old one away an hour later |
 | `VOUCH_SECRET_FILE` | The client secret with which the login redeems codes |
+| `KEYCLOAK_PEOPLE_CLIENT_ID`, with its secret | As for [the registrar](#the-registrar). Needed here, to tell people at once that a username or an address is in use |
 | `VOUCH_LISTEN` | An address for the login alone: `/token` and `/certs`. Nothing else may reach it |
 | `PUBLIC_URL` | The issuer in the login's provider |
 

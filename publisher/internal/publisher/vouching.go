@@ -141,7 +141,16 @@ func (p *Publisher) loseVouched(ctx context.Context, key inviteKey, j openJoin) 
 	}
 	message := ""
 	if maybe {
-		message = fmt.Sprintf("%s began to join %s, and didn't finish. Look in the login whether the account is there. It may have no password, and it has no role. Delete it, or they can't have that name", j.name, j.where)
+		// Somebody who is here may have the name: then the login refused it to this one,
+		// or they came back. Nobody must delete them because of this.
+		var here bool
+		if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE name = $1 AND removed IS NULL)`, j.name).Scan(&here); err != nil {
+			return err
+		}
+		maybe = !here
+	}
+	if maybe {
+		message = fmt.Sprintf("%s began to join %s, and didn't finish. Look in the login whether the account is there. Only if it has no password and no role here, delete it, or nobody can have that name", j.name, j.where)
 	}
 	return p.lose(ctx, j, message)
 }
