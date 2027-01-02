@@ -63,7 +63,7 @@ author can only choose between showing them to everyone here and not publishing 
 | D11 | **The check becomes stricter before anyone can make an app invite-only** (OA2 before OA4). From then on, no older access check may run. | An older one ignores the choice, and opens every invite-only app to all viewers. The other order would promise something that isn't kept. |
 | D12 | **A username is never given to someone else.** The operator sees to that, in the login. | The publisher learns of a new name only when its owner visits. Whoever picks or types the name would add the person who had it before. R1 accepted this for the operator's own command, which prints the ID. A creator couldn't tell. |
 | D13 | **Today's apps are closed with one command, right after OA4**, except those that someone has set by then, and those of former creators. Authors are told beforehand. | OD2. Closing them earlier would lock people out while no author can share anything. A former creator can't share at all, so the operator settles their apps one by one. |
-| D14 | **The list shows creators the usernames of everyone who has a role and has opened the console.** Viewers don't see it, and agents don't get it: they need the exact username. | OD7. An agent passes on what it reads to its provider, and it needs one name, not everyone's. *Revised 2026-12-31, as the owner asked:* creators see first and last names too, as "First Last (username)", and search in all of them. The proxy gives these names to the console and, since later that day, to apps, as the owner asked. Agents still get only usernames. People choose their full name themselves, so it never stands without the username, which they can't change. |
+| D14 | **The list shows creators the usernames of everyone who has a role and has opened the console.** Viewers don't see it, and agents don't get it: they need the exact username. | OD7. An agent passes on what it reads to its provider, and it needs one name, not everyone's. *Revised 2026-12-31, as the owner asked:* creators see first and last names too, as "First Last (username)", and search in all of them. The proxy gives these names to the console and, since later that day, to apps, as the owner asked. Agents still get only usernames. People choose their full name themselves, so it never stands without the username, which they can't change. *Revised 2027-01-02, as the owner asked:* an agent needs no exact username any more. It gives what its person said, a username or a name, and one match is added at once. So "Grant Juho access to this app" works. It still gets no list of everyone, only the names of those whom a name fits. |
 
 ## Considered and rejected
 
@@ -78,6 +78,8 @@ author can only choose between showing them to everyone here and not publishing 
 | The agent prepares a change, and the person confirms it in the console | Was recommended: neither a mistake nor a trick could open an app. The owner prefers that the agent does it (OD5) |
 | Typing the exact username in the console | Was recommended, as it shows nobody who else is here. The owner prefers a list (OD7) |
 | A mode in which the new check only logs | The same reason as in R1: it can be asked beforehand about every person and app |
+| A tool that lists everyone for agents (2027-01-02) | Everyone's name would go to each creator's AI provider. A lookup passes on only the names that fit (D14) |
+| Asking the person before adding the only match (2027-01-02) | Was recommended, as people choose their own full names. The owner prefers one step. The answer says whom the name was taken for, so that a mistake shows |
 
 ## Containment
 
@@ -90,9 +92,14 @@ same headers and reaches the same addresses, so `nixos/tests/isolation.nix` and
 | Let in someone who isn't a guest | The check is outside the VM and comes first. An app can't reach OpenFGA or the publisher's database | OA2 tests, then the canary |
 | Open itself to everyone through its visitor's browser, when that is the author | The console refuses requests from other origins and can't be framed, as for secrets. Loading a page changes nothing | OA4 test: the same request is refused from an app's origin and works from the console's |
 | Talk its author's agent into opening it, for example through its log | **Only what the agent was told, and whether its client asks the person** (OD5, accepted). What apps print is marked as untrusted, as today. It can reach every app of that author, not only the one that asks, but only lets in people who have a role here. *With [R3](03-invite-links.md#containment), agents can also make invite links, which let in others.* The author sees it in the console and in `list_apps` | OA4: tried with a real agent and a log that asks for it |
+| Tell its author's agent what to do through the name of someone who uses it | Full names are marked as untrusted, as what apps print is | *2027-01-02:* a test of `share_app` |
 | Keep a removed person connected | The proxy ends the connection, not the app | OA3 |
 | Ask for one app and get another, with an unusual host name | The check accepts only `<app>.<domain>` in its plain form and refuses the rest | OA2 tests |
 | Learn whether its visitor can open another app | Requests from one app to another are refused as today | Today's checks |
+
+**A name isn't proof of who someone is.** *Added 2027-01-02.* People choose their full name.
+Someone with a role here who calls themselves Juho is added if nobody else fits. The agent is told to pass on the username and the full name, and
+the author sees the guest in the console. Accepted by the owner for the sake of one step.
 
 **What it doesn't protect against.** Someone who takes over the VM can read every app's
 data there, and can show one app's data under another's address to whoever may open
@@ -311,6 +318,22 @@ guest and closing an app are never refused for a limit.
   stands for a name that the login didn't give, is refused like one.
 - If `restrict_app` is to remove someone who isn't a guest from an app that is open to all
   viewers, it says so, as that person can still open it.
+
+*Added 2027-01-02: whom a name fits* (D14). In this order:
+
+1. **A username**, exactly. If its holder can't be added, or two people have it, nobody is, also
+   if it is someone else's first name.
+2. **A name**: each of its words is a whole word of the full name or the username. Case,
+   accents and order don't matter. "Ju" doesn't fit Juho.
+
+| It fits | `share_app` |
+|---|---|
+| One person who can be added | Adds them, and says whom, with the full name marked as untrusted |
+| Two to ten | Adds nobody, and lists them as "First Last (username)" for the agent to ask with. The author isn't among them |
+| More | Adds nobody, and says how many |
+| Nobody, or someone without a role | One refusal for all: "Nobody with this name can be added" |
+
+`restrict_app` finds a guest in the same way.
 
 ### Turning it on, and back
 

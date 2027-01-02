@@ -201,12 +201,12 @@ type (
 	shareArgs struct {
 		App      string `json:"app"`
 		Everyone bool   `json:"everyone,omitempty" jsonschema:"let in everyone who has access to this platform, now or later"`
-		Person   string `json:"person,omitempty" jsonschema:"or add one person, by their exact username"`
+		Person   string `json:"person,omitempty" jsonschema:"or add one person, by their username or name, as your person gave it"`
 	}
 	restrictArgs struct {
 		App        string `json:"app"`
 		InviteOnly bool   `json:"invite_only,omitempty" jsonschema:"let in only the author and the app's guests"`
-		Person     string `json:"person,omitempty" jsonschema:"or remove one guest, by their username as list_apps shows it"`
+		Person     string `json:"person,omitempty" jsonschema:"or remove one guest, by their username, as list_apps shows it, or their name"`
 	}
 )
 
@@ -214,52 +214,57 @@ func (p *Publisher) shareByName(ctx context.Context, u User, in shareArgs) (stri
 	if in.Everyone == (in.Person != "") {
 		return "", refuse("give either everyone or a person")
 	}
-	id := ""
+	id, found, name := "", "", strings.TrimSpace(in.Person)
 	if !in.Everyone {
 		if _, err := ownApp(ctx, p.db, u, in.App); err != nil {
 			return "", err
 		}
-		can, err := p.canBeAdded(ctx)
+		who, err := p.toAdd(ctx, u, in.App, name)
 		if err != nil {
 			return "", err
 		}
-		named, err := p.people(ctx)
-		if err != nil {
-			return "", err
-		}
-		name := strings.TrimSpace(in.Person)
-		named = slices.DeleteFunc(named, func(c person) bool { return c.name != name })
-		if name == noName || len(named) != 1 || !slices.ContainsFunc(can, func(c person) bool { return c.id == named[0].id }) {
-			// The same for a name that nobody has, for someone without a role
-			// and for one that two people have, also if one of them has no role.
-			return "", refuse("nobody with this username can be added. Your person can choose from a list in the console: %s", p.sharePage(in.App))
-		}
-		id = named[0].id
+		id, found = who.id, foundAs(name, "added", who)
 	}
 	inForce, err := p.Share(ctx, u, in.App, in.Everyone, id, byAgent)
 	if err != nil {
 		return "", err
 	}
-	return p.nowShared(ctx, u, in.App, inForce)
+	text, err := p.nowShared(ctx, u, in.App, inForce)
+	return text + found, err
 }
 
 func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs) (string, error) {
 	if in.InviteOnly == (in.Person != "") {
 		return "", refuse("give either invite_only or a person")
 	}
-	id := ""
+	id, found, name := "", "", strings.TrimSpace(in.Person)
 	if !in.InviteOnly {
 		s, err := p.Shared(ctx, u, in.App)
 		if err != nil {
 			return "", err
 		}
-		who := slices.DeleteFunc(slices.Clone(s.Guests), func(g guest) bool { return g.Called() != strings.TrimSpace(in.Person) })
+		who := slices.DeleteFunc(slices.Clone(s.Guests), func(g guest) bool { return g.Called() != name })
+		if len(who) == 0 {
+			all, err := p.people(ctx)
+			if err != nil {
+				return "", err
+			}
+			isGuest := func(c person) bool { return slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id }) }
+			fits := named(name, slices.DeleteFunc(all, func(c person) bool { return !isGuest(c) }))
+			if len(fits) > 1 {
+				return "", p.several(in.App, "removed", fits)
+			}
+			if len(fits) == 1 {
+				who = []guest{{ID: fits[0].id}}
+				found = foundAs(name, "removed", fits[0])
+			}
+		}
 		switch len(who) {
 		case 0:
 			if s.Everyone {
-				return "", refuse("%s has no guest with this username. It is open to everyone who has access here, so they can open it like everyone else. Only invite_only changes that", in.App)
+				return "", refuse("%s has no guest with this name. It is open to everyone who has access here, so they can open it like everyone else. Only invite_only changes that", in.App)
 			}
-			return "", refuse("%s has no guest with this username", in.App)
+			return "", refuse("%s has no guest with this name", in.App)
 		case 1:
 			id = who[0].ID
 		default:
@@ -278,7 +283,7 @@ func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs)
 	if i, e := p.Invitation(ctx, u, in.App); before.URL != "" && err == nil && e == nil && i.Why != "" {
 		text += " Its invite link has ended, " + i.Why + "."
 	}
-	return text, err
+	return text + found, err
 }
 
 // nowShared answers a change, with whether that was in force at once.

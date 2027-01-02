@@ -143,7 +143,7 @@ const (
 
 	formerCan = "You can't change these any more, but you can download their data and source."
 	mayAsk    = "To publish your own, ask the operator to make you a creator."
-	isSeen    = "Whoever publishes here can see your name and username, so that they can share an app with you. The apps you open get both too."
+	isSeen    = "Whoever publishes here can see your name and username, so that they can share an app with you. Their AI agents can find you by them. The apps you open get both too."
 )
 
 // ofSeveral is what to say if several apps have the same trouble. Apps with the

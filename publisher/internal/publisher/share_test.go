@@ -224,7 +224,7 @@ func TestSharingThroughAnAgent(t *testing.T) {
 		}
 		says = append(says, text)
 	}
-	if len(slices.Compact(says)) != 1 || !strings.Contains(says[0], "Nobody with this username can be added") && !strings.Contains(says[0], "nobody with this username can be added") {
+	if len(slices.Compact(says)) != 1 || !strings.Contains(says[0], "Nobody with this name can be added") && !strings.Contains(says[0], "nobody with this name can be added") {
 		t.Fatal(says)
 	}
 	for _, a := range []args{{"app": "todo"}, {"app": "todo", "everyone": true, "person": "bob"}} {
@@ -233,7 +233,7 @@ func TestSharingThroughAnAgent(t *testing.T) {
 	for _, a := range []args{{"app": "todo"}, {"app": "todo", "invite_only": true, "person": "bob"}} {
 		e.refused(anna, "restrict_app", a, "either invite_only or a person")
 	}
-	e.refused(anna, "restrict_app", args{"app": "todo", "person": "carl"}, "no guest with this username")
+	e.refused(anna, "restrict_app", args{"app": "todo", "person": "carl"}, "no guest with this name")
 	// Only the console shows who is here.
 	for tool, a := range map[string]args{"list_apps": nil, "get_logs": {"app": "todo"}} {
 		if text := e.must(anna, tool, a); strings.Contains(text, "carl") || strings.Contains(text, "erin") {
@@ -726,7 +726,7 @@ func TestGuestsAreShownByTheirFullName(t *testing.T) {
 		t.Fatal(text)
 	}
 
-	// The guest has it too, but an agent only gets the username (docs/02, D14).
+	// The guest has it too, but list_apps only has the username (docs/02, D14).
 	e.posted(anna, "todo", "change", "add", "who", bob.id, "find", "mak")
 	e.wantIn("todo", anna, bob)
 	wantText(t, e.page(page), `aria-label="Remove Päivi Mäkinen bob"`)

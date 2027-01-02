@@ -18,7 +18,7 @@ change on the private side".
 |---|---|---|
 | R0 | The first version: the VM, the worker, the publisher, the canary and the plugin | ✅ done 2026-12-30. Described in [`README.md`](README.md); designed before `docs/` existed, in the private repo |
 | R1 | [Roles: viewer and creator](#r1--roles-viewer-and-creator) | ✅ done 2026-12-30, from [docs/01](docs/01-roles.md). Left: a look at how claude.ai shows a refusal |
-| R2 | [Who can open an app](#r2--who-can-open-an-app) | ✅ done 2026-12-31, from [`docs/02`](docs/02-app-access.md) |
+| R2 | [Who can open an app](#r2--who-can-open-an-app) | ✅ done 2026-12-31, from [`docs/02`](docs/02-app-access.md). Agents find people by name since 2027-01-02 |
 | R3 | [Creators invite viewers](#r3--creators-invite-viewers) | ✅ done 2026-12-31, from [`docs/03`](docs/03-invite-links.md) |
 | R4 | [A new console](#r4--a-new-console) | ✅ done 2026-12-31: [`docs/04-new-console.md`](docs/04-new-console.md) |
 | R5 | [The console for viewers](#r5--the-console-for-viewers) | ✅ done 2026-12-31, from [`docs/05`](docs/05-shared-with-you.md) |
@@ -112,6 +112,7 @@ on purpose. An app was shared with one person, who was refused within seconds af
 their removal, and their WebSocket ended after an hour (`OA3`). A real agent (Claude Code with
 Sonnet 5.6) shared only when asked, not when an app's log told it to. The apps from
 before are invite-only, but for one that the operator chose to keep open to all viewers.
+Since 2027-01-02 agents can share with a person by name (D14).
 
 ## R3 — Creators invite viewers
 
