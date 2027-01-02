@@ -5,16 +5,35 @@ import (
 	"strings"
 )
 
-// Sharing is the page where an app's author chooses who can open it
-// (docs/02-app-access.md).
-type Sharing struct {
-	Frame
-	Notice string // what was just done
+// SharePanel is where an app's author chooses who can open it. It lies over the
+// app's page or over Apps (docs/22-share-panel.md).
+type SharePanel struct {
 	SharingForms
-	Link *SharingLink // nil while links are switched off
+	Notice    string       // what was just done
+	Suggested []Guest      // some of CanAdd, each one click away
+	Link      *SharingLink // nil while links are switched off
 }
 
-func (*Sharing) template() string { return "sharing" }
+// Back is the page below it.
+func (p *SharePanel) Back() string {
+	if p.OnList {
+		return "/#app-" + p.App
+	}
+	return "/apps/" + p.App
+}
+
+// Sharers are who can open an app, on the button that opens the panel.
+type Sharers struct {
+	Everyone bool
+	Guests   []Guest
+	Link     bool // people can join by link now
+}
+
+// Faces are the first few.
+func (s *Sharers) Faces() []Guest { return s.Guests[:min(len(s.Guests), 3)] }
+
+// More is how many are left.
+func (s *Sharers) More() int { return len(s.Guests) - len(s.Faces()) }
 
 // SharingForms are who can open an app, and what changes that. An operator gets
 // them too.
@@ -22,6 +41,7 @@ type SharingForms struct {
 	App      string
 	To       string // where the forms go, and with "/everyone" the page that asks first
 	Author   string // the name, or empty for the person who looks
+	OnList   bool   // the panel is on Apps, and comes back there
 	Everyone bool   // can open it, and else its author and the guests
 	Guests   []Guest
 	CanAdd   []Guest
@@ -59,7 +79,8 @@ func (g Guest) Tint() uint32 { return iconHash(g.ID) % 5 }
 // SharingEveryone asks before an app opens to everyone.
 type SharingEveryone struct {
 	Frame
-	App string
+	App    string
+	OnList bool // as in SharingForms
 }
 
 func (*SharingEveryone) template() string { return "sharing-everyone" }

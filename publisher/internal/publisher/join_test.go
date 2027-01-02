@@ -96,7 +96,7 @@ func (e *env) link(app string, form ...string) string {
 		change = form[0]
 	}
 	status, text := e.browse(anna, "POST", "/apps/"+app+"/invite", url.Values{"change": {change}}, nil)
-	m := regexp.MustCompile(`<pre data-copy>https://console\.example\.com(/join/[^<]+)</pre>`).FindStringSubmatch(text)
+	m := regexp.MustCompile(`<pre data-copy="Copy link">https://console\.example\.com(/join/[^<]+)</pre>`).FindStringSubmatch(text)
 	if status != 200 || m == nil {
 		e.t.Fatal(status, text)
 	}
@@ -362,7 +362,7 @@ func TestLinksThatDoNotWork(t *testing.T) {
 	works(link)
 	e.browse(anna, "POST", "/apps/todo/invite", url.Values{"change": {"end"}}, nil)
 	broken("ended", link)
-	wantText(t, e.page("/apps/todo/sharing"), "There is none.", "Make a link")
+	wantText(t, e.page("/apps/todo/sharing"), `name="change" value="make"><button class="button">Copy link</button>`)
 
 	link = next()
 	e.posted(anna, "todo", "change", "remove", "who", dave.id)

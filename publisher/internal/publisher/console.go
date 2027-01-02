@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
 // The console is for what an agent shouldn't see or can't do: typing secrets,
@@ -209,6 +210,11 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}
+	if r.Pattern == "GET /apps/{app}/sharing" {
+		if data.Panel, err = p.sharePanel(rw, r, u, app, data.Shared, false); err != nil {
+			return err
+		}
+	}
 	return p.showApp(rw, r, u, viewer, &data)
 }
 
@@ -217,6 +223,7 @@ type appPageData struct {
 	URL    string
 	Page   *appUsePage
 	Shared *Shared
+	Panel  *console.SharePanel // while it is open
 	Recent []recentVersion
 }
 

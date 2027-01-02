@@ -272,6 +272,9 @@ that or a `fetch()` is refused with a 403 that isn't yours, reload the page.*
 
 ### What a creator needs from a console
 
+*Revised 2027-01-02:* all of this is now in [a panel](22-share-panel.md) that opens from Apps and
+from the app's page.
+
 R4 designs a new one, in parallel. R2 needs these from whichever is in use when it is
 built, and adds them to today's as plain pages if that is the one:
 

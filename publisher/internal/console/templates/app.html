@@ -1,7 +1,8 @@
 {{define "app"}}{{template "top" .}}{{$app := .Name}}
 <a class="back" href="/">Your apps</a>
 <header class="hero">{{template "icon" .Name}}<div><h1>{{template "name" .Name}}</h1><p>{{template "state" .State}}</p></div>
-{{if .Open}}<a class="button" href="{{.Open}}">Open app</a>{{end}}</header>
+{{if or .Sharers .Open}}<div class="acts">{{with .Sharers}}<a class="button sharing" href="/apps/{{$app}}/sharing"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20c.6-4 3.2-6 7-6s6.4 2 7 6M19 7v6M16 10h6"/></svg>Share{{template "sharers" .}}{{with .More}}<small>+{{.}}</small>{{end}}</a>{{end}}{{with .Open}}<a class="button" href="{{.}}">Open app</a>{{end}}</div>{{end}}</header>
+{{with .Share}}<div class="sheet-at">{{template "share" .}}</div>{{end}}
 {{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
 {{if .Former}}<p class="notice">You can’t change this app any more, but you can download its data and source.</p>{{end}}
 {{with .Panel}}{{template "say-below" .}}{{end}}

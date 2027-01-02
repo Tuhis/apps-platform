@@ -21,6 +21,7 @@ not here. How things work today is in the main [`README.md`](../README.md).
 | [19-creators-invites](19-creators-invites.md) | R19: Creators invite creators |
 | [20-home-apps](20-home-apps.md) | R20: Apps on your own computer |
 | [21-people-from-the-login](21-people-from-the-login.md) | R21: People as the login knows them |
+| [22-share-panel](22-share-panel.md) | R22: Sharing within a click or two |
 
 The first version was designed in the private repo.
 

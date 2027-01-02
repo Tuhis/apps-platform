@@ -255,7 +255,7 @@ it.
 | `/state`, `/apps/<app>/state` | A short text that differs when the page would. For the script | New |
 | `/assets/<hash>/<file>` | D11 | New. `/console.css` is for the pages of an invite link only: they work without a login, so they load one file, whose address never changes and which names no fonts |
 | `/join/<app>/<secret>`, and `/new` below it; `/joining` | What an invite link opens. For strangers too, so without the menu, and without a script but on `/joining`, which needs the login | From R3, in the new look since 2026-12-31 |
-| `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means. The app's invite link (R3) is there too | From R2, in the new look since 2026-12-31 |
+| `/apps/<app>/sharing`, and `/everyone` below it | Who can open the app: a guest is added or removed, and it is closed. Opening it to everyone has the second page, which says what that means. The app's invite link (R3) is there too *Since 2027-01-02* the first is the app's page with [a panel](22-share-panel.md) over it, which `/?share=<app>` opens on Apps | From R2, in the new look since 2026-12-31 |
 
 The menu has two entries, Apps and Your agent, and a third for the operator: at the bottom on a phone, at the top on a
 computer. A viewer has nothing to connect, so they get none. The round button with one's
@@ -447,6 +447,9 @@ The setting is made on the private side, like the others.
 | Reading a chart: the value under the finger, the mouse or the arrow keys | The summary below each chart, and the table |
 | Finding whom to add as a guest while one types, with what matches in bold *(added 2026-12-31)* | A **Search** button, and the server does the same. The people are then a list on the page. *Revised 2026-12-31, as the owner chose:* with the script, the list drops down from the field, and one tap on a person adds them. Enter only adds whom one has chosen with the arrow keys, or on a second press if there is just one, as phones have that key for being done with typing |
 | Saying that a form takes longer than usual: after 0.7 seconds the words of the button that was pressed give way to a ring. The button keeps its size, so nothing on the page moves, and a quick answer changes nothing. Pressing it again within 10 seconds doesn't send the form twice | The browser shows that it is loading, as on the pages without a script (D9) |
+
+*Added 2027-01-02:* Escape closes [the panel for sharing](22-share-panel.md), which has a link for that
+without the script. There, the button that copies stands for the link, which is shown without it.
 
 If asking fails three times, for example because the login has expired, it stops.
 

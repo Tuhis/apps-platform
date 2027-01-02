@@ -11,6 +11,7 @@ func tile(name, kind, text string) console.Tile {
 	if kind == "live" || kind == "building" {
 		t.Open = "https://" + name + ".apps.example.com"
 	}
+	t.Sharers = &console.Sharers{}
 	return t
 }
 

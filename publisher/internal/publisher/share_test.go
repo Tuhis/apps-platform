@@ -79,15 +79,15 @@ func TestSharingInTheConsole(t *testing.T) {
 		return e.page("/apps/todo/sharing")
 	}
 	text := page()
-	wantText(t, text, "Only you</h2>", canAdd("id-bob", "bob"), canAdd("id-carl", "carl"), canAdd("id-erin", "erin"))
-	for _, not := range []string{"dave", `value="id-anna"`, "not in force", "Make it invite-only"} {
+	wantText(t, text, "Only you can open it now.", `<span aria-current="true">Only people you add</span>`, canAdd("id-bob", "bob"), canAdd("id-carl", "carl"), canAdd("id-erin", "erin"))
+	for _, not := range []string{"dave", `value="id-anna"`, "not in force", `value="invited"`} {
 		if strings.Contains(text, not) {
 			t.Fatal(not, text)
 		}
 	}
 	e.posted(anna, "todo", "change", "add", "who", bob.id)
 	e.wantIn("todo", anna, bob)
-	if text = page(); strings.Contains(text, canAdd("id-bob", "bob")) || !strings.Contains(text, `<bdi class="name">bob</bdi>`) || !strings.Contains(text, "You and the guests</h2>") {
+	if text = page(); strings.Contains(text, canAdd("id-bob", "bob")) || !strings.Contains(text, `aria-label="Remove bob"`) || strings.Contains(text, "Only you can open it") {
 		t.Fatal(text)
 	}
 	// Opening it to everyone takes a second page, which says what that means.
@@ -99,7 +99,7 @@ func TestSharingInTheConsole(t *testing.T) {
 	e.wantIn("todo", anna, bob) // only a question
 	e.posted(anna, "todo", "change", "everyone")
 	e.wantIn("todo", anna, bob, carl, erin)
-	wantText(t, page(), "Everyone who has access here", "Make it invite-only", "and the guests below")
+	wantText(t, page(), `<span aria-current="true">Everyone here</span>`, `name="change" value="invited"`, "The guests below still can")
 	e.posted(anna, "todo", "change", "invited")
 	e.wantIn("todo", anna, bob)
 	e.posted(anna, "todo", "change", "remove", "who", bob.id)
@@ -750,4 +750,138 @@ func TestGuestsAreShownByTheirFullName(t *testing.T) {
 	}
 	e.visits(bob, "/", "<b>Bob")
 	wantText(t, e.page(page), `<bdi class="name">&lt;b&gt;Bob</bdi> (<bdi class="name">bob</bdi>)`)
+}
+
+// On Apps, without going to the app's page (docs/22-share-panel.md).
+func TestSharingOnApps(t *testing.T) {
+	e := sharers(t)
+	e.publish(anna, "todo")
+	e.publish(anna, "wiki")
+	const panel = `<dialog class="sheet share" open`
+	list := e.page("/")
+	wantText(t, list, `href="/?share=todo"`, `Share<span class="unseen"> todo</span>`, `href="/?share=wiki"`, "data-follow=")
+	if strings.Contains(list, panel) {
+		t.Fatal(list)
+	}
+	text := e.page("/?share=todo")
+	wantText(t, text, panel, canAdd("id-bob", "bob"), `href="/#app-todo"`, `<input type="hidden" name="from" value="apps">`, `href="/apps/todo/sharing/everyone?from=apps"`)
+	if strings.Count(text, panel) != 1 || strings.Contains(text, "data-follow=") { // it would load again under one's hands
+		t.Fatal(text)
+	}
+	// Each change comes back to the panel on Apps, and says once that it is done.
+	status, text := e.sharingForm(anna, "todo", "change", "add", "who", bob.id, "from", "apps")
+	if status != 200 || !strings.Contains(text, panel) || !strings.Contains(text, sharingChanged) || !strings.Contains(text, `aria-label="Your apps"`) {
+		t.Fatal(status, text)
+	}
+	e.wantIn("todo", anna, bob)
+	wantText(t, e.page("/"), `Share todo: </span>1 person`)
+	wantText(t, e.page("/?share=todo&find=car"), "1 person matches.")
+	wantText(t, e.page("/apps/todo/sharing/everyone?from=apps"), `<input type="hidden" name="from" value="apps">`, `href="/?share=todo"`)
+	if _, text := e.sharingForm(anna, "todo", "change", "everyone", "from", "apps"); !strings.Contains(text, `Share todo: </span>Everyone`) {
+		t.Fatal(text)
+	}
+	e.posted(anna, "todo", "change", "invited")
+
+	// Only its author gets it, and nobody else learns whether there is such an app.
+	_, theirs := e.browse(erin, "GET", "/?share=todo", nil, nil)
+	_, none := e.browse(erin, "GET", "/?share=nope", nil, nil)
+	if strings.Contains(theirs, panel) || strings.Contains(theirs, "bob") || strings.ReplaceAll(theirs, "todo", "nope") != none {
+		t.Fatal(theirs, none)
+	}
+	for _, who := range []as{bob, dave} {
+		if _, text := e.browse(who, "GET", "/?share=todo", nil, nil); strings.Contains(text, panel) || strings.Contains(text, "carl") {
+			t.Fatal(who, text)
+		}
+	}
+	e.role(anna, access.Viewer) // a former creator
+	for _, path := range []string{"/", "/?share=todo", "/apps/todo"} {
+		if _, text := e.browse(anna, "GET", path, nil, nil); strings.Contains(text, panel) || strings.Contains(text, `class="sharing"`) || strings.Contains(text, "button sharing") {
+			t.Fatal(path, text)
+		}
+	}
+}
+
+func TestPeopleAreSuggestedFromOnesOtherApps(t *testing.T) {
+	e := sharers(t)
+	for _, app := range []string{"todo", "wiki", "quiz"} {
+		e.publish(anna, app)
+	}
+	e.publish(erin, "theirs")
+	e.posted(erin, "theirs", "change", "add", "who", carl.id)
+	suggested := func() string {
+		_, after, found := strings.Cut(e.page("/apps/todo/sharing"), `<form class="chips"`)
+		if !found {
+			return ""
+		}
+		form, _, _ := strings.Cut(after, "</form>")
+		return form
+	}
+	if got := suggested(); got != "" { // carl is only a guest of someone else's app
+		t.Fatal(got)
+	}
+	e.posted(anna, "wiki", "change", "add", "who", bob.id)
+	e.posted(anna, "wiki", "change", "add", "who", erin.id)
+	e.posted(anna, "quiz", "change", "add", "who", erin.id)
+	got := suggested()
+	if b, r := strings.Index(got, `value="id-bob"`), strings.Index(got, `value="id-erin"`); r < 0 || b < r || strings.Contains(got, "carl") {
+		t.Fatal(got) // erin first, as a guest of two
+	}
+	e.posted(anna, "todo", "change", "add", "who", erin.id)
+	if got := suggested(); strings.Contains(got, "id-erin") || !strings.Contains(got, "id-bob") {
+		t.Fatal(got)
+	}
+	e.role(bob, access.None) // can't be added any more
+	if got := suggested(); got != "" {
+		t.Fatal(got)
+	}
+}
+
+// The script gets the link itself, to copy it, and the same one each time.
+func TestCopyingMakesTheLink(t *testing.T) {
+	e, _, _ := inviting(t)
+	ask := func(who as) (int, string) {
+		t.Helper()
+		return e.browse(who, "POST", "/apps/todo/invite", url.Values{"change": {"make"}, "as": {"text"}}, nil)
+	}
+	status, link := ask(anna)
+	if status != 200 || !strings.HasPrefix(link, "https://console.example.com/join/todo/") || strings.ContainsAny(link, "< \n") {
+		t.Fatal(status, link)
+	}
+	if _, again := ask(anna); again != link {
+		t.Fatal(again, link)
+	}
+	wantText(t, e.page("/apps/todo/sharing"), ">"+link+"</pre>")
+	for _, who := range []as{bob, erin, dave} {
+		if status, text := ask(who); status < 400 || strings.Contains(text, link) {
+			t.Fatal(who, status, text)
+		}
+	}
+}
+
+// Whether people can join now is told in the panel and on Apps.
+func TestWhetherTheLinkIsActive(t *testing.T) {
+	e, _, _ := inviting(t)
+	const sign, noSign = `<span class="linked" data-link="on"><svg`, `<span class="linked" data-link="on" hidden>`
+	is := func(tile, panel, not string) {
+		t.Helper()
+		wantText(t, e.page("/"), tile)
+		text := e.page("/apps/todo/sharing")
+		wantText(t, text, panel)
+		if strings.Contains(text, not) {
+			t.Fatal(not, text)
+		}
+	}
+	const on, off = `<p data-link="on"><span class="state`, `<p data-link="off">`
+	is(noSign, off, on)
+	e.link("todo")
+	is(sign, on+` live">Active, 40 more people can join`, off)
+	e.posted(anna, "todo", "change", "add", "who", bob.id)
+	is(sign, "Active, 39 more people can join", off)
+	e.posted(anna, "todo", "change", "remove", "who", bob.id) // ends it
+	is(noSign, "The link has ended, because a guest was removed", on)
+	e.link("todo")
+	for i := range maxGuests {
+		e.exec(`INSERT INTO guests SELECT name, $1, access_rev, 0 FROM apps`, fmt.Sprint("id-", i))
+	}
+	is(noSign, "Active, but the app has as many guests as it can", off) // nobody can join now
 }

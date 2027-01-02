@@ -103,7 +103,7 @@ test('it closes when one goes elsewhere', async ({ page }) => {
   await page.goto('/gallery/sharing-many');
   await field(page).click();
   await expect(list(page)).toBeVisible();
-  await page.getByRole('heading', { level: 1 }).click();
+  await page.getByRole('heading', { name: 'Share plant-diary' }).click();
   await expect(list(page)).toBeHidden();
 });
 

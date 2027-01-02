@@ -3,7 +3,9 @@
 {{range .Also}}{{template "also" .}}
 {{end}}
 {{if .Tiles}}<ul class="tiles" aria-label="Your apps">
-{{range .Tiles}}<li>{{template "tile" .}}</li>
+{{range .Tiles}}<li id="app-{{.Name}}">{{template "tile" .}}{{$app := .Name}}
+{{with .Sharers}}<a class="sharing" href="/?share={{$app}}">{{template "sharers" .}}{{if or .Everyone .Guests .Link}}<span><span class="unseen">Share {{$app}}: </span>{{if .Everyone}}Everyone{{else if .Guests}}{{template "people" .}}{{else}}Only you{{end}}</span>{{else}}<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg><span>Share<span class="unseen"> {{$app}}</span></span>{{end}}<span class="linked" data-link="on"{{if not .Link}} hidden{{end}}><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10 14a4 4 0 0 0 6 .4l3-3a4 4 0 0 0-5.7-5.7l-1.5 1.5M14 10a4 4 0 0 0-6-.4l-3 3a4 4 0 0 0 5.7 5.7l1.5-1.5"/></svg><span class="unseen">, invite link active</span></span></a>{{end}}
+{{with .Share}}{{template "share" .}}{{end}}</li>
 {{end}}{{if .More}}<li><a class="more" href="/connect"><span class="ghost" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><b>One more</b><span>Ask your agent</span></a></li>{{end}}
 </ul>{{end}}
 {{with .Invites}}{{template "invites-row" .}}{{end}}
@@ -15,6 +17,8 @@
 {{if .Old}}<div class="card"><h3>Measured last</h3><ul class="rows">{{range .Old}}<li><span>{{template "name" .Name}}<small>{{.Text}}</small></span><span class="soft">{{.Age}}</span></li>{{end}}</ul></div>{{end}}</section>{{end}}
 {{with .Facts}}<ul class="facts section">{{range .}}<li>{{.}}</li>{{end}}</ul>{{end}}
 {{template "bottom" .}}{{end}}
+
+{{define "people"}}{{len .Guests}} {{if eq (len .Guests) 1}}person{{else}}people{{end}}{{end}}
 
 {{define "shared-with-you"}}{{if .Alone}}<ul class="tiles" aria-label="Shared with you">{{template "shared-tiles" .}}</ul>
 {{else}}<section class="section" id="shared"><h2>Shared with you</h2>

@@ -18,7 +18,9 @@ func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, vie
 	if err != nil {
 		return err
 	}
-	if f.Follow, err = p.following(r.Context(), "/apps/"+url.PathEscape(d.Name)+"/state", []Status{d.Status}, nil); err != nil {
+	if d.Panel != nil { // which isn't loaded again under one's hands
+		f.Title = "Who can open " + d.Name
+	} else if f.Follow, err = p.following(r.Context(), "/apps/"+url.PathEscape(d.Name)+"/state", []Status{d.Status}, nil); err != nil {
 		return err
 	}
 	lastDay, err := p.hitsSince(r.Context(), d.Name, time.Now().Add(-24*time.Hour).Unix())
@@ -36,6 +38,9 @@ func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, vie
 		pg.Help = slices.DeleteFunc(pg.Help, func(s string) bool {
 			return slices.Contains(pg.Panel.Help, s) || pg.Panel.Send != "" && s == curly(eventKinds["crashes"].help)
 		})
+	}
+	if pg.Share = d.Panel; !viewer {
+		pg.Sharers = d.Shared.sharers()
 	}
 	pg.Everyone = d.Shared.Everyone
 	for _, g := range d.Shared.Guests {
