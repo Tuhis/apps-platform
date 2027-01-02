@@ -29,12 +29,14 @@ var (
 )
 
 // maxUnderWay is how many deployments one person can have at the same time.
-// They take turns with those of others: see turn.
+// They take turns with those of others: see turn. Each place counts for itself, or
+// those that wait for a computer would hold up the cloud.
 const maxUnderWay = 2
 
-func mayDeploy(ctx context.Context, tx *sql.Tx, u User) error {
+func mayDeploy(ctx context.Context, tx *sql.Tx, u User, app string) error {
 	var n int
-	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM versions JOIN apps ON apps.name = app WHERE owner = $1 AND state NOT IN ('live', 'failed')`, u.ID).Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, `SELECT count(*) FROM versions JOIN apps ON apps.name = app WHERE owner = $1 AND state NOT IN ('live', 'failed')
+		AND computer IS NOT DISTINCT FROM (SELECT computer FROM apps WHERE name = $2)`, u.ID, app).Scan(&n); err != nil {
 		return err
 	} else if n >= maxUnderWay {
 		return refuse("you have %d deployments under way, which is the most at the same time. Follow them with get_deployment, then call deploy again with the same upload_id", n)

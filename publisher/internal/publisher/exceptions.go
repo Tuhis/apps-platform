@@ -119,6 +119,9 @@ func (p *Publisher) setAppLimits(ctx context.Context, by User, app string, set [
 		return false, err
 	}
 	defer unlock()
+	if err := p.noLimitsHere(ctx, app); err != nil {
+		return false, err
+	}
 	record, err := p.orders(ctx, app)
 	if err != nil {
 		return false, err
@@ -149,6 +152,15 @@ func (p *Publisher) setAppLimits(ctx context.Context, by User, app string, set [
 	return waits, nil
 }
 
+// noLimitsHere refuses for an app at home.
+func (p *Publisher) noLimitsHere(ctx context.Context, app string) error {
+	pl, err := p.placeOf(ctx, app)
+	if err == nil && pl.home != nil {
+		err = refuse("%s runs on its author's own computer, where the limits are set", app)
+	}
+	return err
+}
+
 // appLimits shows an app's limits, after changing them if there is something to
 // set.
 func (p *Publisher) appLimits(ctx context.Context, w io.Writer, app string, set []string) error {
@@ -161,6 +173,9 @@ func (p *Publisher) appLimits(ctx context.Context, w io.Writer, app string, set 
 	}
 	if !appRE.MatchString(app) {
 		return refuse("there is no app called %q", app)
+	}
+	if err := p.noLimitsHere(ctx, app); err != nil {
+		return err
 	}
 	record, err := p.orders(ctx, app)
 	if err != nil {
@@ -312,8 +327,9 @@ func (p *Publisher) limitsOf(ctx context.Context, id string) (u User, number int
 	return u, number, l, err
 }
 
+// appsOf are their apps in the cloud, which alone has limits for a person.
 func (p *Publisher) appsOf(ctx context.Context, u User) (all []string, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE owner = $1 AND deleted IS NULL ORDER BY name`, u.ID)
+	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE owner = $1 AND deleted IS NULL AND computer IS NULL ORDER BY name`, u.ID)
 	if err != nil {
 		return nil, err
 	}

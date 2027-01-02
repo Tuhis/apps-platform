@@ -69,6 +69,9 @@ func init() {
 	add("operator-person", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: robin, Limits: together, Apps: []console.OperatorApp{{Name: "pizza-poll", State: stopped, By: "", Use: "Memory 0 of 512 MB"}, {Name: "song-swap", State: live, By: "", Use: "Memory 210 of 1024 MB"}}})
 	inviter := robin
 	inviter.Invites = 3
+	paused := robin
+	paused.Paused = morning
+	add("operator-person-paused", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: paused, Limits: together, Apps: []console.OperatorApp{{Name: "pizza-poll", State: console.State{Kind: "stopped", Text: "Stopped while its author is paused"}, By: ""}}})
 	add("operator-person-invites", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: inviter, Limits: together, By: &alex,
 		Invites: &console.OperatorInvites{Left: 3, Open: "1 link is open", Change: true, Came: []console.Phrase{{Name: "toni", Link: "/operator/people/toni"}, {Name: Awful, Link: "/operator/people/mika"}}}})
 	invited := toni
@@ -135,7 +138,7 @@ func init() {
 			{Name: "bird-count", State: console.State{Kind: "live", Text: "Live again, as version 6"}, Lost: 2}, {Name: "quiz-night", State: console.State{Kind: "building", Text: "Version 4 is on its way"}, Lost: 1}, {Name: "song-swap", State: console.State{Kind: "unknown", Text: "Waits for its turn"}}}}})
 	add("operator-repairs-cut-short", &console.OperatorRepairs{OperatorFrame: operates("repairs", "repairs"), Say: console.Say{Level: "warn", Text: text("The app server doesn’t answer."), Help: []string{"So what it has isn’t known now."}},
 		Run: &console.OperatorRebuild{Heading: "The last rebuild was cut short", Started: morning, Apps: []console.OperatorRebuilt{
-			{Name: "bird-count", State: console.State{Kind: "stopped", Text: "Version 6 didn’t work"}}, {Name: "pizza-poll", State: console.State{Kind: "unknown", Text: "Skipped, as an operator stopped it"}, Why: "After a release, start a rebuild again."},
+			{Name: "bird-count", State: console.State{Kind: "stopped", Text: "Version 6 didn’t work"}}, {Name: "pizza-poll", State: console.State{Kind: "unknown", Text: "Skipped, as it is stopped"}, Why: "An operator stopped it, or its author is paused. Start a rebuild again when it isn’t."},
 			{Name: "plant-diary", State: console.State{Kind: "stopped", Text: "Failed before it got a version"}, Why: "Another change to plant-diary is under way. Try again in a minute."},
 			{Name: "quiz-night", State: console.State{Kind: "stopped", Text: "Interrupted"}}, {Name: "song-swap", State: console.State{Kind: "unknown", Text: "Not reached"}}}}})
 

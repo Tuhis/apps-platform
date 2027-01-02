@@ -98,10 +98,11 @@ func (*JoinFailed) Scripts() bool    { return false }
 
 // SharingLink is an app's invite link, for its author.
 type SharingLink struct {
-	App  string
-	URL  string // empty if there is none
-	Room int    // for so many more people
-	Why  string // the last one ended, if its author didn't do it
+	App    string
+	OnList bool   // as in SharingForms
+	URL    string // empty if there is none
+	Room   int    // for so many more people, also if there is none
+	Why    string // the last one ended, if its author didn't do it
 }
 
 // JoinedAt is the note about a guest who came through the link.

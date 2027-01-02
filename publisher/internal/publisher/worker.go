@@ -25,8 +25,28 @@ import (
 // what.
 type workerClient struct {
 	base string
-	http *http.Client
+	http *http.Client // nil for a computer that isn't connected
+
+	home   *computer // if it is on one
+	broken error     // why nothing can be asked
 }
+
+// send is for every request.
+func (c *workerClient) send(req *http.Request) (*http.Response, error) {
+	if c.broken != nil {
+		return nil, c.broken
+	}
+	if c.http == nil {
+		return nil, &awayError{home: c.home}
+	}
+	resp, err := c.http.Do(req)
+	if err != nil && c.home != nil {
+		err = &awayError{c.home, err}
+	}
+	return resp, err
+}
+
+func noRedirect(*http.Request, []*http.Request) error { return errors.New("the worker redirected") }
 
 // maxAnswer is well above what an honest worker sends: at most 1 MiB of logs.
 const maxAnswer = 2 << 20
@@ -69,7 +89,7 @@ func newWorkerClient(cfg *Config) *workerClient {
 	}
 	return &workerClient{base: strings.TrimSuffix(cfg.WorkerURL, "/"), http: &http.Client{
 		Transport:     &http.Transport{DialTLSContext: dial, DisableCompression: true, ExpectContinueTimeout: 5 * time.Second, IdleConnTimeout: time.Minute, MaxConnsPerHost: 32},
-		CheckRedirect: func(*http.Request, []*http.Request) error { return errors.New("the worker redirected") },
+		CheckRedirect: noRedirect,
 	}}
 }
 
@@ -92,7 +112,7 @@ func (c *workerClient) callFor(ctx context.Context, timeout time.Duration, most 
 		// So that a refusal arrives instead of a broken connection.
 		req.Header.Set("Expect", "100-continue")
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
 		return err
 	}
@@ -124,7 +144,7 @@ func (c *workerClient) stream(ctx context.Context, path string) (io.ReadCloser, 
 	if err != nil {
 		return nil, err
 	}
-	resp, err := c.http.Do(req)
+	resp, err := c.send(req)
 	if err != nil {
 		return nil, err
 	}

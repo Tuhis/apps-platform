@@ -33,7 +33,8 @@ func (p *Publisher) FollowLogin(ctx context.Context) {
 	if _, err := p.db.ExecContext(ctx, `UPDATE login_state SET since = $1 WHERE since = 0`, time.Now().Unix()); err != nil && ctx.Err() == nil {
 		p.log.Warn("asking the login about people", "err", err)
 	}
-	for next := time.Time{}; ; {
+	var next time.Time
+	for {
 		if !time.Now().Before(next) {
 			wait := p.askLoginEvery
 			if err := p.askLogin(ctx); err != nil && ctx.Err() == nil {

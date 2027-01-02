@@ -134,7 +134,7 @@ func TestARebuildIsStored(t *testing.T) {
 broken: Version 2 didn’t work
 busy: Failed before it got a version
 gone: Live again, as version 2, 2 lost
-paused: Skipped, as an operator stopped it
+paused: Skipped, as it is stopped
 stays: Still there, 1 lost`
 	if got := e.rebuilt(e.p); got != want {
 		t.Fatal(got)

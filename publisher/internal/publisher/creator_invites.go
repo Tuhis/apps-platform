@@ -64,10 +64,10 @@ func (p *Publisher) setInvites(ctx context.Context, by User, user, name string, 
 	}
 	defer unlock()
 	if n > 0 {
-		roles, err := p.access.Roles(ctx)
+		now, err := p.standing(ctx)
 		if err != nil {
 			return 0, 0, err
-		} else if roles[user] != access.Creator {
+		} else if now.Roles[user] != access.Creator {
 			return 0, 0, refuse("only a creator can have invites")
 		}
 	}

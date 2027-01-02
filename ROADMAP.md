@@ -36,8 +36,9 @@ change on the private side".
 | R17 | [Faster builds](#r17--faster-builds) | ✅ done 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md) |
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
-| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 designed 2027-01-02: [`docs/20-home-apps.md`](docs/20-home-apps.md). Its questions are answered, and nothing is built |
+| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` is built 2027-01-02, which nobody notices yet. Next: `HC2` |
 | R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` and `PL2` are built, and their checks in production are left |
+| R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | 🔧 built 2027-01-02, from [`docs/22`](docs/22-share-panel.md). Left: trying it in production |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -46,13 +47,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R22 — Title
+## R23 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/22-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/23-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -513,8 +514,12 @@ proxy that sends visits to it.
 
 **Acceptance**: [HC1 to HC6](docs/20-home-apps.md#chunks).
 
-**Status**: 🔧 designed 2027-01-02, not built. The rootless builder was tried on Debian and Ubuntu
-and works. The owner answered OD1 to OD9 the same day. Next: `HC1`.
+**Status**: 🔧 designed 2027-01-02, and the owner answered OD1 to OD9 the same day. The rootless builder was
+tried on Debian and Ubuntu and works.
+
+- `HC1` is built, 2027-01-02. Its tests pass, and so do those of the release before on the new tables. Nothing can
+  place an app at home yet. Left: a look at production after its release.
+- Next: `HC2`.
 
 ## R21 — People as the login knows them
 
@@ -537,3 +542,19 @@ keeps a copy. A pause keeps roles and guest lists. Before a deletion the operato
 its tests pass. Left of it: the credential on the private side, and the check that the VM can't reach
 it. `PL2` is built and its tests pass. Left of it: the setting, and adding someone in production before
 their first visit. Next: `PL3`. For later: once the login can send email, only checked addresses count (D7).
+
+## R22 — Sharing within a click or two
+
+**Goal**: a creator sees at a glance who can open each app, and changes it in a click or two.
+
+**Why**: the way there was a link below the charts of an app's page, to another page.
+
+**Design**: [`docs/22-share-panel.md`](docs/22-share-panel.md). A button on each app in the list
+and one on the app's page open the same panel: who can open it, adding someone, and the invite
+link. It suggests guests of one's other apps. It replaces the page that this had.
+
+**Order**: Needs R2, R3 and R4. The private side doesn't have to change.
+
+**Acceptance**: [SP1](docs/22-share-panel.md#chunks).
+
+**Status**: 🔧 `SP1` is built and its tests pass, 2027-01-02. Left: the check in production.

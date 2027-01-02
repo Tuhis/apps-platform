@@ -39,3 +39,65 @@
 .picker .people button::after { inset: 0 1.7rem 0 auto; }
 @media (forced-colors: active) { .picker .drop, .picker .go, .share .face { border: 1px solid; } .picker .people [aria-selected=true] { outline: 3px solid Highlight; outline-offset: -3px; } }
 .notice.wait { background: var(--warn-bg); color: var(--warn); }
+
+/* The panel. On a phone it comes from below, and elsewhere it hangs from the
+   button that opens it. A tap beside it closes it. */
+.veil { position: fixed; inset: 0; z-index: 8; background: #0008; }
+.sheet { position: fixed; inset: auto 0 0; z-index: 9; width: auto; max-width: none; height: auto; max-height: 92dvh; margin: 0; padding: 1.25rem 1.25rem calc(1.25rem + env(safe-area-inset-bottom)); overflow-y: auto; overscroll-behavior: contain; border: 0; border-radius: 1.625rem 1.625rem 0 0; background: var(--card); color: var(--ink); }
+.sheet p { color: var(--soft); }
+.sheet .notice { padding: .7rem 1rem; background: var(--bg); color: var(--ink); }
+.sheet .notice.wait { background: var(--warn-bg); color: var(--warn); }
+.sheet .help { margin-top: .75rem; font-size: .906rem; }
+.sheet-top { display: flex; align-items: center; justify-content: space-between; gap: 1rem; margin-bottom: 1rem; }
+.close { display: grid; place-items: center; flex: none; width: 2.75rem; height: 2.75rem; border-radius: 50%; background: var(--line); }
+.close svg, .sharing svg { width: 1.2rem; height: 1.2rem; flex: none; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.who { display: flex; padding: 3px; border-radius: 1.6rem; background: var(--line); font-weight: 600; font-size: .94rem; text-align: center; }
+.who > * { display: flex; flex: 1 1 50%; align-items: center; justify-content: center; min-height: 2.75rem; padding: .3rem .6rem; border-radius: 1.4rem; text-decoration: none; }
+.who > form { padding: 0; }
+.who button { width: 100%; min-height: 2.75rem; padding: .3rem .6rem; border: 0; border-radius: 1.4rem; background: none; font-weight: 600; cursor: pointer; }
+.who [aria-current] { background: var(--card); }
+.sheet .picker { margin-top: 1rem; }
+.sheet .picker input { scroll-margin-block: 12rem; }
+.chips { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+.chips button { display: flex; align-items: center; gap: .5rem; max-width: 100%; min-height: 2.75rem; padding: .3rem 1rem .3rem .35rem; border: 0; border-radius: 1.5rem; background: var(--line); font-weight: 600; font-size: .906rem; line-height: 1.2; text-align: start; cursor: pointer; }
+.chips button > .face { width: 2.1rem; font-size: .78rem; }
+.chips .plus { font-size: 1.1rem; }
+.chips small { display: block; font-weight: 400; color: var(--ink); }
+.sheet .rows { margin: 1rem 0 0; }
+.link-box { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: .75rem 1rem; margin-top: 1rem; padding: 1rem; border-radius: 1.1rem; background: var(--bg); }
+.link-box > div { flex: 1 1 11rem; }
+.link-box h3 { font-size: 1rem; }
+.link-box p { font-size: .906rem; }
+.link-box .state { color: var(--ink); font-weight: 600; }
+.link-box pre:not(.unseen) { flex: 1 0 100%; margin: 0; background: var(--card); }
+.link-box .button { width: max-content; min-height: 2.75rem; margin: 0; padding: .4rem 1.2rem; font-size: 1rem; }
+.sheet [hidden], .linked[hidden] { display: none; }
+.sheet .links { flex-wrap: wrap; column-gap: 1.25rem; font-size: .906rem; }
+.sheet .table { margin-top: .25rem; font-size: .906rem; }
+.sheet .facts { margin-top: .5rem; }
+
+/* What opens it. */
+.faces { display: flex; }
+.faces .face { width: 2.1rem; font-size: .78rem; box-shadow: 0 0 0 2px var(--card); }
+.faces .face + .face { margin-left: -.5rem; }
+.hero .acts { display: flex; flex: 1 1 100%; flex-wrap: wrap; gap: .6rem; }
+.hero .acts .button { flex: 1 1 auto; width: auto; padding-inline: 1.2rem; }
+.hero .button.sharing { gap: .6rem; background: var(--card); color: var(--ink); }
+.tiles > li { position: relative; scroll-margin-block: 45vh; }
+.tiles .sharing { display: inline-flex; align-items: center; gap: .5rem; max-width: 100%; min-height: 2.75rem; margin-top: .5rem; padding: .25rem .9rem .25rem .35rem; border-radius: 6rem; background: var(--card); font-weight: 600; font-size: .906rem; text-decoration: none; }
+.tiles .sharing:not(:has(.faces)) { padding-left: .9rem; }
+.linked { display: grid; place-items: center; flex: none; width: 1.9rem; height: 1.9rem; margin-right: -.45rem; border-radius: 50%; background: light-dark(#d3f0df, #143d29); color: light-dark(#0c5a33, #8be8b6); }
+.linked svg { width: 1rem; height: 1rem; }
+.tiles .faces .face { width: 1.9rem; font-size: .7rem; }
+@media (max-width: 47.49em) { :root:has(.sheet) { overflow: hidden; } }
+@media (min-width: 47.5em) {
+  .veil { background: none; }
+  .sheet { position: absolute; inset: auto; width: 30rem; max-height: none; padding: 1.5rem; overflow: visible; border-radius: 1.625rem; box-shadow: 0 0 0 1px var(--line), 0 24px 70px #0006; }
+  .hero .acts { flex: none; }
+  /* Below the button, which is in the middle of the picture beside it. */
+  .sheet-at { position: relative; }
+  .sheet-at .sheet { top: -2.9rem; right: 0; }
+  .tiles .sheet { top: calc(100% + .6rem); left: 0; }
+  .tiles > li:nth-child(5n+3) .sheet, .tiles > li:nth-child(5n+4) .sheet, .tiles > li:nth-child(5n) .sheet { left: auto; right: 0; }
+}
+@media (forced-colors: active) { .sheet, .close, .chips button, .link-box, .sharing, .who [aria-current] { border: 1px solid; } }

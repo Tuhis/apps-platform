@@ -23,22 +23,23 @@ import (
 
 // keyRetired refuses to seal anything more for a key whose private half may be
 // gone. In a transaction the answer holds until its end, as inTx has one at a time.
-func (p *Publisher) keyRetired(ctx context.Context, q querier) error {
+func (p *Publisher) keyRetired(ctx context.Context, q querier, key string) error {
 	var retired bool
-	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM retired_keys WHERE id = $1)`, p.sealer.id).Scan(&retired); err != nil || !retired {
+	if err := q.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM retired_keys WHERE id = $1)`, key).Scan(&retired); err != nil || !retired {
 		return err
 	}
-	p.log.Error("the key in SECRETS_PUBLIC_KEY was retired", "key", p.sealer.id)
+	p.log.Error("the key to seal secrets for was retired", "key", key)
 	return refuse("nothing was changed: this copy of the publisher still seals secrets for a key that was retired. Tell the operator")
 }
 
-// otherKeys are those that the database has values for, and that aren't ours.
+// otherKeys are those that the database has values for, and that aren't ours. Those of
+// people's computers aren't the operator's.
 func (p *Publisher) otherKeys(ctx context.Context) (keys []string, err error) {
 	ours := ""
 	if p.sealer != nil {
 		ours = p.sealer.id
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT DISTINCT key FROM secrets WHERE key != $1 ORDER BY key`, ours)
+	rows, err := p.db.QueryContext(ctx, `SELECT DISTINCT key FROM secrets JOIN apps ON apps.name = app WHERE key != $1 AND computer IS NULL ORDER BY key`, ours)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +106,7 @@ func (p *Publisher) rekeyOne(ctx context.Context, by User, app string) (did outc
 	}
 	first, firstPage := "", ""
 	if sends {
-		if _, err := p.putSecrets(ctx, app); err != nil {
+		if _, err := p.putSecrets(ctx, p.cloud(), app); err != nil {
 			return did, err
 		}
 		first, firstPage = ". The app server got them first, as it had older ones", " The app server got them first, as it had older ones."
@@ -134,7 +135,7 @@ func (p *Publisher) rekeyOne(ctx context.Context, by User, app string) (did outc
 		}
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-		if err := p.keyRetired(ctx, tx); err != nil {
+		if err := p.keyRetired(ctx, tx, p.sealer.id); err != nil {
 			return err
 		}
 		r, err := tx.ExecContext(ctx, `UPDATE apps SET secrets_resealing = 0 WHERE name = $1 AND deleted IS NULL AND secrets_revision = $2`, app, revision)
@@ -165,7 +166,7 @@ func (p *Publisher) rekeyOne(ctx context.Context, by User, app string) (did outc
 // reserve takes the next revision for what the worker is about to seal.
 func (p *Publisher) reserve(ctx context.Context, app string, ours int64) (revision int64, err error) {
 	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
-		if err := p.keyRetired(ctx, tx); err != nil {
+		if err := p.keyRetired(ctx, tx, p.sealer.id); err != nil {
 			return err
 		}
 		err := tx.QueryRowContext(ctx, `UPDATE apps SET secrets_revision = secrets_revision + 1, secrets_resealing = secrets_revision + 1
@@ -181,7 +182,7 @@ func (p *Publisher) reserve(ctx context.Context, app string, ours int64) (revisi
 // reseal has the worker seal its copy of our set for our key. What was sealed for
 // that key before must come back as it was: there may be no other copy of it.
 func (p *Publisher) reseal(ctx context.Context, app string, ours *savedSet, revision int64) (*secretSet, error) {
-	theirs, err := p.sealThere(ctx, app, ours.names(), revision)
+	theirs, err := p.sealThere(ctx, p.cloud(), app, ours.names(), revision)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +297,7 @@ func (p *Publisher) retireKey(ctx context.Context, by User, key string) (deleted
 			return err
 		}
 		var known bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM secrets WHERE key = $1) OR EXISTS (SELECT 1 FROM retired_keys WHERE id = $1)`, key).Scan(&known); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM secrets JOIN apps ON apps.name = app WHERE key = $1 AND computer IS NULL) OR EXISTS (SELECT 1 FROM retired_keys WHERE id = $1)`, key).Scan(&known); err != nil {
 			return err
 		} else if !known && !w.keys[key] {
 			return refuse("neither the database nor the worker knows the key %s", key)
@@ -308,7 +309,7 @@ func (p *Publisher) retireKey(ctx context.Context, by User, key string) (deleted
 		if why := w.whyNotRetire(saved, key); len(why) > 0 {
 			return stillNeeded(why)
 		}
-		result, err := tx.ExecContext(ctx, `DELETE FROM secrets WHERE key = $1`, key)
+		result, err := tx.ExecContext(ctx, `DELETE FROM secrets USING apps WHERE apps.name = app AND computer IS NULL AND key = $1`, key)
 		if err != nil {
 			return err
 		}
@@ -327,7 +328,7 @@ const lacksOurKey = "the worker doesn't hold the private key for SECRETS_PUBLIC_
 
 // ownKeyRetired is keyRetired for the operator.
 func (p *Publisher) ownKeyRetired(ctx context.Context, q querier) error {
-	err := p.keyRetired(ctx, q)
+	err := p.keyRetired(ctx, q, p.sealer.id)
 	if asked := (*userError)(nil); errors.As(err, &asked) {
 		return refuse("the key in SECRETS_PUBLIC_KEY, %s, was retired", p.sealer.id)
 	}

@@ -34,7 +34,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 	}
 	// The worker may be ahead, if an old copy of the record was restored. It
 	// would then answer for its own version of the same number.
-	there, err := p.worker.apps(ctx)
+	there, err := p.at(ctx, app).apps(ctx)
 	if err != nil {
 		return 0, told(err)
 	}
@@ -62,7 +62,7 @@ func (p *Publisher) Deploy(ctx context.Context, u User, app, upload string) (ver
 		if err := p.readyUpload(ctx, tx, app, upload); err != nil {
 			return err
 		}
-		if err := mayDeploy(ctx, tx, u); err != nil {
+		if err := mayDeploy(ctx, tx, u, app); err != nil {
 			return err
 		}
 		if version, err = p.addVersion(ctx, tx, a, ahead, p.uploadPath(upload), upload); err != nil {
@@ -176,7 +176,7 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 	lastRefusal := "the app server kept failing to take the source"
 	for sent := 0; ; {
 		var err error
-		d, err = p.worker.deployment(ctx, app, version)
+		d, err = p.at(ctx, app).deployment(ctx, app, version)
 		if isStatus(err, http.StatusNotFound) {
 			// Not there (yet, or after a request that broke off).
 			if sent == 5 {
@@ -223,10 +223,15 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 		if ctx.Err() != nil {
 			return
 		}
+		if d == nil {
+			if why := p.gaveUp(ctx, app, version, err); why != "" {
+				d = &workerDeployment{State: "failed", Error: why}
+			}
+		}
 		wait := p.poll
 		if d == nil {
 			// It may come back with the version live, so this never
-			// gives up. A new version couldn't be deployed either.
+			// gives up on the cloud. A new version couldn't be deployed either.
 			log.Warn("the worker doesn't answer", "err", err)
 			wait = 11 * p.poll
 		} else if err := p.record(ctx, app, version, d); err != nil {
@@ -245,11 +250,12 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 // turn says whether a version may go to the worker, and notes that it does. The
 // worker builds one after another, in the order that they come. So it has at
 // most one of each author, their oldest, and the others get theirs in between.
+// An author's computer has a line of its own.
 // A version of an app that the operator has stopped never gets one, nor one whose
 // author is paused.
 func (p *Publisher) turn(ctx context.Context, app string, version int) (bool, error) {
 	r, err := p.db.ExecContext(ctx, `UPDATE versions AS v SET sent = coalesce(sent, nextval('sendings')) FROM apps WHERE apps.name = v.app AND v.app = $1 AND v.version = $2 AND NOT `+isStopped+`
-		AND NOT EXISTS (SELECT 1 FROM versions AS o JOIN apps AS a ON a.name = o.app WHERE a.owner = apps.owner AND o.seq < v.seq AND o.state NOT IN ('live', 'failed'))`, app, version)
+		AND NOT EXISTS (SELECT 1 FROM versions AS o JOIN apps AS a ON a.name = o.app WHERE a.owner = apps.owner AND a.computer IS NOT DISTINCT FROM apps.computer AND o.seq < v.seq AND o.state NOT IN ('live', 'failed'))`, app, version)
 	if err != nil {
 		return false, err
 	}
@@ -266,14 +272,15 @@ func (p *Publisher) turn(ctx context.Context, app string, version int) (bool, er
 	return false, nil
 }
 
-var errStopped = errors.New("the operator stopped the app before this version was sent to the app server. Ask them about it")
+var errStopped = errors.New("the app was stopped before this version was sent to the app server. Ask the operator about it")
 
 // ahead counts the deployments whose turn comes before this one's, if nobody
 // asks for another: first what the worker has, then each author's next.
 func (p *Publisher) ahead(ctx context.Context, app string, version int) (n int, err error) {
 	err = p.db.QueryRowContext(ctx, `WITH waiting AS (
 			SELECT app, version, seq, row_number() OVER mine AS nth, first_value(sent) OVER mine AS first
-				FROM versions JOIN apps ON apps.name = app WHERE state NOT IN ('live', 'failed') WINDOW mine AS (PARTITION BY owner ORDER BY seq)),
+				FROM versions JOIN apps ON apps.name = app WHERE state NOT IN ('live', 'failed')
+					AND computer IS NOT DISTINCT FROM (SELECT computer FROM apps WHERE name = $1) WINDOW mine AS (PARTITION BY owner ORDER BY seq)),
 		line AS (SELECT app, version, row_number() OVER (ORDER BY nth, first NULLS LAST, seq) - 1 AS ahead FROM waiting)
 		SELECT coalesce(max(ahead), 0) FROM line WHERE app = $1 AND version = $2`, app, version).Scan(&n)
 	return n, err
@@ -305,7 +312,7 @@ func (p *Publisher) send(ctx context.Context, app string, version int) (orders, 
 	if err != nil {
 		return orders{}, err
 	}
-	return o[app], p.worker.deploy(ctx, app, version, o[app], f)
+	return o[app], p.at(ctx, app).deploy(ctx, app, version, o[app], f)
 }
 
 // sendChanged tells the worker the app's limits if they aren't those that it
@@ -319,7 +326,7 @@ func (p *Publisher) sendChanged(ctx context.Context, app string, has orders) ord
 	}
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
-	err = p.worker.setLimits(ctx, app, now)
+	err = p.at(ctx, app).setLimits(ctx, app, now)
 	if err != nil {
 		p.log.Warn("limits changed during a deployment", "app", app, "err", err)
 	}

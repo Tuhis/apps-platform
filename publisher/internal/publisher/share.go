@@ -398,30 +398,7 @@ func lookedFor(r *http.Request) string {
 const maxLookedFor = 400 // the field takes 100 letters
 
 func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error)) {
-	handle("GET /apps/{app}/sharing", func(rw http.ResponseWriter, r *http.Request, u User) error {
-		app := r.PathValue("app")
-		s, err := p.Shared(r.Context(), u, app)
-		if err != nil {
-			return err
-		}
-		link, err := p.Invitation(r.Context(), u, app)
-		if err != nil {
-			return err
-		}
-		pg := &console.Sharing{Notice: notice(rw, r, app)}
-		if !link.Off {
-			pg.Link = &console.SharingLink{App: app, URL: link.URL, Room: link.Room, Why: link.Why}
-		}
-		if pg.SharingForms, err = p.sharingForms(r.Context(), s, sharingPath(app)); err != nil {
-			return err
-		}
-		pg.Find = lookedFor(r)
-		if pg.Frame, err = p.frame(r.Context(), u, "Who can open "+app, "apps"); err != nil {
-			return err
-		}
-		p.show(rw, http.StatusOK, pg)
-		return nil
-	})
+	handle("GET /apps/{app}/sharing", p.appPage) // with the panel open
 	handle("GET /apps/{app}/sharing/everyone", func(rw http.ResponseWriter, r *http.Request, u User) error {
 		app := r.PathValue("app")
 		if _, err := ownApp(r.Context(), p.db, u, app); err != nil {
@@ -431,7 +408,7 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 		if err != nil {
 			return err
 		}
-		p.show(rw, http.StatusOK, &console.SharingEveryone{Frame: f, App: app})
+		p.show(rw, http.StatusOK, &console.SharingEveryone{Frame: f, App: app, OnList: r.URL.Query().Get("from") == fromApps})
 		return nil
 	})
 	handle("POST /apps/{app}/sharing", func(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -462,8 +439,82 @@ func (p *Publisher) sharingPages(handle func(pattern string, f func(rw http.Resp
 		if !inForce {
 			text += " That wasn't in force at once."
 		}
-		return done(rw, r, app, "/sharing", text)
+		setDone(rw, url.QueryEscape(app+" "+text), 60)
+		http.Redirect(rw, r, panelOf(r, app), http.StatusSeeOther)
+		return nil
 	})
+}
+
+const fromApps = "apps" // what a form says that is on the panel on Apps
+
+// panelOf is the address of the panel that a form came from.
+func panelOf(r *http.Request, app string) string {
+	if r.PostForm.Get("from") == fromApps {
+		return "/?share=" + url.QueryEscape(app)
+	}
+	return sharingPath(app)
+}
+
+// sharePanel is where an author chooses who can open an app. It refuses who isn't
+// the author. s may be nil, and is what Shared returns.
+func (p *Publisher) sharePanel(rw http.ResponseWriter, r *http.Request, u User, app string, s *Shared, onList bool) (*console.SharePanel, error) {
+	var err error
+	if s == nil {
+		if s, err = p.Shared(r.Context(), u, app); err != nil {
+			return nil, err
+		}
+	}
+	link, err := p.Invitation(r.Context(), u, app)
+	if err != nil {
+		return nil, err
+	}
+	panel := &console.SharePanel{}
+	if !link.Off {
+		panel.Link = &console.SharingLink{App: app, OnList: onList, URL: link.URL, Room: link.Room, Why: link.Why}
+	}
+	if panel.SharingForms, err = p.sharingForms(r.Context(), s, sharingPath(app)); err != nil {
+		return nil, err
+	}
+	panel.OnList, panel.Find = onList, lookedFor(r)
+	if !panel.Most {
+		if panel.Suggested, err = p.suggested(r.Context(), u, panel.CanAdd); err != nil {
+			return nil, err
+		}
+	}
+	panel.Notice = notice(rw, r, app) // last, as the next page no longer has it
+	return panel, nil
+}
+
+const maxSuggested = 3
+
+// suggested are those of can who are guests of the author's other apps, the most
+// frequent first.
+func (p *Publisher) suggested(ctx context.Context, u User, can []console.Guest) (all []console.Guest, err error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT user_id FROM guests JOIN apps ON apps.name = app
+		WHERE owner = $1 AND deleted IS NULL GROUP BY user_id ORDER BY count(*) DESC, user_id`, u.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if i := slices.IndexFunc(can, func(g console.Guest) bool { return g.ID == id }); i >= 0 && len(all) < maxSuggested {
+			all = append(all, can[i])
+		}
+	}
+	return all, rows.Err()
+}
+
+// sharers are who can open an app, for the button that opens the panel.
+func (s *sharing) sharers() *console.Sharers {
+	all := &console.Sharers{Everyone: s.Everyone}
+	for _, g := range s.Guests {
+		all.Guests = append(all.Guests, console.Guest{ID: g.ID, Full: g.full, Name: g.Called()})
+	}
+	return all
 }
 
 func sharingPath(app string) string { return "/apps/" + url.PathEscape(app) + "/sharing" }
@@ -508,13 +559,13 @@ func (p *Publisher) unsetApps(ctx context.Context, query string, args ...any) (a
 
 // toClose are the apps that are open and that nobody has set.
 func (p *Publisher) toClose(ctx context.Context) ([]unset, error) {
-	roles, err := p.access.Roles(ctx)
+	now, err := p.standing(ctx)
 	if err != nil {
 		return nil, err
 	}
 	all, err := p.unsetApps(ctx, `SELECT name, owner, false, false FROM apps WHERE deleted IS NULL AND everyone AND NOT access_set ORDER BY name`)
 	for i := range all {
-		all[i].former = roles[all[i].owner] != access.Creator
+		all[i].former = now.Roles[all[i].owner] != access.Creator
 	}
 	return all, err
 }

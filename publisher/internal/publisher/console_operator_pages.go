@@ -289,8 +289,12 @@ func whyNoNumbers(use *usage) console.Words {
 
 var roleTexts = map[access.Role]string{access.Creator: "Creator", access.Viewer: "Viewer", "": "No role"}
 
-func whoIs(u person, now *access.Standing) console.OperatorWho {
-	return console.OperatorWho{Name: u.name, ID: u.id, Role: roleTexts[now.Roles[u.id]], Operator: now.Operators[u.id], First: u.firstSeen,
+func whoIs(u person, now *access.Standing, paused map[string]*pausedPerson) console.OperatorWho {
+	var since time.Time
+	if one := paused[u.id]; one != nil {
+		since = one.since
+	}
+	return console.OperatorWho{Paused: since, Name: u.name, ID: u.id, Role: roleTexts[now.Roles[u.id]], Operator: now.Operators[u.id], First: u.firstSeen,
 		Apps: capital(counted(u.apps, "app", "apps")) + ".", Invites: u.invites, InvitedBy: u.invitedBy}
 }
 
@@ -307,16 +311,20 @@ func (p *Publisher) operatorPeople(rw http.ResponseWriter, r *http.Request, u Us
 	if err != nil {
 		return err
 	}
-	now, err := p.access.Standing(r.Context())
+	now, err := p.standing(r.Context())
 	if err != nil {
 		p.log.Error("asking for the roles", "err", err)
 		return errCantAsk
+	}
+	paused, err := pauses(r.Context(), p.db)
+	if err != nil {
+		return err
 	}
 	page := &console.OperatorPeople{}
 	var waiting, rest []console.OperatorWho
 	for _, u := range people {
 		// An operator got in, so they wait for nothing.
-		if who := whoIs(u, now); !now.Knows(u.id) {
+		if who := whoIs(u, now, paused); !now.Knows(u.id) && paused[u.id] == nil {
 			waiting = append(waiting, who)
 		} else {
 			rest = append(rest, who)
@@ -327,7 +335,7 @@ func (p *Publisher) operatorPeople(rw http.ResponseWriter, r *http.Request, u Us
 		return err
 	}
 	for _, id := range neverHere(people, now) {
-		who := whoIs(person{id: id}, now)
+		who := whoIs(person{id: id}, now, paused)
 		who.Login = names[id]
 		rest = append(rest, who)
 	}
@@ -353,12 +361,16 @@ func (p *Publisher) personPage(ctx context.Context, id string) (*console.Operato
 	if err != nil {
 		return nil, err
 	}
-	now, err := p.access.Standing(ctx)
+	now, err := p.standing(ctx)
 	if err != nil {
 		p.log.Error("asking for the roles", "err", err)
 		return nil, errCantAsk
 	}
-	who := whoIs(person{id: id, name: name}, now)
+	paused, err := pauses(ctx, p.db)
+	if err != nil {
+		return nil, err
+	}
+	who := whoIs(person{id: id, name: name}, now, paused)
 	if name == "" {
 		names, err := p.names(ctx)
 		if err != nil {
@@ -372,7 +384,7 @@ func (p *Publisher) personPage(ctx context.Context, id string) (*console.Operato
 		}
 		for _, u := range people {
 			if u.id == id {
-				who = whoIs(u, now)
+				who = whoIs(u, now, paused)
 			}
 		}
 	}
@@ -436,9 +448,10 @@ func (p *Publisher) operatorPerson(rw http.ResponseWriter, r *http.Request, u Us
 }
 
 // differences are where the record and the app server disagree. One that is
-// being deployed does so for a moment, and is left out.
+// being deployed does so for a moment, and is left out. So is one that runs on its
+// author's computer.
 func (p *Publisher) differences(ctx context.Context, there map[string]workerApp) (all []console.Also, lost int, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, live, `+isStopped+`, EXISTS (SELECT 1 FROM versions WHERE app = name AND state NOT IN ('live', 'failed'))
+	rows, err := p.db.QueryContext(ctx, `SELECT name, computer IS NOT NULL, live, `+isStopped+`, EXISTS (SELECT 1 FROM versions WHERE app = name AND state NOT IN ('live', 'failed'))
 		FROM apps WHERE deleted IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, 0, err
@@ -448,8 +461,8 @@ func (p *Publisher) differences(ctx context.Context, there map[string]workerApp)
 	for rows.Next() {
 		var app string
 		var live int
-		var stopped, busy bool
-		if err := rows.Scan(&app, &live, &stopped, &busy); err != nil {
+		var atHome, stopped, busy bool
+		if err := rows.Scan(&app, &atHome, &live, &stopped, &busy); err != nil {
 			return nil, 0, err
 		}
 		known[app] = true
@@ -458,7 +471,7 @@ func (p *Publisher) differences(ctx context.Context, there map[string]workerApp)
 			all = append(all, console.Also{App: app, Text: fmt.Sprintf(format, args...)})
 		}
 		switch {
-		case busy:
+		case busy || atHome:
 		case live != 0 && w.Current == 0 && stopped:
 			differs("The app server has lost it. A rebuild skips it while it is stopped.")
 		case live != 0 && w.Current == 0:
@@ -745,6 +758,9 @@ func (p *Publisher) asksAboutPerson(ctx context.Context, r *http.Request) (*cons
 	if who.Name == "" && who.Login == "" {
 		page.Facts = []console.OperatorFact{mind(phrase("Nobody with this ID has been here yet. Check that it is right."))}
 	}
+	if !who.Paused.IsZero() {
+		page.Facts = append(page.Facts, mind(phrase("They are paused, as their account is disabled in the login. What you choose here counts when that ends.")))
+	}
 	return page, nil
 }
 
@@ -899,6 +915,10 @@ func (p *Publisher) operatorSharing(rw http.ResponseWriter, r *http.Request, u U
 	if err != nil {
 		return errors.Join(errCantAsk, err)
 	}
+	paused, err := pauses(r.Context(), p.db)
+	if err != nil {
+		return err
+	}
 	page := &console.OperatorSharing{}
 	if page.SharingForms, err = p.sharingForms(r.Context(), s, operatorApp(app)+"/access"); err != nil {
 		return err
@@ -913,7 +933,9 @@ func (p *Publisher) operatorSharing(rw http.ResponseWriter, r *http.Request, u U
 			g.Shown = ""
 			g.Notes = append(g.Notes, "Never been here")
 		}
-		if roles[g.ID] == "" {
+		if paused[g.ID] != nil {
+			g.Notes = append(g.Notes, "Paused, so they can’t open it")
+		} else if roles[g.ID] == "" {
 			g.Notes = append(g.Notes, "No role, so they can’t open it")
 		}
 	}

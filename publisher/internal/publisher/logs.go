@@ -63,7 +63,7 @@ func (b *logBudget) take(l logLine) bool {
 	return true
 }
 
-// logSource is an app, or with an empty name the VM itself.
+// logSource is an app in the cloud (what one prints at home stays there), or with an empty name the VM itself.
 type logSource struct {
 	app   string
 	after int64
@@ -110,7 +110,7 @@ func (p *Publisher) collectLogs(ctx context.Context) error {
 }
 
 func (p *Publisher) logSources(ctx context.Context) ([]logSource, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, coalesce(position, 0) FROM (SELECT '' AS name UNION ALL SELECT name FROM apps WHERE live > 0 AND deleted IS NULL)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, coalesce(position, 0) FROM (SELECT '' AS name UNION ALL SELECT name FROM apps WHERE live > 0 AND deleted IS NULL AND computer IS NULL)
 		LEFT JOIN log_positions ON app = name ORDER BY name`)
 	if err != nil {
 		return nil, err

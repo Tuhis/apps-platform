@@ -67,7 +67,7 @@ func (p *Publisher) AdminHandler() http.Handler {
 
 func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 	there, workerErr := p.worker.apps(r.Context())
-	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, live, last, stopped, `+ownerPaused+`, everyone, (SELECT count(*) FROM guests WHERE app = apps.name) FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
+	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, computer IS NOT NULL, live, last, stopped, `+ownerPaused+`, everyone, (SELECT count(*) FROM guests WHERE app = apps.name) FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
 	if err != nil {
 		http.Error(rw, err.Error(), http.StatusInternalServerError)
 		return
@@ -78,13 +78,15 @@ func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var app, owner string
 		var live, last, guests int
-		var stopped, paused, everyone bool
-		if err := rows.Scan(&app, &owner, &live, &last, &stopped, &paused, &everyone, &guests); err != nil {
+		var atHome, stopped, paused, everyone bool
+		if err := rows.Scan(&app, &owner, &atHome, &live, &last, &stopped, &paused, &everyone, &guests); err != nil {
 			http.Error(rw, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		state := there[app].State
-		if live != 0 && there[app].Current == 0 && workerErr == nil {
+		if atHome { // which isn't asked, as it may be away
+			state = "on its author's computer"
+		} else if live != 0 && there[app].Current == 0 && workerErr == nil {
 			state = "not on the app server"
 		}
 		if stopped {
@@ -93,7 +95,7 @@ func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 		if paused {
 			state += " (its author is paused)"
 		}
-		if why := there[app].SecretsError; why != "" {
+		if why := there[app].SecretsError; why != "" && !atHome {
 			state += ", secrets can't be opened: " + strings.Join(strings.Fields(why), " ")
 		}
 		open := "all viewers"
@@ -118,7 +120,7 @@ func (p *Publisher) AdminStop(ctx context.Context, by User, app string) error {
 	if err := p.setStopped(ctx, by, app, true); err != nil {
 		return err
 	}
-	if err := p.worker.stop(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
+	if err := p.at(ctx, app).stop(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
 		return &halfDone{text: "the author can't change " + app + " any more, but it may still run. This is tried again every half a minute", err: err}
 	}
 	return nil
@@ -134,7 +136,7 @@ func (p *Publisher) AdminRelease(ctx context.Context, by User, app string) error
 	} else if n, _ := r.RowsAffected(); n == 1 {
 		return nil
 	}
-	if err := p.worker.start(ctx, app); err != nil {
+	if err := p.at(ctx, app).start(ctx, app); err != nil {
 		return &halfDone{text: "the author can change " + app + " again, but it didn't start", err: err}
 	}
 	return nil
@@ -202,7 +204,19 @@ func (p *Publisher) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, `+ownerPaused+`, paused_ran FROM apps WHERE deleted IS NULL AND (paused_ran OR `+isStopped+`) ORDER BY name`)
+	return p.stopAndStart(ctx, p.cloud(), there)
+}
+
+// stopAndStart stops at a place what the operator has stopped and what belongs to
+// someone who is paused, and starts what ran before a pause that is over. there
+// is what that place has.
+func (p *Publisher) stopAndStart(ctx context.Context, pl *place, there map[string]workerApp) error {
+	where := ""
+	if pl.home != nil {
+		where = pl.home.id
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, `+ownerPaused+`, paused_ran FROM apps
+		WHERE deleted IS NULL AND coalesce(computer, '') = $1 AND (paused_ran OR `+isStopped+`) ORDER BY name`, where)
 	if err != nil {
 		return err
 	}
@@ -229,8 +243,10 @@ func (p *Publisher) check(ctx context.Context) error {
 	var failed error
 	for _, a := range all {
 		running := there[a.name].State == "running"
-		switch {
-		case a.stopped || a.paused:
+		if a.stopped || a.paused {
+			if a.stopped && !a.paused && a.ran { // a release starts it
+				failed = errors.Join(failed, ran(a.name, false))
+			}
 			if !running {
 				continue
 			}
@@ -241,12 +257,12 @@ func (p *Publisher) check(ctx context.Context) error {
 				}
 			}
 			p.log.Info("stopping an app that the operator has stopped, or whose author is paused", "app", a.name)
-			failed = errors.Join(failed, p.worker.stop(ctx, a.name))
-		case running:
-			failed = errors.Join(failed, ran(a.name, false))
-		default:
+			failed = errors.Join(failed, pl.stop(ctx, a.name))
+			continue
+		}
+		if !running {
 			p.log.Info("starting an app whose author isn't paused any more", "app", a.name)
-			err := p.worker.start(ctx, a.name)
+			err := pl.start(ctx, a.name)
 			if refused := (*workerError)(nil); errors.As(err, &refused) {
 				// Once is enough: the author sees that it doesn't run.
 				p.log.Warn("an app didn't start after its author's pause", "app", a.name, "err", err)
@@ -254,8 +270,8 @@ func (p *Publisher) check(ctx context.Context) error {
 				failed = errors.Join(failed, err)
 				continue
 			}
-			failed = errors.Join(failed, ran(a.name, false))
 		}
+		failed = errors.Join(failed, ran(a.name, false))
 	}
 	return failed
 }

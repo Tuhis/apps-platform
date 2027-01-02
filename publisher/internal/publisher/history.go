@@ -16,7 +16,7 @@ const (
 
 // remember adds the report to the history. A report counts once, however many
 // copies of the publisher write it down. The apps are those of the record.
-func (p *Publisher) remember(ctx context.Context, use *usage) error {
+func (p *Publisher) remember(ctx context.Context, use *usage, before map[string]int64) (peaks map[string]int64, err error) {
 	type sample struct {
 		App                              string
 		Memory, Highest, CPU, Data       int64
@@ -27,11 +27,12 @@ func (p *Publisher) remember(ctx context.Context, use *usage) error {
 		Time, Value int64
 	}
 	at, step := use.At.Unix(), int64(pointEvery.Seconds())
-	samples, hits, peaks := []sample{}, []hit{}, map[string]int64{}
+	samples, hits := []sample{}, []hit{}
+	peaks = map[string]int64{}
 	for name, a := range use.Apps {
 		// A peak between two looks shows only in the worker's own highest.
 		highest := a.Memory
-		if was, ok := p.peaks[name]; ok && a.MemoryPeak > was {
+		if was, ok := before[name]; ok && a.MemoryPeak > was {
 			highest = max(highest, a.MemoryPeak)
 		}
 		peaks[name] = a.MemoryPeak
@@ -44,11 +45,11 @@ func (p *Publisher) remember(ctx context.Context, use *usage) error {
 	}
 	newPoints, err := json.Marshal(samples)
 	if err != nil {
-		return err
+		return before, err
 	}
 	newHits, err := json.Marshal(hits)
 	if err != nil {
-		return err
+		return before, err
 	}
 	// Other changes wait meanwhile. What this misses, the next report has.
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
@@ -78,10 +79,10 @@ func (p *Publisher) remember(ctx context.Context, use *usage) error {
 			WHERE app = "App" AND time = point AND memory_max < most`, string(newHits), step)
 		return err
 	})
-	if err == nil {
-		p.peaks = peaks
+	if err != nil {
+		return before, err
 	}
-	return err
+	return peaks, nil
 }
 
 // forget removes what is too old, and what a release that doesn't know the

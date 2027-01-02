@@ -236,10 +236,10 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 		case "invited":
 			who = ""
 		case "add":
-			roles, err := p.access.Roles(ctx)
+			now, err := p.standing(ctx)
 			if err != nil {
 				return "", errors.Join(errCantAsk, err)
-			} else if roles[who] == "" {
+			} else if now.Roles[who] == "" {
 				return "", refuse("they have no role, so they couldn't open it. Give them one first")
 			}
 		case "remove":
