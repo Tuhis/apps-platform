@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.13.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.12.0...publisher/v1.13.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** join without a one-time password, and be asked for a passkey ([#164](https://github.com/Tuhis/apps-platform/issues/164)) ([bd2ac43](https://github.com/Tuhis/apps-platform/commit/bd2ac43bd288dcf6819a230ef4a3ae228052c93f))
+
 ## [1.12.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.11.1...publisher/v1.12.0) (2027-01-02)
 
 
