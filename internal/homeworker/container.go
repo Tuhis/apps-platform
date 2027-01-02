@@ -303,11 +303,11 @@ func (w *Worker) guard(ctx context.Context) error {
 		gone = true
 		w.mu.Lock()
 		defer w.mu.Unlock()
-		for _, e := range w.apps {
-			w.mark(e, true)
-		}
 		if w.stop != nil && w.building {
 			w.stop(errGone)
+		}
+		for _, e := range w.apps {
+			w.mark(e, true)
 		}
 	}
 	err := w.fence.keep(ctx, w.rule, away)
@@ -377,14 +377,34 @@ func (w *Worker) tidy(ctx context.Context) {
 	w.tidied = errors.Join(w.docker.Remove(ctx, buildContainer), w.docker.Remove(ctx, lookContainer)) == nil
 }
 
-// sweepImages removes those that no app has, as an earlier process was ended. It looks
-// only at images that were built here: the computer's owner has others.
+// sweepImages removes those that no app has, as an earlier process was ended. Builds and
+// deployments get their turn between two of them.
 func (w *Worker) sweepImages(ctx context.Context) error {
+	tried := map[string]bool{}
+	var problems []error
+	for {
+		ref, err := w.unwanted(ctx, tried)
+		if ref == "" {
+			return errors.Join(append(problems, err)...)
+		}
+		tried[ref] = true
+		problems = append(problems, err)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(50 * time.Millisecond):
+		}
+	}
+}
+
+// unwanted removes one image that no app has and that wasn't tried, and returns it. It
+// looks only at images that were built here: the computer's owner has others.
+func (w *Worker) unwanted(ctx context.Context, tried map[string]bool) (ref string, err error) {
 	w.builds.Lock()
 	defer w.builds.Unlock()
 	var all []imageInfo
 	if err := w.docker.Call(ctx, "GET", "/images/json?"+url.Values{"filters": {`{"label":["` + labelImage + `"]}`}}.Encode(), nil, &all); err != nil {
-		return err
+		return "", err
 	}
 	wanted := map[string]bool{}
 	w.mu.Lock()
@@ -397,18 +417,19 @@ func (w *Worker) sweepImages(ctx context.Context) error {
 		}
 	}
 	w.mu.Unlock()
-	var problems []error
 	for _, i := range all {
-		if len(i.RepoTags) == 0 {
-			problems = append(problems, w.docker.RemoveImage(ctx, i.ID))
+		names := i.RepoTags
+		if len(names) == 0 {
+			names = []string{i.ID}
 		}
-		for _, tag := range i.RepoTags {
-			if strings.HasPrefix(tag, "apps-home/") && !wanted[tag] {
-				problems = append(problems, w.docker.RemoveImage(ctx, tag))
+		for _, name := range names {
+			ours := name == i.ID || strings.HasPrefix(name, "apps-home/") && !wanted[name]
+			if ours && !tried[name] {
+				return name, w.docker.RemoveImage(ctx, name)
 			}
 		}
 	}
-	return errors.Join(problems...)
+	return "", nil
 }
 
 // dropNameless removes an image that no app has. By its ID alone, another app's with

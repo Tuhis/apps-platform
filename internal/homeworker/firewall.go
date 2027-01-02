@@ -115,27 +115,35 @@ func nft(ctx context.Context, stdin string, args ...string) (string, error) {
 
 // keep sees that the rule holds which should says, asked when it is this one's turn. If
 // it didn't hold for a while, apps may have opened connections that it wouldn't have let
-// through. Then away is called, before it is noted anywhere that it holds again.
+// through. Then away is called, once it holds again or can't be made to. A process that
+// ends before that leaves a file without a rule, by which the next one knows.
 func (f *fence) keep(ctx context.Context, should func() string, away func()) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	// Whoever stops waiting hasn't removed the rule.
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), f.within)
 	defer cancel()
-	text := should()
+	text, gone := should(), false
 	if f.last.Text == "" {
 		err := files.ReadJSON(f.file, &f.last)
-		if err == nil && f.last.Text != text || err != nil && !errors.Is(err, os.ErrNotExist) {
-			away() // another version of this program, or the file was changed meanwhile
-		}
+		// From another version of this program, or the owner's file was changed
+		// meanwhile, or see above.
+		gone = err == nil && f.last.Text != text || err != nil && !errors.Is(err, os.ErrNotExist)
 	}
-	if f.last.Text == text {
-		if now, err := f.run(ctx, "", "list", "table", "inet", tableName); err == nil && now == f.last.Shown {
+	if f.last.Text != "" {
+		now, err := f.run(ctx, "", "list", "table", "inet", tableName)
+		there := err == nil && now == f.last.Shown
+		if there && f.last.Text == text {
 			return nil
 		}
-		away()
+		gone = gone || !there
 	}
 	f.last = loaded{}
+	if gone {
+		if err := files.WriteJSON(f.file, f.last); err != nil {
+			away() // now, while there is a chance to note it
+		}
+	}
 	// In one step, so that there is no moment without one.
 	if _, err := f.run(ctx, "table inet "+tableName+"\ndelete table inet "+tableName+"\n"+text, "-f", "-"); err != nil {
 		return fmt.Errorf("the firewall rule can't be loaded: %w", err)
@@ -146,6 +154,9 @@ func (f *fence) keep(ctx context.Context, should func() string, away func()) err
 	}
 	if !strings.Contains(shown, "apph-") {
 		return errors.New("the firewall rule isn't there after it was loaded")
+	}
+	if gone {
+		away()
 	}
 	f.last = loaded{text, shown}
 	return files.WriteJSON(f.file, f.last)

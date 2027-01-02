@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -1025,5 +1026,70 @@ func TestACancelledLook(t *testing.T) {
 	cancel()
 	if err := e.guard(ctx); err != nil || e.apps["recipes"].app.Stale {
 		t.Error(err, "the app has to start again")
+	}
+}
+
+// The computer's firewall is started again, and then the owner's file is read.
+func TestTheRuleWasAwayAndChanges(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	first := e.docker.get("recipes").ID
+	e.config("[[firewall.allow]]\napp = \"other\"\nto = \"192.0.2.10:631\"")
+	if err := e.Reload(t.Context()); err != nil || e.docker.get("recipes").ID != first {
+		t.Fatal("control: another app's exception started it again: ", err)
+	}
+	e.nft.text = ""
+	e.config("")
+	if err := e.Reload(t.Context()); err != nil || e.docker.get("recipes").ID == first {
+		t.Error("the app goes on with what it opened while the rule was away: ", err)
+	}
+}
+
+// Noting who must start again takes a while on a slow disk. The rule doesn't wait for
+// it, and the next process knows all the same.
+func TestTheRuleIsBackBeforeAnythingIsNoted(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	first := e.docker.get("recipes").ID
+	e.nft.text = ""
+	e.stop, e.building = func(error) {}, true
+	before := e.nft.loads
+	err := e.fence.keep(t.Context(), e.rule, func() {
+		if e.nft.loads == before {
+			t.Error("the rule is still away")
+		}
+		// The process ends here.
+		e.restart(e.port)
+		e.tend(t.Context())
+	})
+	if err != nil || e.docker.get("recipes").ID == first {
+		t.Error("the app goes on with what it opened while the rule was away: ", err)
+	}
+}
+
+// Images are removed one at a time, and builds get their turn between them.
+func TestBuildsDontWaitForAllImages(t *testing.T) {
+	e := setup(t)
+	e.docker.images = []map[string]any{{"Id": "one"}, {"Id": "two"}}
+	e.docker.slow = make(chan struct{})
+	done := make(chan error)
+	go func() { done <- e.sweepImages(t.Context()) }()
+	var turn sync.WaitGroup
+	e.docker.slow <- struct{}{} // the first list
+	turn.Go(func() {
+		e.builds.Lock()
+		defer e.builds.Unlock()
+		e.docker.mu.Lock()
+		defer e.docker.mu.Unlock()
+		if n := len(e.docker.removed); n != 1 {
+			t.Error("its turn came after ", n)
+		}
+	})
+	time.Sleep(20 * time.Millisecond) // it waits, and a mutex is fair to whoever waited for long
+	e.docker.slow <- struct{}{}       // the first image
+	turn.Wait()
+	close(e.docker.slow)
+	if err := <-done; err != nil || len(e.docker.removed) != 2 {
+		t.Error(err, e.docker.removed)
 	}
 }

@@ -83,7 +83,7 @@ func (w *Worker) Watch(ctx context.Context) {
 				said = ""
 			}
 			w.tend(ctx)
-			if !swept { // beside this, as it can take long
+			if !swept && w.tidied { // beside this, as it can take long
 				swept = true
 				go func() {
 					if err := w.sweepImages(ctx); err != nil {
