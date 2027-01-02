@@ -66,6 +66,7 @@ running apps on hardware that one owns, with the same login, sharing and agents.
 | D14 | **Linux first**: Debian 13, Raspberry Pi OS with 64 bits, and Ubuntu from 24.04, on x86 and ARM. | Both the rule and the builder are Linux's own. Docker on Mac and Windows runs in a hidden VM, where neither has been tried |
 | D15 | **The computer's owner can open the rule or turn it off for apps, in a file on the computer** ([how](#the-firewall-rule)). Neither the publisher nor an agent can change it. The console shows what is open. | OD8. It is their network. An order that could do it would give whoever takes over the publisher every home network |
 | D16 | **How many computers a person may connect is a number that an operator sets for each person.** It is 0 until they are approved, and then 1 unless set otherwise. | OD2 |
+| D17 | **No build can change what the next one finds.** Builds share only what comes with the builder's image. *Added 2027-01-02: the first draft kept BuildKit's state between builds.* | [R17's D1 and D2](17-faster-builds.md#decisions). All apps at home are one person's, but one bad package could otherwise leave code in an app that friends visit |
 
 ## Considered and rejected
 
@@ -73,6 +74,7 @@ running apps on hardware that one owns, with the same login, sharing and agents.
 |---|---|
 | A VM of ours on the computer, with gVisor in it | The strongest: a rule outside the VM held even against root in it, when tried. But it takes 3 to 4 GB, which most Raspberry Pis don't have to spare |
 | gVisor directly on the computer | It refuses to start on a Raspberry Pi 5's usual kernel, whose memory pages are 16 KB. It can become an option where it runs |
+| Keeping BuildKit's state between builds | Simple and fast, 5 to 13 s for Go, but see D17 |
 | Only a connection, to something that the user runs themselves | The smallest, but agents couldn't publish. Not what is wanted, and may become an item of its own |
 | Rented servers | The owner, 2027-01-01: it is about people's own machines |
 | A pool where friends run each other's apps | Whoever owns the computer can read the secrets and data of every app on it |
@@ -100,6 +102,7 @@ At home there are fewer layers, and OD1 is whether that is enough:
 | An app or a build step reaches the home network, the computer or another app | The rule. For apps, only as far as the owner left it closed (D15) | HC3 tests, with an ordinary container that reaches the same |
 | An app runs before the rule is there, after a reboot | D7 | HC3 test |
 | A build breaks out of its step | It is an ordinary user's process, without a right to the computer's disk or Docker. The kernel's flaws remain: user namespaces give it more of the kernel to attack than an app has | HC3 tests |
+| A build leaves something for a later build, of the same app or another | Nothing that a build writes is kept (D17) | HC3 test |
 | An app breaks out through a flaw in the kernel | **Nothing** (OD1). It is then on the computer | – |
 | Someone takes over a creator's account or agent | They can run code in a container on that computer, **as they can in the cloud today**. They can't change its limits (D4) or the rule (D15), but they reach what the owner opened in it | HC3 tests |
 | Someone takes over the publisher | The same, on every connected computer. They can't change how apps are confined (D3) or install a program (D13). They also see what is typed as a secret from then on, as in [R12](12-durable-secrets.md#containment) | HC3 tests |
@@ -231,7 +234,7 @@ says so. This needs a change on the private side, and an address there for the r
 | `node`, and the app answers | 45 s | 44 s |
 | `go`, with nothing prepared | 74 s | 74 s |
 | Preparing Go's libraries, once | 104 s | 111 s |
-| `go` after that, and after changes | 5 to 13 s | 5 to 7 s |
+| `go` after that, and after changes, with kept state | 5 to 13 s | 5 to 7 s |
 
 Ubuntu keeps ordinary users from making user namespaces, which rootless BuildKit needs. It worked
 with that restriction left on. What the builder's container gets:
@@ -245,14 +248,16 @@ with that restriction left on. What the builder's container gets:
 - `--oci-worker-no-process-sandbox`. A step can then see and end the builder's own processes, so
   each build gets a new container.
 
-Go's libraries are compiled once into an image that `FROM golang:1.27-alpine` then means. That is
-what the VM does, so the template's Dockerfile stays as it is. BuildKit gets it with
-`--opt context:<name>=oci-layout://…`. The home worker makes it from a source in this repo, again
-when that changes and once a week. A computer with little memory can't: Go's libraries
-weren't ready after 7 minutes with 1 GB. So the release brings the image along, and only computers with 4 GB or
-more may make it themselves. BuildKit's state is kept between builds, which
-[R17](17-faster-builds.md) rejected for the VM: there it would be shared by several people, and here all
-apps are one person's.
+**What builds share** is as in the VM (D17). The builder's image has BuildKit's state in it with Go's
+libraries already compiled, and `FROM golang:1.27-alpine` means that, so the template's Dockerfile stays as
+it is. Each build starts in a new container of that image, and what it writes goes with the container. The
+image is made from a source in this repo and comes with a release. A computer with little memory can't
+make it: Go's libraries weren't ready after 7 minutes with 1 GB.
+
+**The short times for `go` were measured otherwise**: the state was on a volume that builds could write to and
+that was kept between them. The prepared image was passed with `--opt context:<name>=oci-layout://…`. In the VM,
+the way chosen here takes [5 to 7 s](17-faster-builds.md). `HC3` measures it at home. `python`, `node`
+and `go` with nothing prepared were each built without any kept state.
 
 **Not tested yet**: a real Raspberry Pi, Ubuntu 24.04, Raspberry Pi OS, a network for each app
 instead of one for all, and a build that runs out of memory or disk. The rule tried here refused private
@@ -274,7 +279,7 @@ have passed, `home.nix` included. The workflow:
 
 1. builds the program for x86 and ARM,
 2. writes a list with the version and each file's SHA-256, also of the builder's image, the
-   firewall rule and Go's prepared image,
+   firewall rule,
 3. has GitHub sign the list, and publishes the release.
 
 **An update:**
@@ -311,7 +316,7 @@ Nobody but the owner can connect a computer before M2.
 |---|---|---|
 | **HC1** | The publisher knows several places to run, also several of one person's | Tests with two workers: each app's orders go to its own. With one away, the other's apps are deployed, deleted and listed as before, also for the same author. A deployment to the one that is away is refused at once, and one under way ends after the time. What a worker says about an app that isn't on it is left out: state, usage, logs and secrets. The release before works with the new tables. Nothing can place an app at home yet, and production behaves as before |
 | **HC2** | The relay, and connecting a computer | Tests: a computer that refuses every connection is connected with a code and takes orders and visits, WebSockets too. A used or old code is refused. A computer that was cut off is refused at once and after a restart of the relay. The relay can't give an order of its own. A computer gets no visit for an app that is elsewhere. Limits hold for one computer while another isn't slowed. Visitors get a page when it is away |
-| **HC3** | The home worker, for x86 and ARM | In a booted VM with ordinary Docker, `nixos/tests/home.nix`: all templates are published, rolled back, stopped and deleted, and a version that doesn't start gives back the old one with its data. **Each of these is refused while an ordinary container does it**: reaching a device at home, the computer by each of its addresses, and another app, from an app and from a build step. Apps wait for the rule after a reboot, and stop if it is taken away. A builder that can't be rootless stops the installation. An order with a field too many is refused. **The file (D15)**: an exception lets that app reach that device and port, and not another app, another port or a build step. With the rule off apps reach the device and build steps don't. A mistake in the file changes nothing, and no order changes the rule. The user's other containers keep running and keep their network. The builder is also tried on GitHub's Ubuntu runner, which has the restriction on namespaces |
+| **HC3** | The home worker, for x86 and ARM | In a booted VM with ordinary Docker, `nixos/tests/home.nix`: all templates are published, rolled back, stopped and deleted, and a version that doesn't start gives back the old one with its data. **Each of these is refused while an ordinary container does it**: reaching a device at home, the computer by each of its addresses, and another app, from an app and from a build step. Apps wait for the rule after a reboot, and stop if it is taken away. A build changes and deletes what was prepared, and the next one, of the same app and of another, finds the original. A builder that can't be rootless stops the installation. An order with a field too many is refused. **The file (D15)**: an exception lets that app reach that device and port, and not another app, another port or a build step. With the rule off apps reach the device and build steps don't. A mistake in the file changes nothing, and no order changes the rule. The user's other containers keep running and keep their network. The builder is also tried on GitHub's Ubuntu runner, which has the restriction on namespaces |
 | **HC4** | The default, `run_on` and the console | Tests: without a computer, agents see nothing new. With one as default, `create_app` places the app there and says so. `run_on` overrides it, and another person's computer is refused as if it didn't exist. An agent can't change the default. Removing the computer makes the default the cloud. Nobody connects more computers than an operator set. The console shows away and since when, and an open rule also beside sharing. **M1**: on a real Raspberry Pi 5, HC3's refusals hold, and the owner publishes an app that a friend opens |
 | **HC5** | Signed releases, the installer and updates | Tests: each of these is refused while the same file, rightly signed, is installed: no signature, one from another repo, from another workflow or branch of this one, a changed file, and an older version. A new version that doesn't connect is replaced by the old one, with apps running all the time. With updates off nothing is installed. Installing and removing leave the rest of the computer as it was |
 | **HC6** | Small computers, and a friend | On the owner's older Raspberry Pi: HC3's refusals, the times and memory of each template's build with the prepared image, and a week in use. The smallest computer is settled (OD7), and the installer refuses smaller ones. **M2**: a creator connects a computer from the page alone |
