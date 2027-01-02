@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.12.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.11.1...publisher/v1.12.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** creators choose whether new apps run on their own computer ([#165](https://github.com/Tuhis/apps-platform/issues/165)) ([2761c57](https://github.com/Tuhis/apps-platform/commit/2761c57abee1092431957d33ecb42a3d637a9a61))
+
 ## [1.11.1](https://github.com/Tuhis/apps-platform/compare/publisher/v1.11.0...publisher/v1.11.1) (2027-01-02)
 
 
