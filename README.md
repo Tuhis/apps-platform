@@ -609,9 +609,12 @@ For each computer there are limits (`relay.go`): 100 visits at a time, 50 new on
 300, and 100 Mbit/s each way for visits, and as much again for orders. What is over gets a 503 page. Orders have
 a connection of their own, so visits can't hold them up.
 
+One visit alone is slower: about 40 KB can be under way to or from the computer, so with 50 ms there and back it gets
+at most 6.6 Mbit/s. In return, visits that stall don't hold up the others.
+
 | Metric | Is |
 |---|---|
-| `apps_relay_computers`, `apps_relay_computers_connected` | How many may connect, and how many are connected |
+| `apps_relay_computers`, `apps_relay_computers_connected` | How many may connect, and how many are connected, `for` `orders` and for `visits`. If only the second is lower, visitors see that the app is away |
 | `apps_relay_told_timestamp_seconds` | When the publisher last told it. 0 if it hasn't since the start |
 | `apps_relay_visits_total` | Visits by `result`: `passed`, `away`, `busy`, or `none` if the app isn't there or is stopped |
 
@@ -621,7 +624,7 @@ The publisher uses it with these settings. Without `RELAY_URL`, nobody can conne
 |---|---|
 | `RELAY_URL` | The relay's `ORDERS_LISTEN`, with `http://` |
 | `RELAY_KEY_FILE` | The same key as the relay's, 32 characters or more |
-| `RELAY_ADDRESS` | Where computers connect, with `https://`. What is in front of the publisher must also let `/connect-computer` through without a login, as a computer has none |
+| `RELAY_ADDRESS` | Where computers connect, with `https://`. What is in front of the publisher must also let `/connect-computer` through without a login, as a computer has none. **If it is changed, every computer has to be connected again**, as each keeps the address it was given, and signs it |
 | `ORDERS_KEY_FILE` | 32 random characters or more, which make the key that computers take orders from. The relay must not have it. **If it is lost or changed, every computer has to be connected again** |
 
 The computer's side is in `internal/home`, in the root module. `publisher/internal/home` is a link to it, for the tests.

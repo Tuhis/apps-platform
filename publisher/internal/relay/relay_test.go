@@ -785,3 +785,28 @@ func TestAVisitorWhoWaitsLong(t *testing.T) {
 		}
 	}
 }
+
+func TestMetricsShowWhichConnectionIsAway(t *testing.T) {
+	e := setup(t, Config{})
+	attic := e.computer("attic", nobody, nobody)
+	e.tell(Table{Computers: map[string]Computer{attic.id: attic.with()}})
+	e.waitFor("the computer", func() bool { return e.connected(attic) })
+	want := func(orders, visits int) {
+		t.Helper()
+		rw := httptest.NewRecorder()
+		e.g.Load().Status().ServeHTTP(rw, httptest.NewRequest("GET", "/metrics", nil))
+		for kind, n := range map[string]int{"orders": orders, "visits": visits} {
+			if line := fmt.Sprintf("\napps_relay_computers_connected{for=%q} %d\n", kind, n); !strings.Contains(rw.Body.String(), line) {
+				t.Error("no ", line, rw.Body)
+			}
+		}
+	}
+	want(1, 1)
+	g := e.g.Load()
+	g.mu.Lock()
+	away := g.links[way{forVisits, attic.id}]
+	delete(g.links, way{forVisits, attic.id})
+	g.mu.Unlock()
+	defer away.close()
+	want(1, 0)
+}

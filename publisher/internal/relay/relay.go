@@ -377,11 +377,9 @@ func (g *Relay) Status() http.Handler {
 	})
 	mux.HandleFunc("GET /metrics", func(rw http.ResponseWriter, _ *http.Request) {
 		g.mu.Lock()
-		told, known, connected := g.told, len(g.table.Computers), 0
+		told, known, connected := g.told, len(g.table.Computers), map[string]int{}
 		for w := range g.links {
-			if w.kind == forOrders {
-				connected++
-			}
+			connected[w.kind]++
 		}
 		g.mu.Unlock()
 		rw.Header().Set("Content-Type", "text/plain; version=0.0.4")
@@ -389,13 +387,17 @@ func (g *Relay) Status() http.Handler {
 			fmt.Fprintf(rw, "# HELP %s %s\n# TYPE %s gauge\n%s %d\n", name, help, name, name, v)
 		}
 		gauge("apps_relay_computers", "Computers that may connect.", int64(known))
-		gauge("apps_relay_computers_connected", "Computers that are connected.", int64(connected))
+		n := "apps_relay_computers_connected"
+		fmt.Fprintf(rw, "# HELP %s Computers that are connected, by what the connection is for.\n# TYPE %s gauge\n", n, n)
+		for _, kind := range []string{forOrders, forVisits} {
+			fmt.Fprintf(rw, "%s{for=%q} %d\n", n, kind, connected[kind])
+		}
 		at := int64(0)
 		if !told.IsZero() {
 			at = told.Unix()
 		}
 		gauge("apps_relay_told_timestamp_seconds", "When the publisher last told which computers and apps there are. 0 if it hasn't since the start.", at)
-		n := "apps_relay_visits_total"
+		n = "apps_relay_visits_total"
 		fmt.Fprintf(rw, "# HELP %s Visits to apps at home, by what became of them.\n# TYPE %s counter\n", n, n)
 		for _, c := range []struct {
 			result string
