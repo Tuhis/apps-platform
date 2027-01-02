@@ -1,4 +1,4 @@
-package worker
+package sealed
 
 import (
 	"bytes"
@@ -23,7 +23,7 @@ type vectors struct {
 
 func readVectors(t *testing.T) (v vectors) {
 	t.Helper()
-	b, err := os.ReadFile("testdata/sealed-v1.json")
+	b, err := os.ReadFile("../worker/testdata/sealed-v1.json")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -35,15 +35,15 @@ func readVectors(t *testing.T) (v vectors) {
 
 func TestSealedFormat(t *testing.T) {
 	v := readVectors(t)
-	private, err := parsePrivateKey([]byte(v.PrivateKey + "\n"))
+	private, err := ParsePrivateKey([]byte(v.PrivateKey + "\n"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	public, err := parsePublicKey([]byte(v.PublicKey))
+	public, err := ParsePublicKey([]byte(v.PublicKey))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(private.PublicKey().Bytes(), public.Bytes()) || keyID(public.Bytes()) != v.KeyID {
+	if !bytes.Equal(private.PublicKey().Bytes(), public.Bytes()) || KeyID(public.Bytes()) != v.KeyID {
 		t.Fatal("the keys don't belong together")
 	}
 	if len(v.Values) == 0 {
@@ -55,22 +55,22 @@ func TestSealedFormat(t *testing.T) {
 		if got := base64.StdEncoding.EncodeToString(sealInfo(x.App, x.Name)); got != x.Info {
 			t.Errorf("%s %s: info is %s", x.App, x.Name, got)
 		}
-		if got, err := unseal(private, x.App, x.Name, sealed); err != nil || !bytes.Equal(got, value) {
+		if got, err := Unseal(private, x.App, x.Name, sealed); err != nil || !bytes.Equal(got, value) {
 			t.Errorf("%s %s: %v", x.App, x.Name, err)
 		}
-		if len(sealed) != len(value)+sealOverhead {
+		if len(sealed) != len(value)+Overhead {
 			t.Errorf("%s %s: %d bytes for %d", x.App, x.Name, len(sealed), len(value))
 		}
 		for _, other := range [][2]string{{"other", x.Name}, {x.App, "OTHER"}} {
-			if _, err := unseal(private, other[0], other[1], sealed); err == nil {
+			if _, err := Unseal(private, other[0], other[1], sealed); err == nil {
 				t.Errorf("%s %s opens as %v", x.App, x.Name, other)
 			}
 		}
-		again, err := seal(public, x.App, x.Name, value)
+		again, err := Seal(public, x.App, x.Name, value)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got, err := unseal(private, x.App, x.Name, again); err != nil || !bytes.Equal(got, value) {
+		if got, err := Unseal(private, x.App, x.Name, again); err != nil || !bytes.Equal(got, value) {
 			t.Errorf("%s %s, sealed here: %v", x.App, x.Name, err)
 		}
 	}

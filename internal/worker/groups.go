@@ -12,6 +12,8 @@ import (
 	"strings"
 	"syscall"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/files"
 )
 
 // The VM's memory and CPU are shared by the system, the builds and the apps
@@ -273,7 +275,7 @@ func (w *Worker) keepHistory(e *entry) {
 	name := e.app.Name
 	b, _ := json.Marshal(e.use.history)
 	w.mu.Unlock()
-	if err := writeFile(w.historyFile(name), b, 0o600); err != nil && !os.IsNotExist(err) {
+	if err := files.WriteFile(w.historyFile(name), b, 0o600); err != nil && !os.IsNotExist(err) {
 		w.log.Warn("keeping an app's events", "app", name, "err", err)
 	}
 }
@@ -289,8 +291,8 @@ func (w *Worker) giveUp(ctx context.Context, e *entry) {
 	if current, err := w.entry(a.Name); err != nil || current != e || a.Pending != nil || a.Stopped {
 		return
 	}
-	last, _ := w.docker.logs(ctx, containerName(a.Name), 5000, w.cfg.MaxLog)
-	if err := writeFile(w.lastLog(a.Name), []byte(last), 0o600); err != nil {
+	last, _ := w.docker.Logs(ctx, containerName(a.Name), 5000, w.cfg.MaxLog)
+	if err := files.WriteFile(w.lastLog(a.Name), []byte(last), 0o600); err != nil {
 		w.log.Warn("keeping the last output", "app", a.Name, "err", err)
 	}
 	if err := w.update(e, func(a *App) { a.Stopped, a.Crashed = true, true }); err != nil {
@@ -302,7 +304,7 @@ func (w *Worker) giveUp(ctx context.Context, e *entry) {
 	w.mu.Unlock()
 	w.keepHistory(e)
 	w.log.Warn("stopped an app that keeps crashing", "app", a.Name)
-	if err := w.docker.remove(ctx, containerName(a.Name)); err != nil {
+	if err := w.docker.Remove(ctx, containerName(a.Name)); err != nil {
 		w.log.Error("stopping an app that keeps crashing", "app", a.Name, "err", err) // housekeeping tries again
 	}
 	if err := w.route(ctx); err != nil {

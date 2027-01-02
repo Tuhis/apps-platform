@@ -3,7 +3,6 @@ package worker
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -15,12 +14,14 @@ import (
 	"strconv"
 	"syscall"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/files"
+	"github.com/Tuhis/apps-platform/internal/image"
 )
 
 var (
 	// Also a DNS label, a directory name and part of a container name.
-	appRE    = regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}[a-z0-9]$`)
-	secretRE = regexp.MustCompile(`^[A-Z][A-Z0-9_]{0,63}$`)
+	appRE = regexp.MustCompile(`^[a-z][a-z0-9-]{1,38}[a-z0-9]$`)
 )
 
 // App is what the worker knows about one app. It lives on the appdata disk
@@ -103,18 +104,18 @@ func (w *Worker) snapshotDir(name string, version int) string {
 }
 
 func (w *Worker) save(a *App) error {
-	return writeJSON(filepath.Join(w.appDir(a.Name), "app.json"), a)
+	return files.WriteJSON(filepath.Join(w.appDir(a.Name), "app.json"), a)
 }
 
 func (w *Worker) loadApps() (map[string]*App, error) {
-	files, err := filepath.Glob(filepath.Join(w.cfg.AppData, "apps", "*", "app.json"))
+	all, err := filepath.Glob(filepath.Join(w.cfg.AppData, "apps", "*", "app.json"))
 	if err != nil {
 		return nil, err
 	}
 	apps := map[string]*App{}
-	for _, f := range files {
+	for _, f := range all {
 		a := &App{}
-		if err := readJSON(f, a); err != nil {
+		if err := files.ReadJSON(f, a); err != nil {
 			return nil, err
 		}
 		if a.Name != filepath.Base(filepath.Dir(f)) || !appRE.MatchString(a.Name) {
@@ -167,7 +168,7 @@ func (w *Worker) needRoom() error {
 	}
 	// Small files take a whole block each, hence the 2 GB. The number of files
 	// is fixed on ext4. Where it isn't, both of its numbers may be zero.
-	if int64(fs.Bavail)*int64(fs.Bsize) < w.cfg.BuildDisk+2*w.cfg.MaxImage+2<<30 || (fs.Files > 0 && fs.Ffree < maxFiles) {
+	if int64(fs.Bavail)*int64(fs.Bsize) < w.cfg.BuildDisk+2*w.cfg.MaxImage+2<<30 || (fs.Files > 0 && fs.Ffree < image.MaxFiles) {
 		return full
 	}
 	return nil
@@ -189,7 +190,7 @@ func (w *Worker) nextProject() (int, error) {
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return 0, err
 	}
-	return last + 1, writeFile(file, []byte(strconv.Itoa(last+1)), 0o600)
+	return last + 1, files.WriteFile(file, []byte(strconv.Itoa(last+1)), 0o600)
 }
 
 // clone copies a directory's contents. Reflinks make it take no time or space.
@@ -246,7 +247,7 @@ func (w *Worker) restore(ctx context.Context, a *App, version int) error {
 // secrets are those that no publisher has sealed yet, in plaintext.
 func (w *Worker) secrets(app string) (map[string]string, error) {
 	s := map[string]string{}
-	err := readJSON(w.plainFile(app), &s)
+	err := files.ReadJSON(w.plainFile(app), &s)
 	if errors.Is(err, os.ErrNotExist) {
 		err = nil
 	} else if err != nil && !errors.As(err, new(*fs.PathError)) {
@@ -257,64 +258,7 @@ func (w *Worker) secrets(app string) (map[string]string, error) {
 }
 
 func (w *Worker) saveSecrets(app string, s map[string]string) error {
-	return writeJSON(w.plainFile(app), s)
-}
-
-func readJSON(path string, v any) error {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return err
-	}
-	if err := json.Unmarshal(b, v); err != nil {
-		return fmt.Errorf("%s: %w", path, err)
-	}
-	return nil
-}
-
-func writeJSON(path string, v any) error {
-	b, err := json.MarshalIndent(v, "", "  ")
-	if err != nil {
-		return err
-	}
-	return writeFile(path, append(b, '\n'), 0o600)
-}
-
-// writeFile replaces a file in one step, so a crash leaves the old one or the
-// new one.
-func writeFile(path string, b []byte, mode os.FileMode) error {
-	f, err := os.CreateTemp(filepath.Dir(path), ".tmp-*")
-	if err != nil {
-		return err
-	}
-	defer os.Remove(f.Name())
-	if err := f.Chmod(mode); err != nil {
-		f.Close()
-		return err
-	}
-	if _, err := f.Write(b); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Sync(); err != nil {
-		f.Close()
-		return err
-	}
-	if err := f.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(f.Name(), path); err != nil {
-		return err
-	}
-	return syncDir(filepath.Dir(path)) // or the new name could be lost in a power cut
-}
-
-func syncDir(path string) error {
-	dir, err := os.Open(path)
-	if err != nil {
-		return err
-	}
-	defer dir.Close()
-	return dir.Sync()
+	return files.WriteJSON(w.plainFile(app), s)
 }
 
 func run(ctx context.Context, name string, args ...string) error {

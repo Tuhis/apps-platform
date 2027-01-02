@@ -1,4 +1,5 @@
-package worker
+// Package image checks what a build made before Docker gets it.
+package image
 
 import (
 	"archive/tar"
@@ -18,14 +19,14 @@ import (
 // The image comes out of a sandbox that ran a friend's build, so it may not be
 // what BuildKit would have written. Docker would accept an archive with several
 // images and any names in it, and a name can replace another app's image or the
-// builder's. It would also unpack a small layer to any size. imageFilter passes
+// builder's. It would also unpack a small layer to any size. Filter passes
 // the archive on to Docker while reading it, and fails before the end if it is
-// anything but one nameless image that is complete in itself and at most max
+// anything but one nameless image that is complete in itself and at most Max
 // bytes large when unpacked. Docker discards an archive that breaks off.
-type imageFilter struct {
-	max      int64 // bytes in total
-	maxFiles int
-	id       string // valid once copy has returned without an error
+type Filter struct {
+	Max      int64 // bytes in total
+	MaxFiles int
+	ID       string // valid once Copy has returned without an error
 
 	out   *tar.Writer
 	blobs map[string]blob // by digest
@@ -43,14 +44,14 @@ var (
 )
 
 var (
-	errNoImage = errors.New("the build produced no image")
+	ErrNone = errors.New("the build produced no image")
 )
 
 const (
 	maxMetadata = 1 << 20
 	maxEntries  = 500     // of the archive
 	maxLayers   = 127     // as Docker
-	maxFiles    = 500_000 // in all layers, directories included: they take inodes
+	MaxFiles    = 500_000 // in all layers, directories included: they take inodes
 )
 
 // The device files that base images of some distributions have, by major and
@@ -67,10 +68,10 @@ var plainDevices = map[[2]int64]bool{
 	{5, 2}: true, // ptmx
 }
 
-// copy leaves out the end of the archive, so that Docker doesn't take the image
-// yet. finish adds it.
-func (f *imageFilter) copy(dst io.Writer, src io.Reader) error {
-	limited := &io.LimitedReader{R: src, N: f.max + 1}
+// Copy leaves out the end of the archive, so that Docker doesn't take the image
+// yet. Finish adds it.
+func (f *Filter) Copy(dst io.Writer, src io.Reader) error {
+	limited := &io.LimitedReader{R: src, N: f.Max + 1}
 	in := tar.NewReader(limited)
 	f.out = tar.NewWriter(dst)
 	f.blobs = map[string]blob{}
@@ -103,7 +104,7 @@ func (f *imageFilter) copy(dst io.Writer, src io.Reader) error {
 		}
 		// Not the same as what is read: a sparse file claims zeros that aren't
 		// in the archive, and the reader makes them up.
-		if total += h.Size; total > f.max || total < 0 {
+		if total += h.Size; total > f.Max || total < 0 {
 			return f.tooLarge()
 		}
 		// A new header, so that nothing odd in the old one gets through.
@@ -122,8 +123,8 @@ func (f *imageFilter) copy(dst io.Writer, src io.Reader) error {
 			return err
 		}
 	}
-	if f.id == "" || !seen["manifest.json"] || !seen["oci-layout"] {
-		return errNoImage
+	if f.ID == "" || !seen["manifest.json"] || !seen["oci-layout"] {
+		return ErrNone
 	}
 	if err := f.checkImage(); err != nil {
 		return err
@@ -137,17 +138,17 @@ func (f *imageFilter) copy(dst io.Writer, src io.Reader) error {
 	return nil
 }
 
-func (f *imageFilter) finish() error { return f.out.Close() }
+func (f *Filter) Finish() error { return f.out.Close() }
 
-func (f *imageFilter) tooLarge() error {
-	return fmt.Errorf("the image is larger than %d MB", f.max>>20)
+func (f *Filter) tooLarge() error {
+	return fmt.Errorf("the image is larger than %d MB", f.Max>>20)
 }
 
-func (f *imageFilter) tooManyFiles() error {
-	return fmt.Errorf("the image has more than %d files", f.maxFiles)
+func (f *Filter) tooManyFiles() error {
+	return fmt.Errorf("the image has more than %d files", f.MaxFiles)
 }
 
-func (f *imageFilter) metadata(name string, size int64, body io.Reader) error {
+func (f *Filter) metadata(name string, size int64, body io.Reader) error {
 	if size > maxMetadata {
 		return fmt.Errorf("%s in the image is too large", name)
 	}
@@ -175,7 +176,7 @@ func (f *imageFilter) metadata(name string, size int64, body io.Reader) error {
 }
 
 // blob reads a layer, or one of the two JSON files that describe the image.
-func (f *imageFilter) blob(digest string, body io.Reader) error {
+func (f *Filter) blob(digest string, body io.Reader) error {
 	hash := sha256.New()
 	r := bufio.NewReader(io.TeeReader(body, hash))
 	start, err := r.Peek(262)
@@ -203,7 +204,7 @@ func (f *imageFilter) blob(digest string, body io.Reader) error {
 }
 
 // layer adds up what a layer unpacks to. Docker reads it with the same library.
-func (f *imageFilter) layer(start []byte, r io.Reader) (size int64, files int, err error) {
+func (f *Filter) layer(start []byte, r io.Reader) (size int64, files int, err error) {
 	// Docker recognizes compression by the first bytes. A tar starts with a
 	// file name, padded with zeros, and no such name looks compressed.
 	for _, c := range start {
@@ -224,7 +225,7 @@ func (f *imageFilter) layer(start []byte, r io.Reader) (size int64, files int, e
 		if err != nil {
 			return 0, 0, fmt.Errorf("reading a layer: %w", err)
 		}
-		if size += h.Size; size > f.max || size < 0 {
+		if size += h.Size; size > f.Max || size < 0 {
 			return 0, 0, f.tooLarge()
 		}
 		// Unpacking also makes the directories that a name merely implies.
@@ -244,7 +245,7 @@ func (f *imageFilter) layer(start []byte, r io.Reader) (size int64, files int, e
 			dirs[key] = true
 			files++
 		}
-		if files > f.maxFiles {
+		if files > f.MaxFiles {
 			return 0, 0, f.tooManyFiles()
 		}
 	}
@@ -255,7 +256,7 @@ func (f *imageFilter) layer(start []byte, r io.Reader) (size int64, files int, e
 // checkImage follows the index to the manifest and from there to the config and
 // the layers. All must be in the archive: Docker would look for a missing one
 // among what it has, which is other apps' images.
-func (f *imageFilter) checkImage() error {
+func (f *Filter) checkImage() error {
 	type descriptor struct{ Digest string }
 	var config struct {
 		RootFS struct {
@@ -267,7 +268,7 @@ func (f *imageFilter) checkImage() error {
 		Config    descriptor
 		Layers    []descriptor
 	}
-	b := f.blobs[f.id].json
+	b := f.blobs[f.ID].json
 	if b == nil {
 		return errors.New("the image has no manifest")
 	}
@@ -304,17 +305,17 @@ func (f *imageFilter) checkImage() error {
 		if config.RootFS.DiffIDs[i] != l.Digest {
 			return errors.New("the image's config doesn't match its layers")
 		}
-		if size += b.size; size > f.max {
+		if size += b.size; size > f.Max {
 			return f.tooLarge()
 		}
-		if files += b.files; files > f.maxFiles {
+		if files += b.files; files > f.MaxFiles {
 			return f.tooManyFiles()
 		}
 	}
 	return nil
 }
 
-func (f *imageFilter) checkIndex(b []byte) error {
+func (f *Filter) checkIndex(b []byte) error {
 	var index struct {
 		Manifests []struct {
 			MediaType   string            `json:"mediaType"`
@@ -340,7 +341,7 @@ func (f *imageFilter) checkIndex(b []byte) error {
 			return fmt.Errorf("index.json: unexpected annotation %.80q", k)
 		}
 	}
-	f.id = m.Digest
+	f.ID = m.Digest
 	return nil
 }
 

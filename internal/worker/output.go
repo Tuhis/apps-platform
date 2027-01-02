@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
 )
 
 // The publisher collects what apps and the VM's own services wrote, for the
@@ -43,9 +45,9 @@ func (r *room) take(l Line) bool {
 
 // output returns what a container wrote after a time, oldest first, and
 // whether there is more.
-func (d *docker) output(ctx context.Context, name string, after int64, max int) (lines []Line, more bool, err error) {
+func output(ctx context.Context, d *docker.Client, name string, after int64, max int) (lines []Line, more bool, err error) {
 	from, now := after+1, time.Now().UnixNano()
-	res, err := d.do(ctx, "GET", fmt.Sprintf("/containers/%s/logs?stdout=1&stderr=1&timestamps=1&since=%d.%09d", name, from/1e9, from%1e9), nil, "")
+	res, err := d.Do(ctx, "GET", fmt.Sprintf("/containers/%s/logs?stdout=1&stderr=1&timestamps=1&since=%d.%09d", name, from/1e9, from%1e9), nil, "")
 	if err != nil {
 		return nil, false, err
 	}
@@ -208,8 +210,8 @@ func (w *Worker) output(_ http.ResponseWriter, r *http.Request) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	lines, more, err := w.docker.output(r.Context(), containerName(name), after, maxOutput)
-	if err != nil && !isStatus(err, http.StatusNotFound) { // stopped, or between two versions
+	lines, more, err := output(r.Context(), w.docker, containerName(name), after, maxOutput)
+	if err != nil && !docker.IsStatus(err, http.StatusNotFound) { // stopped, or between two versions
 		return nil, err
 	}
 	return m{"lines": append([]Line{}, lines...), "more": more}, nil

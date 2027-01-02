@@ -12,6 +12,8 @@ import (
 	"path"
 	"strings"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
 )
 
 // Builds keep nothing for each other, so each would download its base image,
@@ -42,9 +44,9 @@ func (w *Worker) readyImage() string {
 // builder is the image to build with.
 func (w *Worker) builder(ctx context.Context) string {
 	if w.cfg.Toolchain.Source != "" {
-		if _, err := w.docker.image(ctx, w.readyImage()); err == nil {
+		if _, err := w.docker.Image(ctx, w.readyImage()); err == nil {
 			return w.readyImage()
-		} else if !isStatus(err, 404) {
+		} else if !docker.IsStatus(err, 404) {
 			w.log.Warn("looking for the prepared builder", "err", err)
 		}
 	}
@@ -72,7 +74,7 @@ func (w *Worker) Prepare(ctx context.Context) {
 	}
 	for {
 		wait := w.cfg.SettleEvery.Duration
-		if i, err := w.docker.image(ctx, w.readyImage()); err != nil || time.Since(i.Created) > w.cfg.Toolchain.Refresh.Duration {
+		if i, err := w.docker.Image(ctx, w.readyImage()); err != nil || time.Since(i.Created) > w.cfg.Toolchain.Refresh.Duration {
 			begin := time.Now()
 			err := w.prepare(ctx)
 			switch {
@@ -125,8 +127,8 @@ func (w *Worker) makeReady(ctx context.Context) error {
 	clean := context.WithoutCancel(ctx)
 	defer w.cleanBuild(clean)
 	// Also of a worker that died, and the image that this one replaces.
-	defer w.docker.pruneNameless(clean)
-	if err := w.docker.remove(ctx, readyContainer); err != nil {
+	defer w.docker.PruneNameless(clean)
+	if err := w.docker.Remove(ctx, readyContainer); err != nil {
 		return err
 	}
 
@@ -144,7 +146,7 @@ func (w *Worker) makeReady(ctx context.Context) error {
 		fw.CloseWithError(err)
 		r.CloseWithError(err)
 	}()
-	id, err := w.docker.addLayer(ctx, w.cfg.BuilderImage, readyContainer, files)
+	id, err := w.docker.AddLayer(ctx, w.cfg.BuilderImage, readyContainer, files)
 	files.CloseWithError(errors.New("docker stopped reading"))
 	if madeErr := <-made; madeErr != nil && !errors.Is(madeErr, io.ErrClosedPipe) {
 		err = madeErr // the reason for Docker's
@@ -159,13 +161,13 @@ func (w *Worker) makeReady(ctx context.Context) error {
 		return fmt.Errorf("trying it: %w", err)
 	}
 	repo, tag, _ := strings.Cut(w.readyImage(), ":")
-	if err := w.docker.tag(ctx, id, repo, tag); err != nil {
+	if err := w.docker.Tag(ctx, id, repo, tag); err != nil {
 		return err
 	}
-	old, err := w.docker.tags(ctx, readyRepo, readyRepo+":")
+	old, err := w.docker.Tags(ctx, readyRepo, readyRepo+":")
 	for _, t := range old {
 		if t != w.readyImage() {
-			err = errors.Join(err, w.docker.removeImage(ctx, t))
+			err = errors.Join(err, w.docker.RemoveImage(ctx, t))
 		}
 	}
 	if err != nil {
@@ -185,12 +187,12 @@ func (w *Worker) runBuilder(ctx context.Context, image string, out io.Writer, co
 	if err := w.readyBuild(ctx); err != nil {
 		return err
 	}
-	log := &tail{max: 2000}
+	log := &docker.Tail{Max: 2000}
 	cmd := exec.CommandContext(ctx, "docker", w.buildArgs(image, command...)...)
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = source, out, log
 	err = cmd.Run()
 	// Ending the command doesn't end the container.
-	if removeErr := w.docker.remove(context.WithoutCancel(ctx), buildContainer); err == nil {
+	if removeErr := w.docker.Remove(context.WithoutCancel(ctx), buildContainer); err == nil {
 		err = removeErr
 	}
 	if ctx.Err() != nil {

@@ -12,6 +12,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/Tuhis/apps-platform/internal/sealed"
 	"github.com/Tuhis/apps-platform/internal/worker"
 )
 
@@ -50,9 +51,9 @@ func command(args []string, keys string) error {
 		if out.Mode()&os.ModeNamedPipe == 0 {
 			return errors.New("the private key goes to standard output: pipe it into what encrypts it, not to a file or a terminal")
 		}
-		return worker.NewKey(os.Stdout, os.Stderr)
+		return sealed.NewKey(os.Stdout, os.Stderr)
 	case len(args) == 2 && args[0] == "check-key":
-		return worker.CheckKey(keys, args[1], os.Stdout)
+		return sealed.CheckKey(keys, args[1], os.Stdout)
 	}
 	return errors.New("usage: worker [-config <file>] | worker new-key | <what encrypts it> | worker [-keys <directory>] check-key <public key>")
 }

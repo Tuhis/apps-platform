@@ -18,11 +18,21 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
+	"github.com/Tuhis/apps-platform/internal/files"
+	"github.com/Tuhis/apps-platform/internal/sealed"
+)
+
+// For Docker's API and our own answers.
+type (
+	m    = map[string]any
+	list = []any
 )
 
 type Worker struct {
 	cfg    *Config
-	docker *docker
+	docker *docker.Client
 	log    *slog.Logger
 	memory int64 // the VM's
 
@@ -105,7 +115,7 @@ func refuse(status int, format string, args ...any) error {
 var errNoApp = refuse(http.StatusNotFound, "no such app")
 
 func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
-	w := &Worker{cfg: cfg, docker: newDocker(cfg.DockerSocket), log: log, apps: map[string]*entry{}, counters: map[string]int{}, owners: map[int]OwnerLimits{}, applied: map[string]bool{}}
+	w := &Worker{cfg: cfg, docker: docker.New(cfg.DockerSocket, "v1.51"), log: log, apps: map[string]*entry{}, counters: map[string]int{}, owners: map[int]OwnerLimits{}, applied: map[string]bool{}}
 	var err error
 	if w.memory, err = totalMemory(); err != nil {
 		return nil, err
@@ -143,13 +153,13 @@ func New(ctx context.Context, cfg *Config, log *slog.Logger) (*Worker, error) {
 			a.Versions = map[int]*Version{}
 		}
 		e := &entry{app: *a, stale: true} // until recoverSecrets has looked
-		if err := readJSON(w.historyFile(name), &e.use.history); err != nil && !errors.Is(err, os.ErrNotExist) {
+		if err := files.ReadJSON(w.historyFile(name), &e.use.history); err != nil && !errors.Is(err, os.ErrNotExist) {
 			log.Warn("an app's events are lost", "app", name, "err", err)
 			e.use.history = history{}
 		}
 		w.apps[name] = e
 	}
-	if err := readJSON(w.ownersFile(), &w.owners); err != nil && !errors.Is(err, os.ErrNotExist) {
+	if err := files.ReadJSON(w.ownersFile(), &w.owners); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return nil, err
 	}
 	return w, nil
@@ -202,7 +212,7 @@ func (w *Worker) recoverApp(ctx context.Context, name string) error {
 // measure notes how large the image of a version is.
 func (w *Worker) measure(ctx context.Context, e *entry, version int) {
 	a := w.get(e)
-	i, err := w.docker.image(ctx, a.Versions[version].Image)
+	i, err := w.docker.Image(ctx, a.Versions[version].Image)
 	if err == nil {
 		err = w.update(e, func(a *App) {
 			v := *a.Versions[version]
@@ -232,9 +242,9 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 		}
 	}
 	if a.Stopped || a.Current == 0 {
-		return w.docker.remove(ctx, containerName(name))
+		return w.docker.Remove(ctx, containerName(name))
 	}
-	c, err := w.docker.inspect(ctx, containerName(name))
+	c, err := w.docker.Inspect(ctx, containerName(name))
 	switch {
 	case err == nil && c.Config.Labels["apps.runtime"] != w.cfg.RuntimeVersion:
 		// An update is for the apps that run already too.
@@ -243,12 +253,12 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 			return err // it runs on as it is
 		}
 		w.log.Info("starting on the current runtime", "app", name)
-		if err := w.docker.stop(ctx, containerName(name)); err != nil {
+		if err := w.docker.Stop(ctx, containerName(name)); err != nil {
 			w.log.Warn("stopping an app for the current runtime", "app", name, "err", err)
 		}
 		return w.startWith(ctx, a, a.Current, secrets)
 	case err == nil && c.State.Paused: // the worker died while copying its data
-		return w.docker.call(ctx, "POST", "/containers/"+containerName(name)+"/unpause", nil, nil)
+		return w.docker.Call(ctx, "POST", "/containers/"+containerName(name)+"/unpause", nil, nil)
 	case err == nil && c.State.Running && c.Config.Labels["apps.version"] == strconv.Itoa(a.Current):
 		// Once its owner is known, a container from before that moves, which
 		// takes a restart. Not earlier, or it would take two.
@@ -258,13 +268,13 @@ func (w *Worker) settle(ctx context.Context, e *entry) error {
 				return err // it runs on where it is
 			}
 			w.log.Info("moving an app to its owner's group", "app", name, "owner", a.Owner)
-			if err := w.docker.stop(ctx, containerName(name)); err != nil {
+			if err := w.docker.Stop(ctx, containerName(name)); err != nil {
 				return err
 			}
 			return w.startWith(ctx, a, a.Current, secrets)
 		}
 		return w.enforce(ctx, &a, c)
-	case err != nil && !isStatus(err, 404):
+	case err != nil && !docker.IsStatus(err, 404):
 		return err
 	}
 	return w.start(ctx, w.get(e), a.Current)
@@ -400,7 +410,7 @@ func (w *Worker) mayDeploy(e *entry, version int) error {
 func (w *Worker) accept(ctx context.Context, name string, version int, asked Asked) (*entry, *Deployment, error) {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	d := &Deployment{Version: version, State: "queued", accepted: time.Now(), asked: asked, log: &lockedTail{tail: tail{max: int(w.cfg.MaxLog)}}}
+	d := &Deployment{Version: version, State: "queued", accepted: time.Now(), asked: asked, log: &lockedTail{Tail: docker.Tail{Max: int(w.cfg.MaxLog)}}}
 	e := w.apps[name]
 	if err := w.mayDeploy(e, version); err != nil {
 		return nil, nil, err
@@ -525,10 +535,10 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 			d.built = time.Now()
 			// From here on it is only removed by this name: another app may
 			// have the very same image.
-			err = w.docker.tag(ctx, id, "apps/"+name, strconv.Itoa(d.Version))
+			err = w.docker.Tag(ctx, id, "apps/"+name, strconv.Itoa(d.Version))
 		}
 		if err != nil {
-			if err := w.docker.pruneNameless(ctx); err != nil {
+			if err := w.docker.PruneNameless(ctx); err != nil {
 				w.log.Warn("removing a failed image", "app", name, "err", err)
 			}
 		}
@@ -538,10 +548,10 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 		return err
 	}
 
-	if i, err := w.docker.image(ctx, id); err != nil {
+	if i, err := w.docker.Image(ctx, id); err != nil {
 		return err
 	} else if err := w.roomForPerson(ctx, name, w.askedNow(d), max(1, i.Size)); err != nil {
-		if err := w.docker.removeImage(ctx, image); err != nil {
+		if err := w.docker.RemoveImage(ctx, image); err != nil {
 			w.log.Warn("removing an image", "app", name, "version", d.Version, "err", err)
 		}
 		return err
@@ -579,7 +589,7 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 		return nil
 	})
 	if err != nil && !registered {
-		if err := w.docker.removeImage(ctx, image); err != nil {
+		if err := w.docker.RemoveImage(ctx, image); err != nil {
 			w.log.Warn("removing an image", "app", name, "version", d.Version, "err", err)
 		}
 	}
@@ -617,10 +627,10 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 	err = func() error {
 		// Two versions must not write one database at once, so the old one
 		// goes first. That costs a few seconds of downtime.
-		if err := w.docker.stop(ctx, containerName(name)); err != nil {
+		if err := w.docker.Stop(ctx, containerName(name)); err != nil {
 			return err
 		}
-		if err := w.docker.remove(ctx, containerName(name)); err != nil {
+		if err := w.docker.Remove(ctx, containerName(name)); err != nil {
 			return err
 		}
 		a := w.get(e)
@@ -661,7 +671,7 @@ func (w *Worker) switchTo(ctx context.Context, e *entry, version int) (output st
 		}
 		return "", nil
 	}
-	output, _ = w.docker.logs(ctx, containerName(name), 100, w.cfg.MaxLog)
+	output, _ = w.docker.Logs(ctx, containerName(name), 100, w.cfg.MaxLog)
 	if undoErr := w.undo(ctx, e, w.get(e).Pending); undoErr != nil {
 		return output, errors.Join(err, fmt.Errorf("going back to the old version: %w", undoErr))
 	}
@@ -685,7 +695,7 @@ func (w *Worker) undo(ctx context.Context, e *entry, p *Pending) error {
 	// Without the copy the new version was never started, and what is there, if
 	// anything, is the old one.
 	if p.Snapshot {
-		if err := w.docker.remove(ctx, containerName(a.Name)); err != nil {
+		if err := w.docker.Remove(ctx, containerName(a.Name)); err != nil {
 			return err
 		}
 		if err := w.restore(ctx, &a, p.Version); err != nil {
@@ -714,10 +724,10 @@ func (w *Worker) startWith(ctx context.Context, a App, version int, secrets map[
 		return refuse(http.StatusNotFound, "version %d is no longer here", version)
 	}
 	name := containerName(a.Name)
-	if err := w.docker.ensureNetwork(ctx, name); err != nil {
+	if err := w.docker.EnsureNetwork(ctx, name); err != nil {
 		return err
 	}
-	if err := w.docker.remove(ctx, name); err != nil {
+	if err := w.docker.Remove(ctx, name); err != nil {
 		return err
 	}
 	env := []string{"PORT=8080"}
@@ -729,7 +739,7 @@ func (w *Worker) startWith(ctx context.Context, a App, version int, secrets map[
 		return err
 	}
 	memory := limits.memoryCeiling()
-	err := w.docker.call(ctx, "POST", "/containers/create?name="+name, m{
+	err := w.docker.Call(ctx, "POST", "/containers/create?name="+name, m{
 		"Image":        v.Image,
 		"Hostname":     a.Name,
 		"Env":          env,
@@ -757,7 +767,7 @@ func (w *Worker) startWith(ctx context.Context, a App, version int, secrets map[
 	if err != nil {
 		return err
 	}
-	if err := w.docker.call(ctx, "POST", "/containers/"+name+"/start", nil, nil); err != nil {
+	if err := w.docker.Call(ctx, "POST", "/containers/"+name+"/start", nil, nil); err != nil {
 		return err
 	}
 	if e, err := w.entry(a.Name); err == nil {
@@ -788,7 +798,7 @@ func (w *Worker) waitReady(ctx context.Context, a App) error {
 			res.Body.Close()
 			return nil
 		}
-		c, err := w.docker.inspect(ctx, containerName(a.Name))
+		c, err := w.docker.Inspect(ctx, containerName(a.Name))
 		if err != nil {
 			return err
 		}
@@ -840,7 +850,7 @@ func (w *Worker) forget(ctx context.Context, e *entry, version int) {
 		w.log.Error("forgetting a version", "app", name, "version", version, "err", err)
 		return
 	}
-	if err := w.docker.removeImage(ctx, imageName(name, version)); err != nil {
+	if err := w.docker.RemoveImage(ctx, imageName(name, version)); err != nil {
 		w.log.Warn("removing an image", "app", name, "version", version, "err", err)
 	}
 	if err := os.RemoveAll(w.snapshotDir(name, version)); err != nil {
@@ -894,10 +904,10 @@ func (w *Worker) Stop(ctx context.Context, name string) error {
 		if err := w.update(e, func(a *App) { a.Stopped, a.Crashed = true, false }); err != nil {
 			return err
 		}
-		if err := w.docker.stop(ctx, containerName(name)); err != nil {
+		if err := w.docker.Stop(ctx, containerName(name)); err != nil {
 			return err
 		}
-		return w.docker.remove(ctx, containerName(name))
+		return w.docker.Remove(ctx, containerName(name))
 	})
 	return errors.Join(err, w.route(ctx))
 }
@@ -922,7 +932,7 @@ func (w *Worker) Start(ctx context.Context, name string) error {
 // SetSecret stores a value, or removes it if value is nil, and restarts the app
 // so that it sees the change.
 func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string) error {
-	if badSecretName(key) {
+	if sealed.BadName(key) {
 		return refuse(http.StatusBadRequest, "bad secret name: capital letters, digits and _, and not PORT")
 	}
 	if value != nil && (int64(len(*value)) > w.cfg.MaxSecret || strings.ContainsRune(*value, 0) || !utf8.ValidString(*value)) {
@@ -942,8 +952,8 @@ func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string)
 		if value == nil {
 			delete(secrets, key)
 		} else {
-			if _, known := secrets[key]; !known && len(secrets) >= maxSecrets {
-				return refuse(http.StatusConflict, "an app can have %d secrets", maxSecrets)
+			if _, known := secrets[key]; !known && len(secrets) >= sealed.Max {
+				return refuse(http.StatusConflict, "an app can have %d secrets", sealed.Max)
 			}
 			secrets[key] = *value
 		}
@@ -964,10 +974,10 @@ func (w *Worker) SetSecret(ctx context.Context, name, key string, value *string)
 // copies from before deploys there, which could take a while.
 func (w *Worker) Delete(ctx context.Context, name string) error {
 	err := w.lockedAsItIs(name, func(e *entry, a App) error {
-		if err := w.docker.remove(ctx, containerName(name)); err != nil {
+		if err := w.docker.Remove(ctx, containerName(name)); err != nil {
 			return err
 		}
-		if err := w.docker.removeNetwork(ctx, containerName(name)); err != nil {
+		if err := w.docker.RemoveNetwork(ctx, containerName(name)); err != nil {
 			return err
 		}
 		trash := filepath.Join(w.cfg.AppData, "trash", fmt.Sprintf("%s-%d", name, time.Now().Unix()))
@@ -982,7 +992,7 @@ func (w *Worker) Delete(ctx context.Context, name string) error {
 			w.log.Error("removing a deleted app's secrets", "app", name, "err", err)
 		}
 		for n := range a.Versions {
-			if err := w.docker.removeImage(ctx, imageName(name, n)); err != nil {
+			if err := w.docker.RemoveImage(ctx, imageName(name, n)); err != nil {
 				w.log.Warn("removing an image", "app", name, "version", n, "err", err)
 			}
 		}
@@ -1033,7 +1043,7 @@ func dropCopies(app string) error {
 		return err
 	}
 	var a App
-	if err := readJSON(filepath.Join(app, "app.json"), &a); err != nil {
+	if err := files.ReadJSON(filepath.Join(app, "app.json"), &a); err != nil {
 		return err
 	}
 	for _, c := range copies {
@@ -1107,16 +1117,16 @@ func (w *Worker) sweepImages(ctx context.Context) error {
 			known[imageName(a.Name, n)] = true
 		}
 	}
-	tags, err := w.docker.appImages(ctx)
+	tags, err := w.docker.Tags(ctx, "apps/*", "apps/")
 	if err != nil {
 		return err
 	}
 	for _, t := range tags {
 		if !known[t] {
-			err = errors.Join(err, w.docker.removeImage(ctx, t))
+			err = errors.Join(err, w.docker.RemoveImage(ctx, t))
 		}
 	}
-	return errors.Join(err, w.docker.pruneNameless(ctx))
+	return errors.Join(err, w.docker.PruneNameless(ctx))
 }
 
 func imageName(app string, version int) string { return fmt.Sprintf("apps/%s:%d", app, version) }
@@ -1132,19 +1142,19 @@ func (w *Worker) Export(ctx context.Context, name string, begin func() io.Writer
 		// Frozen while it is copied: the copy is then one moment, and the app
 		// can't swap a directory for a link to someone else's under cp. The
 		// copy takes no time, so nobody notices.
-		c, err := w.docker.inspect(ctx, containerName(name))
-		if err != nil && !isStatus(err, 404) {
+		c, err := w.docker.Inspect(ctx, containerName(name))
+		if err != nil && !docker.IsStatus(err, 404) {
 			return err
 		}
 		if err == nil && c.State.Running {
 			// Also if the caller has hung up: it must not stay frozen.
 			ctx := context.WithoutCancel(ctx)
 			path := "/containers/" + containerName(name)
-			if err := w.docker.call(ctx, "POST", path+"/pause", nil, nil); err != nil {
+			if err := w.docker.Call(ctx, "POST", path+"/pause", nil, nil); err != nil {
 				return err
 			}
 			defer func() {
-				if err := w.docker.call(ctx, "POST", path+"/unpause", nil, nil); err != nil {
+				if err := w.docker.Call(ctx, "POST", path+"/unpause", nil, nil); err != nil {
 					w.log.Error("unpausing", "app", name, "err", err)
 				}
 			}()
@@ -1155,30 +1165,30 @@ func (w *Worker) Export(ctx context.Context, name string, begin func() io.Writer
 		return err
 	}
 	// A file can claim any size without using the quota.
-	size, err := writeTar(nil, tmp)
+	size, err := files.WriteTar(nil, tmp)
 	if err != nil {
 		return err
 	}
 	if max := w.cfg.MaxLimits.DataMB; size > max<<20 {
 		return refuse(http.StatusConflict, "the files add up to more than %d MB, holes included", max)
 	}
-	_, err = writeTar(begin(), tmp)
+	_, err = files.WriteTar(begin(), tmp)
 	return err
 }
 
 type lockedTail struct {
 	mu sync.Mutex
-	tail
+	docker.Tail
 }
 
 func (t *lockedTail) Write(p []byte) (int, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.tail.Write(p)
+	return t.Tail.Write(p)
 }
 
 func (t *lockedTail) String() string {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	return t.tail.String()
+	return t.Tail.String()
 }

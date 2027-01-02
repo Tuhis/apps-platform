@@ -13,6 +13,8 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
 )
 
 // What was refused to each app at its limits. Three parts of the VM count that,
@@ -77,7 +79,7 @@ func (w *Worker) connectionsRefused(ctx context.Context) (map[string]uint64, err
 	if err != nil {
 		return nil, err
 	}
-	bridges, err := w.docker.bridges(ctx)
+	bridges, err := bridges(ctx, w.docker)
 	if err != nil {
 		return nil, err
 	}
@@ -122,12 +124,12 @@ func parseRefused(b []byte) (map[string]uint64, error) {
 }
 
 // bridges returns the interface of each network, by the network's name.
-func (d *docker) bridges(ctx context.Context) (map[string]string, error) {
+func bridges(ctx context.Context, d *docker.Client) (map[string]string, error) {
 	var networks []struct {
 		Name string
 		ID   string `json:"Id"`
 	}
-	if err := d.call(ctx, "GET", "/networks", nil, &networks); err != nil {
+	if err := d.Call(ctx, "GET", "/networks", nil, &networks); err != nil {
 		return nil, err
 	}
 	all := map[string]string{}

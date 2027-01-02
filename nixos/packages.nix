@@ -213,7 +213,7 @@ let
         done
         exit
       fi
-      # No name: the worker refuses an image that has one (imagetar.go).
+      # No name: the worker refuses an image that has one (internal/image).
       # Uncompressed, so that the size it counts is the size on disk.
       build /work/src $from --output type=docker,compression=uncompressed,force-compression=true
     '';
