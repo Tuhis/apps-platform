@@ -107,6 +107,8 @@ func (u *Updater) Uninstall(ctx context.Context, data bool, clean func(context.C
 		}
 	}
 	err = errors.Join(err, u.systemctl(ctx, "daemon-reload"), os.RemoveAll(u.Bin))
+	// It would go on listing one that failed.
+	u.systemctl(ctx, "reset-failed", "apps-home.service", "apps-home-update.service")
 	if b, _ := os.ReadFile(u.Config); string(b) == homeworker.Example || data {
 		err = errors.Join(err, os.RemoveAll(u.Config))
 		os.Remove(filepath.Dir(u.Config)) // if it is empty

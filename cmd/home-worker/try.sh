@@ -70,7 +70,7 @@ there() { # all that installing and using it could leave
   docker network ls --format '{{.Name}}'
   docker volume ls -q
   docker images --no-trunc --format '{{.Repository}}:{{.Tag}} {{.ID}}' | grep -vE '^(busybox|nginx):' | sort
-  nft list tables
+  nft list tables | grep -v '^table ip raw$' # Docker's, for a port of an ordinary container
   systemctl list-units --all --plain --no-legend 'apps*'
   ls /run/systemd/system.control 2> /dev/null || true
   grep apps-home /sys/kernel/security/apparmor/profiles || true
@@ -199,7 +199,7 @@ journalctl -u apps-home-update --no-pager -o cat | tail -5
 
 apps-home disconnect > /dev/null
 apps-home uninstall
-rm -r /var/lib/apps-home # apps' data, which it leaves
+rm -r /var/lib/apps-home /etc/apps-home # apps' data, and the file that was changed above: it leaves both
 docker rm -f apps-home-ordinary > /dev/null
 there > "$tmp/after"
 diff "$tmp/before" "$tmp/after" || fail "removing it left something"

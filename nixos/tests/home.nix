@@ -862,7 +862,7 @@ in
           def runs(version):
               "Also that nothing else is left of another."
               assert f"Version: {version}\n" in home.succeed("apps-home status")
-              assert home.succeed("ls /usr/local/lib/apps-home").split() == ["current", version, "proven"], home.succeed("ls /usr/local/lib/apps-home")
+              assert home.succeed("ls /usr/local/lib/apps-home").split() == [version, "current", "proven"], home.succeed("ls /usr/local/lib/apps-home")
               home.succeed("nft list table inet apps_home")
               platform.wait_until_succeeds("curl -sf http://127.0.0.1:9000/orders/v1/apps", timeout=30)
               assert order("GET", "/apps")["version"] == version
@@ -900,11 +900,12 @@ in
               app = container("notes", ".Id") + container("notes", ".State.StartedAt")
               # Somebody who uses it all the time, without the connection in between.
               address = container("notes", "range .NetworkSettings.Networks}}{{.IPAddress}}{{end")
-              home.succeed("systemd-run --unit=visitor sh -c 'while sleep 0.1; do ${pkgs.curl}/bin/curl -sf -m 2 -o /dev/null http://" + address + ":8080/ || echo missed; done'")
+              home.succeed("systemd-run --unit=visitor sh -c 'while ${pkgs.coreutils}/bin/sleep 0.1; do ${pkgs.curl}/bin/curl -sf -m 2 -o /dev/null http://" + address + ":8080/ || echo one >> /tmp/missed; done'")
 
           def apps_went_on():
               assert container("notes", ".Id") + container("notes", ".State.StartedAt") == app
-              assert "missed" not in home.succeed("journalctl -u visitor -o cat")
+              home.succeed("systemctl is-active visitor")
+              assert home.succeed("cat /tmp/missed 2>/dev/null || true") == ""
               assert "v1" in get("notes")
 
           with case("nothing new changes nothing"):
