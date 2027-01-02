@@ -37,6 +37,7 @@ change on the private side".
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
 | R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 designed 2027-01-02: [`docs/20-home-apps.md`](docs/20-home-apps.md). Its questions are answered, and nothing is built |
+| R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). Its questions are answered, and nothing is built |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -45,13 +46,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R21 — Title
+## R22 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/21-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/22-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -514,3 +515,23 @@ proxy that sends visits to it.
 
 **Status**: 🔧 designed 2027-01-02, not built. The rootless builder was tried on Debian and Ubuntu
 and works. The owner answered OD1 to OD9 the same day. Next: `HC1`.
+
+## R21 — People as the login knows them
+
+**Goal**: an app can be shared with anyone who has a role, by name or email address, before they ever
+open the console. Whoever is disabled in the login is paused here, with their apps, until they are
+enabled again. Whoever is removed there is deleted here after 7 days.
+
+**Why**: the publisher only knows what it was told at somebody's last visit, and an operator who closes
+an account has to do it in two places.
+
+**Design**: [`docs/21-people-from-the-login.md`](docs/21-people-from-the-login.md). The registrar
+asks the login about the people with a role, with a credential that can only look, and the publisher
+keeps a copy. A pause keeps roles and guest lists. Before a deletion the operator is notified twice.
+
+**Order**: Needs R2 and R3, and a change on the private side.
+
+**Acceptance**: [PL1 to PL4](docs/21-people-from-the-login.md#chunks).
+
+**Status**: 🔧 Designed 2027-01-02, nothing is built. The owner answered OD1 to OD6 the same day.
+Next: `PL1`. For later: once the login can send email, only checked addresses count (D7).
