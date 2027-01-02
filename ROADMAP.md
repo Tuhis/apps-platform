@@ -519,15 +519,16 @@ proxy that sends visits to it.
 **Status**: 🔧 designed 2027-01-02, and the owner answered OD1 to OD9 the same day. The rootless builder was
 tried on Debian and Ubuntu and works.
 
-- `HC1` is built, 2027-01-02. Its tests pass, and so do those of the release before on the new tables. Nothing can
-  place an app at home yet. Left: a look at production after its release.
+- `HC1` is built, 2027-01-02. Its tests pass, and so do those of the release before on the new tables. Left: a look at production after its release.
 - `HC2` is built, 2027-01-02, and its tests pass with the relay, the publisher and the computer's side of the
   connection together. Left: to run it. That needs an address for the relay, its two keys, and a proxy that goes by
   `X-Apps-Place`, all on the private side ([README](README.md#the-relay)). Until then nothing changes for anybody.
 - `HC3` is built, 2027-01-02. Its tests pass in a virtual machine, and it publishes the plugin's templates on Ubuntu, x86
   and ARM, and on Debian. Nothing uses it yet. Left: a real Raspberry Pi, which is for M1, and a build that runs out
   of memory or disk.
-- Next: `HC4`.
+- `HC4` is built, 2027-01-02, and its tests pass. Nobody can connect a computer before the relay runs. Left: M1, which
+  is HC3's refusals on a real Raspberry Pi 5, and an app of the owner's there that a friend opens.
+- Next: `HC5`.
 
 ## R21 — People as the login knows them
 

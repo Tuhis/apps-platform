@@ -335,6 +335,10 @@ func (p *Publisher) createApp(ctx context.Context, u User, name string, where *n
 		return err
 	}
 	defer unlock()
+	// Before any place is asked, which can be away or call it unknown.
+	if _, err := ownApp(ctx, p.db, u, name); err == nil {
+		return refuse("you already have %s", name)
+	}
 	// The worker may know an app that the record doesn't, such as one from
 	// before a restored backup. It must not end up with a new owner.
 	there, err := p.worker.apps(ctx)
@@ -342,9 +346,6 @@ func (p *Publisher) createApp(ctx context.Context, u User, name string, where *n
 		return told(err)
 	}
 	if _, ok := there[name]; ok {
-		if _, err := ownApp(ctx, p.db, u, name); err == nil {
-			return refuse("you already have %s", name)
-		}
 		return taken
 	}
 	if err := where.makeRoomFor(ctx, p, name); err != nil {

@@ -184,7 +184,10 @@ func TestNoAppIsMadeOnAComputerThatIsAway(t *testing.T) {
 	e.place(anna, "old", "attic")
 	e.deployed(anna, "old")
 	e.tend("attic")
+	// What she has already is there, and not strange or away.
+	e.refused(anna, "create_app", args{"name": "old"}, "you already have old")
 	w.set("attic", nil)
+	e.refused(anna, "create_app", args{"name": "old"}, "you already have old")
 	e.refused(anna, "create_app", args{"name": "recipes"}, "the computer attic, where new apps run by default, doesn't answer, so nothing was created. It last answered at 20")
 	e.refused(anna, "create_app", args{"name": "recipes", "run_on": "attic"}, "the computer attic doesn't answer, so nothing was created")
 	if n := e.count(`SELECT count(*) FROM apps WHERE name = 'recipes'`); n != 0 {

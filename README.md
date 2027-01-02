@@ -163,7 +163,8 @@ An author can download a copy of what their app keeps in `/data`, with a command
 from `download_data` or in the console. It is streamed from the worker, which
 pauses the app for a moment to copy it. There are no other backups.
 
-One person can have 5 apps and 2 deployments under way. In 24 hours they can
+One person can have 5 apps in the cloud, 10 on [computers of their own](#the-home-worker)
+together, and 2 deployments under way in each place. In 24 hours they can
 create 10 apps, deploy 200 times, roll back 50 times, start a crashed app 50
 times, download data 20 times and send the operator 5 notes, and in an hour
 upload 100 times
