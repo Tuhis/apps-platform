@@ -15,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
+	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
 
 // The console is for what an agent shouldn't see or can't do: typing secrets,
@@ -209,6 +210,11 @@ func (p *Publisher) appPage(rw http.ResponseWriter, r *http.Request, u User) err
 	if data.Recent, err = p.recent(r.Context(), app); err != nil {
 		return err
 	}
+	if r.Pattern == "GET /apps/{app}/sharing" {
+		if data.Panel, err = p.sharePanel(rw, r, u, app, data.Shared, false); err != nil {
+			return err
+		}
+	}
 	return p.showApp(rw, r, u, viewer, &data)
 }
 
@@ -217,6 +223,7 @@ type appPageData struct {
 	URL    string
 	Page   *appUsePage
 	Shared *Shared
+	Panel  *console.SharePanel // while it is open
 	Recent []recentVersion
 }
 
@@ -270,8 +277,12 @@ func (p *Publisher) SetSecret(ctx context.Context, u User, app, name string, val
 		return err
 	}
 	ctx = context.WithoutCancel(ctx)
-	if p.sealer != nil {
-		return p.saveSecret(ctx, u, a, name, value)
+	pl, err := p.placeOf(ctx, app)
+	if err != nil {
+		return err
+	}
+	if pl.sealer != nil {
+		return p.saveSecret(ctx, u, pl, a, name, value)
 	}
 	// Only the worker would get the change, and what is sealed here would replace
 	// it once the public key is back.

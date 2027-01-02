@@ -67,7 +67,7 @@ func init() {
 
 	former := hit(24)
 	former.Versions[1].Back, former.Versions[3].Back = false, false
-	former.Former, former.Fixed, former.Help, former.MayAsk, former.Panel.Help = true, true, nil, false, nil
+	former.Sharers, former.Former, former.Fixed, former.Help, former.MayAsk, former.Panel.Help = nil, true, true, nil, false, nil
 	add("app-of-a-former-creator", former)
 
 	awful := hit(24)
@@ -88,6 +88,7 @@ func appWith(points int, name, kind, state string) *console.App {
 		Meters: []console.Meter{{Name: "Memory", Value: "238", Of: "of 512 MB", Limited: true, Percent: 46}, {Name: "CPU", Value: "0.1", Of: "of 1 core", Limited: true, Percent: 10},
 			{Name: "Data", Value: "212", Of: "of 1024 MB", Limited: true, Percent: 20}, {Name: "Held back by CPU", Value: "2\u00a0%", Of: "of the last hour", Limited: true, Percent: 2}},
 		Secrets: []string{"MAIL_PASSWORD", "WEATHER_API_KEY"}, Guests: []string{"ben", "kaarina-from-next-door"},
+		Sharers: &console.Sharers{Guests: []console.Guest{{ID: "id-ben", Full: "Ben Ahlgren", Name: "ben"}, {ID: "id-kaarina", Full: "Kaarina Mäkinen", Name: "kaarina-from-next-door"}}},
 		Versions: []console.Version{{Number: 12, State: "running", Time: daysAgo(2), Source: true}, {Number: 11, Time: daysAgo(3), Source: true, Back: true},
 			{Number: 10, State: "didn’t work", Time: daysAgo(4), Source: true, Failed: console.Words{From: "What went wrong", Text: "the app didn't answer on port 8080 within 30 seconds"}},
 			{Number: 9, Time: daysAgo(9), Back: true}}}

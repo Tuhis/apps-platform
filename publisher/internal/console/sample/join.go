@@ -39,7 +39,7 @@ func init() {
 	link := &console.SharingLink{App: app, URL: "https://apps.example.com/join/plant-diary/c2FtcGxlLW5vdC1hLXJlYWwtbGluaw", Room: 37}
 	guests := []console.Guest{{ID: "id-ben", Name: "ben"}, {ID: "id-robin", Name: "robin", Notes: []string{console.JoinedAt(time.Date(2026, 12, 30, 9, 0, 0, 0, time.UTC))}}}
 	forms := console.SharingForms{App: app, To: "/apps/plant-diary/sharing", Guests: guests}
-	add("sharing-link", &console.Sharing{Frame: frame("Who can open plant-diary", "apps"), SharingForms: forms, Link: link})
-	add("sharing-no-link", &console.Sharing{Frame: frame("Who can open plant-diary", "apps"), SharingForms: forms, Link: &console.SharingLink{App: app}})
-	add("sharing-link-ended", &console.Sharing{Frame: frame("Who can open plant-diary", "apps"), SharingForms: forms, Link: &console.SharingLink{App: app, Why: "because a guest was removed, who could have come back through it"}})
+	add("sharing-link", shared(&console.SharePanel{SharingForms: forms, Link: link}))
+	add("sharing-no-link", shared(&console.SharePanel{SharingForms: forms, Link: &console.SharingLink{App: app, Room: 38}}))
+	add("sharing-link-ended", shared(&console.SharePanel{SharingForms: forms, Link: &console.SharingLink{App: app, Room: 39, Why: "because a guest was removed, who could have come back through it"}}))
 }

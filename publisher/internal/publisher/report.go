@@ -162,7 +162,7 @@ func (p *Publisher) together(ctx context.Context, u User, apps []Status, use *us
 	}
 	var t *Together
 	for _, s := range apps {
-		if s.Use != nil {
+		if s.Use != nil && s.Computer == "" { // what runs at home shares nothing with the rest
 			if t == nil {
 				t = &Together{}
 			}

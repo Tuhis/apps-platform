@@ -43,6 +43,9 @@ type Tile struct {
 	By    string // the author, if it is someone else
 	State State  // or none
 	Gray  bool   // nothing is known about it
+
+	Sharers *Sharers    // on the Share button, or no button
+	Share   *SharePanel // while it is open
 }
 
 // Meter is how much of something is used.

@@ -67,7 +67,7 @@ func (p *Publisher) AdminHandler() http.Handler {
 
 func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 	there, workerErr := p.worker.apps(r.Context())
-	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, live, last, stopped, everyone, (SELECT count(*) FROM guests WHERE app = apps.name) FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
+	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, computer IS NOT NULL, live, last, stopped, everyone, (SELECT count(*) FROM guests WHERE app = apps.name) FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
 	if err != nil {
 		http.Error(rw, err.Error(), http.StatusInternalServerError)
 		return
@@ -78,19 +78,21 @@ func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var app, owner string
 		var live, last, guests int
-		var stopped, everyone bool
-		if err := rows.Scan(&app, &owner, &live, &last, &stopped, &everyone, &guests); err != nil {
+		var atHome, stopped, everyone bool
+		if err := rows.Scan(&app, &owner, &atHome, &live, &last, &stopped, &everyone, &guests); err != nil {
 			http.Error(rw, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		state := there[app].State
-		if live != 0 && there[app].Current == 0 && workerErr == nil {
+		if atHome { // which isn't asked, as it may be away
+			state = "on its author's computer"
+		} else if live != 0 && there[app].Current == 0 && workerErr == nil {
 			state = "not on the app server"
 		}
 		if stopped {
 			state += " (stopped by the operator)"
 		}
-		if why := there[app].SecretsError; why != "" {
+		if why := there[app].SecretsError; why != "" && !atHome {
 			state += ", secrets can't be opened: " + strings.Join(strings.Fields(why), " ")
 		}
 		open := "all viewers"
@@ -115,7 +117,7 @@ func (p *Publisher) AdminStop(ctx context.Context, by User, app string) error {
 	if err := p.setStopped(ctx, by, app, true); err != nil {
 		return err
 	}
-	if err := p.worker.stop(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
+	if err := p.at(ctx, app).stop(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
 		return &halfDone{text: "the author can't change " + app + " any more, but it may still run. This is tried again every half a minute", err: err}
 	}
 	return nil
@@ -125,7 +127,7 @@ func (p *Publisher) AdminRelease(ctx context.Context, by User, app string) error
 	if err := p.setStopped(ctx, by, app, false); err != nil {
 		return err
 	}
-	if err := p.worker.start(ctx, app); err != nil {
+	if err := p.at(ctx, app).start(ctx, app); err != nil {
 		return &halfDone{text: "the author can change " + app + " again, but it didn't start", err: err}
 	}
 	return nil
@@ -191,7 +193,7 @@ func (p *Publisher) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE stopped AND deleted IS NULL`)
+	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE stopped AND deleted IS NULL AND computer IS NULL`)
 	if err != nil {
 		return err
 	}
