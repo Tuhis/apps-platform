@@ -463,7 +463,7 @@ func (p *Publisher) sharePanel(rw http.ResponseWriter, r *http.Request, u User, 
 			return nil, err
 		}
 	}
-	panel.Notice = notice(rw, r, app) // last, as it is gone then
+	panel.Notice = notice(rw, r, app) // last, as the next page no longer has it
 	return panel, nil
 }
 

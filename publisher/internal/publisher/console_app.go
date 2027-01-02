@@ -27,9 +27,12 @@ func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, vie
 	if err != nil {
 		return err
 	}
-	pg := &console.App{Frame: f, Name: d.Name, State: d.withVersion(), Notice: notice(rw, r, d.Name), Former: viewer, Panel: d.panel(lastDay, viewer), Data: d.Live != 0,
+	pg := &console.App{Frame: f, Name: d.Name, State: d.withVersion(), Former: viewer, Panel: d.panel(lastDay, viewer), Data: d.Live != 0,
 		// The operator has to release it first.
 		Fixed: d.Stopped || viewer}
+	if d.Panel == nil { // or the panel has said it
+		pg.Notice = notice(rw, r, d.Name)
+	}
 	if d.runs() {
 		pg.Open = d.URL
 	}

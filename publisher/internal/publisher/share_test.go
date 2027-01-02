@@ -768,7 +768,11 @@ func TestSharingOnApps(t *testing.T) {
 	if strings.Count(text, panel) != 1 || strings.Contains(text, "data-follow=") { // it would load again under one's hands
 		t.Fatal(text)
 	}
-	// Each change comes back to the panel on Apps, and says once that it is done.
+	// A change is told once, in the panel, also where the page has a place for it.
+	if _, text := e.sharingForm(anna, "wiki", "change", "add", "who", bob.id); strings.Count(text, sharingChanged) != 1 {
+		t.Fatal(strings.Count(text, sharingChanged))
+	}
+	// Each change comes back to the panel on Apps.
 	status, text := e.sharingForm(anna, "todo", "change", "add", "who", bob.id, "from", "apps")
 	if status != 200 || !strings.Contains(text, panel) || !strings.Contains(text, sharingChanged) || !strings.Contains(text, `aria-label="Your apps"`) {
 		t.Fatal(status, text)
