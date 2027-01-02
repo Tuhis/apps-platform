@@ -297,13 +297,16 @@ func (p *Publisher) guestsNamed(ctx context.Context, s *Shared, name string) ([]
 	if err != nil {
 		return nil, err
 	}
+	isGuest := func(c person) bool {
+		return slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id })
+	}
+	fits := named(name, slices.DeleteFunc(slices.Clone(all), func(c person) bool { return !isGuest(c) }))
 	// Someone's username isn't taken for a guest's first name.
-	if !strings.Contains(name, "@") && slices.ContainsFunc(all, func(c person) bool { return c.name == name }) {
+	has := func(c person) bool { return c.name == name }
+	if !strings.Contains(name, "@") && slices.ContainsFunc(all, has) && !slices.ContainsFunc(fits, has) {
 		return nil, nil
 	}
-	return named(name, slices.DeleteFunc(all, func(c person) bool {
-		return !slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id })
-	})), nil
+	return fits, nil
 }
 
 // nowShared answers a change, with whether that was in force at once.
