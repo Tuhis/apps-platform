@@ -63,7 +63,10 @@ for (const [name, back] of [['sharing-suggested', /\/apps\/plant-diary$/], ['app
         await expect(page.getByRole('listbox')).toBeHidden();
         await expect(panel(page)).toBeVisible();
         await page.getByLabel('Add someone').fill('');
+        await expect(page.getByRole('listbox')).toBeVisible();
         await page.keyboard.press('Escape'); // the list again, which shows everyone
+        await expect(page.getByRole('listbox')).toBeHidden();
+        await expect(panel(page)).toBeVisible();
         await page.keyboard.press('Escape');
       } else await page.mouse.click(5, 300);
       await expect(page).toHaveURL(back);

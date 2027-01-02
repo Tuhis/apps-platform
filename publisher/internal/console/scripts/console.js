@@ -335,6 +335,7 @@ const close = document.querySelector('.sheet .close');
 if (close) {
   addEventListener('keydown', (event) => {
     if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || sending) return;
+    if (event.target.matches?.('[aria-expanded=true]')) return; // its list closes first
     if (event.target.matches?.('input') && event.target.value) return;
     close.click();
   }, true);
