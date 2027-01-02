@@ -31,8 +31,11 @@ setInterval(showTimes, 60_000);
 for (const pre of document.querySelectorAll('pre[data-copy]')) {
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = 'button quiet copy';
-  button.textContent = 'Copy';
+  // With words of its own, the button stands for what it copies.
+  const label = pre.dataset.copy || 'Copy';
+  button.className = pre.dataset.copy ? 'button copy' : 'button quiet copy';
+  pre.classList.toggle('unseen', !!pre.dataset.copy);
+  button.textContent = label;
   const said = document.createElement('span');
   said.className = 'unseen';
   said.setAttribute('role', 'status');
@@ -41,12 +44,46 @@ for (const pre of document.querySelectorAll('pre[data-copy]')) {
       await navigator.clipboard.writeText(pre.textContent.trim());
       button.textContent = said.textContent = 'Copied';
     } catch {
+      pre.classList.remove('unseen');
       getSelection().selectAllChildren(pre);
       button.textContent = said.textContent = 'Selected, now copy it';
     }
-    setTimeout(() => { button.textContent = 'Copy'; said.textContent = ''; }, 3000);
+    setTimeout(() => { button.textContent = label; said.textContent = ''; }, 3000);
   });
   pre.after(button, said);
+}
+
+// Where there is no link yet, the same button makes one. The browser wants to hear
+// of the copy during the click, so it gets a promise of the text. If anything
+// fails, the form is sent as without the script: the page then has the link, or
+// says why there is none.
+for (const form of document.querySelectorAll('form[data-make]')) {
+  const button = form.querySelector('button');
+  const said = document.createElement('span');
+  said.className = 'unseen';
+  said.setAttribute('role', 'status');
+  button.after(said);
+  const make = async () => {
+    const body = new URLSearchParams(new FormData(form));
+    body.set('as', 'text');
+    const answer = await fetch(form.action, { method: 'POST', body, redirect: 'error', signal: AbortSignal.timeout(30_000) });
+    if (!answer.ok) throw new Error(answer.status);
+    return new Blob([await answer.text()], { type: 'text/plain' });
+  };
+  let link;
+  form.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    try {
+      link ??= make();
+      await Promise.all([link, navigator.clipboard.write([new ClipboardItem({ 'text/plain': link })])]);
+      button.textContent = said.textContent = 'Copied';
+      // What the page says about it, also on the app's button if this is on Apps.
+      for (const e of (form.closest('li') ?? form.closest('.sheet')).querySelectorAll('[data-link]')) e.hidden = e.dataset.link === 'off';
+      setTimeout(() => { button.textContent = 'Copy link'; said.textContent = ''; }, 3000);
+    } catch {
+      form.submit();
+    }
+  });
 }
 
 // 3. Following what changes. The address answers a text that differs when the
@@ -218,9 +255,12 @@ for (const picker of document.querySelectorAll('.picker')) {
     said.textContent = !words.length ? '' : n === 0 ? 'Nobody matches.' : n === 1 ? '1 person matches.' : `${n} people match.`;
   };
   field.addEventListener('input', () => { find(); open(true); });
-  field.addEventListener('focus', () => open(true));
+  // Where the page itself put one into the field, the list waits for a key or a
+  // tap, as it would lie over the rest of the panel.
+  let quiet = field.autofocus;
+  field.addEventListener('focus', () => { if (!quiet) open(true); });
   field.addEventListener('click', () => open(true));
-  field.addEventListener('blur', () => open(false));
+  field.addEventListener('blur', () => { quiet = false; open(false); });
   // A tap on the list leaves the field where it is, or the list would be gone
   // before the tap ends.
   drop.addEventListener('mousedown', (event) => event.preventDefault());
@@ -247,7 +287,7 @@ for (const picker of document.querySelectorAll('.picker')) {
     if (rows.length === 1) choose(rows[0]);
   });
   find();
-  open(document.activeElement === field);
+  open(!quiet && document.activeElement === field);
 }
 
 // 6. A form that takes longer than usual. The browser sends it and shows the
@@ -287,4 +327,16 @@ if (forms.length) {
   // Stopped by hand, or come back to with the browser's own button.
   addEventListener('keydown', (event) => { if (event.key === 'Escape') settle(); });
   addEventListener('pageshow', (event) => { if (event.persisted) settle(); });
+}
+
+// 7. Escape closes the panel, like the cross on it. First it does what it does
+// in the field, and while a form is under way it stops that.
+const close = document.querySelector('.sheet .close');
+if (close) {
+  addEventListener('keydown', (event) => {
+    if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing || sending) return;
+    if (event.target.matches?.('[aria-expanded=true]')) return; // its list closes first
+    if (event.target.matches?.('input') && event.target.value) return;
+    close.click();
+  }, true);
 }

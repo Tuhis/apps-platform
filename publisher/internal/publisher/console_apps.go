@@ -23,7 +23,13 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 	if err != nil {
 		return err
 	}
-	if f.Follow, err = p.following(r.Context(), "/state", apps, shared); err != nil {
+	var panel *console.SharePanel
+	if app := r.URL.Query().Get("share"); app != "" && !f.Viewer {
+		if panel, err = p.sharePanel(rw, r, u, app, nil, true); err != nil {
+			return err
+		}
+		f.Title = "Who can open " + app // and it isn't loaded again under one's hands
+	} else if f.Follow, err = p.following(r.Context(), "/state", apps, shared); err != nil {
 		return err
 	}
 	var invites *console.InvitesRow
@@ -57,7 +63,25 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 	}
 	pg.Say, pg.Also = sentence(apps, hits, together, f.Viewer)
 	for i := range apps {
-		pg.Tiles = append(pg.Tiles, p.tile(&apps[i]))
+		t := p.tile(&apps[i])
+		if !f.Viewer {
+			records, err := getSharing(r.Context(), p.db, t.Name)
+			if err != nil {
+				return err
+			}
+			if s := records[t.Name]; s != nil {
+				link, err := p.Invitation(r.Context(), u, t.Name)
+				if err != nil {
+					return err
+				}
+				t.Sharers = s.sharers()
+				t.Sharers.Link = link.URL != "" && link.Room > 0
+			}
+		}
+		if panel != nil && panel.App == t.Name {
+			t.Share = panel
+		}
+		pg.Tiles = append(pg.Tiles, t)
 	}
 	if together != nil && together.Why == "" {
 		pg.Together = []console.SharedBar{

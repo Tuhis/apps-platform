@@ -13,7 +13,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"net/url"
 	"os"
 	"strings"
 	"text/tabwriter"
@@ -109,7 +108,7 @@ func room(ctx context.Context, q querier, app string) (n int, err error) {
 // Invitation is an app's link as its author sees it.
 type Invitation struct {
 	URL  string // empty if there is none
-	Room int
+	Room int    // also if there is none
 	Off  bool   // links are switched off
 	Why  string // the last one ended, if its author didn't do it
 }
@@ -134,16 +133,19 @@ func (p *Publisher) Invitation(ctx context.Context, u User, app string) (*Invita
 	if err != nil {
 		return nil, err
 	}
+	n, err := room(ctx, p.db, app)
+	if err != nil {
+		return nil, err
+	}
 	if i == nil || i.key != key.id() {
 		var why string
 		err := p.db.QueryRowContext(ctx, `SELECT why FROM invites WHERE app = $1 AND ended IS NOT NULL`, app).Scan(&why)
 		if errors.Is(err, sql.ErrNoRows) {
 			err = nil
 		}
-		return &Invitation{Why: whyEnded[why]}, err
+		return &Invitation{Room: n, Why: whyEnded[why]}, err
 	}
-	n, err := room(ctx, p.db, app)
-	return &Invitation{URL: p.inviteURL(key, i), Room: n}, err
+	return &Invitation{URL: p.inviteURL(key, i), Room: n}, nil
 }
 
 func (p *Publisher) logKey(err error) {
@@ -284,10 +286,11 @@ func (p *Publisher) invitePages(handle func(pattern string, f func(rw http.Respo
 			return refuse("the form didn't arrive whole")
 		}
 		app := r.PathValue("app")
+		var made *Invitation
 		var err error
 		switch r.PostForm.Get("change") {
 		case "make":
-			_, err = p.Invite(r.Context(), u, app, false, byConsole)
+			made, err = p.Invite(r.Context(), u, app, false, byConsole)
 		case "new":
 			_, err = p.Invite(r.Context(), u, app, true, byConsole)
 		case "end":
@@ -298,7 +301,13 @@ func (p *Publisher) invitePages(handle func(pattern string, f func(rw http.Respo
 		if err != nil {
 			return err
 		}
-		http.Redirect(rw, r, "/apps/"+url.PathEscape(app)+"/sharing#link", http.StatusSeeOther)
+		if made != nil && r.PostForm.Get("as") == "text" { // for the script, which copies it
+			rw.Header().Set("Content-Type", "text/plain; charset=utf-8")
+			rw.Header().Set("Cache-Control", "no-store")
+			_, err := io.WriteString(rw, made.URL)
+			return err
+		}
+		http.Redirect(rw, r, panelOf(r, app)+"#link", http.StatusSeeOther)
 		return nil
 	})
 }

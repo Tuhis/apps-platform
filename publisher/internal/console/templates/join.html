@@ -88,11 +88,11 @@
 <section class="say"><h1>{{.Title}}</h1><p role="alert">{{.Reason}}</p></section>
 {{template "join-bottom" .}}{{end}}
 
-{{define "sharing-link"}}<section class="card share" id="link"><h2>Invite link</h2>
-{{if .URL}}<p>Whoever has this link can join, also someone who has no account here yet. Send it only to people you know.</p>
-{{template "copy" .URL}}
-<p class="help">{{if .Room}}{{.Room}} more people can join.{{else}}Nobody can join now, as the app has as many guests as it can.{{end}} Those who do can also open every app that is open to everyone here. The operator hears of each.</p>
-<p class="help">The link works until you end it. Removing a guest ends it too.</p>
-<form class="two" method="post" action="/apps/{{.App}}/invite"><button class="button quiet" name="change" value="new">Replace it with a new one</button><button class="button quiet" name="change" value="end">End the link</button></form>
-{{else}}<p>{{with .Why}}The link has ended, {{.}}.{{else}}There is none.{{end}} With one, people can join by themselves, also those who have no account here yet.</p>
-<form method="post" action="/apps/{{.App}}/invite"><button class="button quiet" name="change" value="make">Make a link</button></form>{{end}}</section>{{end}}
+{{define "sharing-link"}}<section class="link-box" id="link"><div><h3>Invite link</h3>
+<p data-link="on"{{if not .URL}} hidden{{end}}><span class="state {{if .Room}}live{{else}}unknown{{end}}">Active, {{if eq .Room 0}}but the app has as many guests as it can{{else if eq .Room 1}}1 more person can join{{else}}{{.Room}} more people can join{{end}}</span></p>
+{{if not .URL}}<p data-link="off"><span class="state unknown">No active link</span></p>
+<p data-link="off">{{with .Why}}The link has ended, {{.}}. Copying makes a new one.{{else}}Copying makes one.{{end}}</p>{{end}}
+<p data-link="on"{{if not .URL}} hidden{{end}}>Whoever has it can join, also without an account here. Send it only to people you know.</p></div>
+{{if .URL}}<pre data-copy="Copy link">{{.URL}}</pre>
+{{else}}<form method="post" action="/apps/{{.App}}/invite" data-make>{{template "sharing-from" .}}<input type="hidden" name="change" value="make"><button class="button">Copy link</button></form>{{end}}</section>
+<form class="links" method="post" action="/apps/{{.App}}/invite" data-link="on"{{if not .URL}} hidden{{end}}>{{template "sharing-from" .}}<button class="link" name="change" value="new">Replace the link</button><button class="link" name="change" value="end">End the link</button></form>{{end}}
