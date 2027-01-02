@@ -48,6 +48,7 @@ type pausedPerson struct {
 	reminded time.Time // zero for not yet
 	held     bool
 	atOnce   bool
+	unsure   bool        // only set by pausedOrUnsure, and then nobody is paused
 	role     access.Role // none for none
 	operator bool
 }
@@ -82,6 +83,29 @@ func pauses(ctx context.Context, q rowsQuerier) (map[string]*pausedPerson, error
 			return nil, err
 		}
 		all[id] = one
+	}
+	return all, rows.Err()
+}
+
+// pausedOrUnsure also has who seems to be gone, and the operator is asked about.
+func (p *Publisher) pausedOrUnsure(ctx context.Context) (map[string]*pausedPerson, error) {
+	all, err := pauses(ctx, p.db)
+	if err != nil || !p.cfg.PeopleFromLogin {
+		return all, err
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT user_id FROM login_people WHERE asked AND NOT confirmed AND missing > 0`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if all[id] == nil {
+			all[id] = &pausedPerson{unsure: true}
+		}
 	}
 	return all, rows.Err()
 }
@@ -209,7 +233,7 @@ func (p *Publisher) pausePerson(ctx context.Context, id, why string) error {
 		return err
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
-		r, err := tx.ExecContext(ctx, `INSERT INTO pauses (user_id, since, role, operator, why, gone) VALUES ($1, $2, $3, $4, $5, CASE WHEN $5 = 'gone' THEN $2 ELSE 0 END)
+		r, err := tx.ExecContext(ctx, `INSERT INTO pauses (user_id, since, role, operator, why, gone) VALUES ($1, $2::bigint, $3, $4, $5::text, CASE WHEN $5 = 'gone' THEN $2 ELSE 0 END)
 			ON CONFLICT (user_id) DO UPDATE SET why = excluded.why, gone = excluded.gone, reminded = 0, held = false, at_once = false WHERE pauses.why <> excluded.why`,
 			id, time.Now().Unix(), cmp.Or(now.Roles[id], access.None), now.Operators[id], why)
 		if err != nil {

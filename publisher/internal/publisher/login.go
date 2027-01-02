@@ -131,7 +131,7 @@ func (p *Publisher) copyPeople(ctx context.Context, all []registrar.Person, coun
 					continue
 				}
 				now := time.Now().Unix()
-				if _, err := tx.ExecContext(ctx, `INSERT INTO login_people (user_id, name, full_name, email, checked, enabled, missing, missing_since) VALUES ($1, '', '', '', false, true, 1, $2)
+				if _, err := tx.ExecContext(ctx, `INSERT INTO login_people (user_id, name, full_name, email, checked, enabled, missing, missing_since) VALUES ($1, '', '', '', false, true, 1, $2::bigint)
 					ON CONFLICT (user_id) DO UPDATE SET missing = login_people.missing + 1, missing_since = CASE WHEN login_people.missing = 0 THEN $2 ELSE login_people.missing_since END`, a.ID, now); err != nil {
 					return err
 				}

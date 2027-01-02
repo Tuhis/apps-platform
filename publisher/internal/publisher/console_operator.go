@@ -168,6 +168,18 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 		}
 		return operatorPerson(id), nil
 	})
+	for _, what := range []string{holdGone, unholdGone, deleteGone, confirmGone} {
+		change("/operator/people/{id}/"+what, p.askGone(what), func(ctx context.Context, r *http.Request, u User) (string, error) {
+			id, name, err := p.operatorsPerson(ctx, r.PathValue("id"))
+			if err != nil {
+				return "", err
+			}
+			if typed := strings.TrimSpace(r.PostForm.Get("typed")); what == deleteGone && typed != cmp.Or(name, id) && typed != id {
+				return "", retry("That is neither their name nor their ID, so nothing is deleted.")
+			}
+			return operatorPerson(id), p.decideGone(ctx, u, what, id, name)
+		})
+	}
 	form(creatorLinksPage, nil, func(ctx context.Context, r *http.Request, u User) (string, error) {
 		places, err := strconv.Atoi(strings.TrimSpace(r.PostForm.Get("places")))
 		if err != nil {

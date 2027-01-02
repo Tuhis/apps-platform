@@ -139,7 +139,7 @@ type agentNote struct {
 
 // agentNotes are all, the newest first, or only the one with this number.
 func (p *Publisher) agentNotes(ctx context.Context, only int64) (all []agentNote, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT feedback.id, time, kind, users.name, user_id, app, live, newest, state, client, text
+	rows, err := p.db.QueryContext(ctx, `SELECT feedback.id, time, kind, `+userName+`, user_id, app, live, newest, state, client, text
 		FROM feedback JOIN users ON users.id = user_id WHERE $1::bigint IN (0, feedback.id) ORDER BY feedback.id DESC`, only)
 	if err != nil {
 		return nil, err

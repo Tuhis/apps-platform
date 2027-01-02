@@ -35,6 +35,9 @@ const (
 const goneOrNot = `CASE WHEN missing = 0 AND enabled THEN '' WHEN missing = 0 THEN 'disabled'
 	WHEN missing >= 3 AND missing_since <= unixepoch() - 540 THEN 'gone' ELSE 'not sure' END`
 
+// userName is for who may have been deleted.
+const userName = `CASE WHEN users.removed IS NULL THEN users.name ELSE 'someone who was deleted' END`
+
 // pauseGone pauses these people, whom the login doesn't know any more, unless there
 // are too many at once.
 func (p *Publisher) pauseGone(ctx context.Context, ids []string) error {
@@ -66,7 +69,9 @@ func (p *Publisher) pauseGone(ctx context.Context, ids []string) error {
 	}
 	unsure := slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return confirmed[id] })
 	var failed error
-	if len(unsure) > 0 && len(unsure)+lately > mostGone {
+	// Whom the operator was asked about waits for the answer, also if it came for
+	// some of them and the rest are few.
+	if len(unsure) > 0 && (len(unsure)+lately > mostGone || slices.ContainsFunc(unsure, func(id string) bool { return asked[id] })) {
 		p.goneWaiting.Store(int64(len(unsure)))
 		ids = slices.DeleteFunc(slices.Clone(ids), func(id string) bool { return !confirmed[id] })
 		if slices.ContainsFunc(unsure, func(id string) bool { return !asked[id] }) {
