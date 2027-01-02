@@ -44,7 +44,12 @@ func TestCreationsPerDay(t *testing.T) {
 			first.age(time.Hour)
 		}
 	}
-	next := time.Now().Add(23 * time.Hour).UTC().Format("2006-01-02 15:")
+	// From what was recorded, not from now: the minute, or the hour, may have changed since.
+	var oldest int64
+	if err := first.p.db.QueryRow(`SELECT min(time) FROM audit WHERE event = 'app.created'`).Scan(&oldest); err != nil {
+		t.Fatal(err)
+	}
+	next := time.Unix(oldest, 0).Add(24*time.Hour + time.Minute).UTC().Format("2006-01-02 15:04")
 	for _, e := range []*env{first, second} {
 		e.refused(anna, "create_app", args{"name": "todo"}, "Don't try again now")
 		e.refused(anna, "create_app", args{"name": "another"}, next)
