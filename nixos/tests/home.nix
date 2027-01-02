@@ -885,7 +885,11 @@ in
               assert get("build", "/which") == word, get("build", "/which")
 
           with subtest("installing"):
-              home.succeed("mkdir -p /usr/local /run/systemd/system/apps-home.service.d /run/systemd/system/apps-home-update.service.d",
+              # The directories that an ordinary computer has. The timer's own first run would
+              # come in the middle of a case.
+              home.succeed("mkdir -p /usr/local/bin /usr/local/lib /run/systemd/system/{multi-user,timers}.target.wants",
+                  "mkdir -p /run/systemd/system/{apps-home.service,apps-home-update.service,apps-home-update.timer}.d",
+                  "printf '[Timer]\nOnBootSec=\nOnBootSec=1d\n' > /run/systemd/system/apps-home-update.timer.d/test.conf",
                   "cp /etc/drop-in /run/systemd/system/apps-home.service.d/test.conf", "cp /etc/drop-in /run/systemd/system/apps-home-update.service.d/test.conf")
               before = there()
               offer("1.0.0")
@@ -977,6 +981,9 @@ in
               home.succeed("apps-home disconnect")
               out = home.succeed("apps-home uninstall 2>&1")
               assert "data of apps is still" in out, out
+              # A case above changed it, and what a person changed stays.
+              assert "config.toml is still there" in out, out
+              home.succeed("rm -r /etc/apps-home")
               home.succeed("test -d /var/lib/apps-home/trash/notes-*", "rm -r /var/lib/apps-home")
               after = there()
               assert after == before, f"{before}\n---\n{after}"
