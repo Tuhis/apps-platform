@@ -16,6 +16,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Tuhis/apps-platform/internal/sealed"
 )
@@ -675,5 +676,54 @@ func TestNoAppHasOurNames(t *testing.T) {
 		if app := strings.TrimPrefix(name, containerName("")); appRE.MatchString(app) {
 			t.Errorf("an app named %s would have the container and network %s", app, name)
 		}
+	}
+}
+
+// Apps outlive this program, so a new one finds them running.
+func TestANewProcessWithoutTheRule(t *testing.T) {
+	for _, unfit := range []bool{false, true} {
+		t.Run(fmt.Sprint("unfit ", unfit), func(t *testing.T) {
+			e := setup(t)
+			e.live("recipes", 1)
+			watch := func(until func() bool) bool {
+				e.set.Every = 10 * time.Millisecond
+				e.restart(e.port)
+				ctx, stop := context.WithCancel(t.Context())
+				done := make(chan struct{})
+				go func() { defer close(done); e.Watch(ctx) }()
+				defer func() { stop(); <-done }()
+				for range 100 {
+					if time.Sleep(10 * time.Millisecond); until() {
+						return true
+					}
+				}
+				return false
+			}
+			gone := func() bool { return e.docker.get("recipes") == nil }
+			e.docker.mu.Lock()
+			e.docker.info["MemoryLimit"] = !unfit
+			e.docker.mu.Unlock()
+			if watch(gone) {
+				t.Error("control: the rule can be loaded, and the app was stopped")
+			}
+			e.nft.mu.Lock()
+			e.nft.text, e.nft.broken = "", true
+			e.nft.mu.Unlock()
+			if !watch(gone) {
+				t.Error("an app goes on without the rule")
+			}
+		})
+	}
+}
+
+func TestANewProcessFindsAFrozenApp(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	c := e.docker.get("recipes")
+	c.Paused = true // an export was cut off
+	e.restart(e.port)
+	e.tend(t.Context())
+	if now := e.docker.get("recipes"); now != c || c.Paused || e.apps["recipes"].addr == "" {
+		t.Errorf("%+v", now)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"math"
 	"net/http"
 	"os"
@@ -64,6 +65,17 @@ func (w *Worker) Watch(ctx context.Context) {
 				said = err.Error()
 				w.log.Error("no app can run", "err", err)
 			}
+			// Apps that an earlier process started go on, but not without the rule, nor
+			// with what they opened while it was away.
+			closed := w.guard(ctx) != nil
+			w.tendAll(func(e *entry) {
+				w.mu.Lock()
+				end := closed || e.stale
+				w.mu.Unlock()
+				if end && ctx.Err() == nil {
+					w.say(e, w.kill(ctx, e))
+				}
+			})
 		} else {
 			if said != "" {
 				w.log.Info("apps can run again")
@@ -148,25 +160,27 @@ func (w *Worker) checkComputer(ctx context.Context) error {
 // tend looks at the rule, then at each app.
 func (w *Worker) tend(ctx context.Context) {
 	closed := w.guard(ctx) != nil
+	w.tendAll(func(e *entry) {
+		if closed {
+			// Not waiting for who has the app: each start looks at the rule itself.
+			w.say(e, w.kill(ctx, e))
+			return
+		}
+		if e.op.TryLock() {
+			defer e.op.Unlock()
+			w.say(e, w.tendApp(ctx, e))
+		}
+	})
+}
+
+// tendAll does it for all apps at once.
+func (w *Worker) tendAll(do func(e *entry)) {
 	w.mu.Lock()
-	all := make([]*entry, 0, len(w.apps))
-	for _, e := range w.apps {
-		all = append(all, e)
-	}
+	all := slices.Collect(maps.Values(w.apps))
 	w.mu.Unlock()
 	var each sync.WaitGroup
 	for _, e := range all {
-		each.Go(func() {
-			if closed {
-				// Not waiting for who has the app: each start looks at the rule itself.
-				w.say(e, w.kill(ctx, e))
-				return
-			}
-			if e.op.TryLock() {
-				defer e.op.Unlock()
-				w.say(e, w.tendApp(ctx, e))
-			}
-		})
+		each.Go(func() { do(e) })
 	}
 	each.Wait()
 }
@@ -219,6 +233,11 @@ func (w *Worker) tendApp(ctx context.Context, e *entry) error {
 	w.mu.Lock()
 	stale, addr, next := e.stale, e.addr, e.use.next
 	w.mu.Unlock()
+	if there && c.State.Paused { // this program ended while it copied the data
+		if err := w.docker.Call(ctx, "POST", "/containers/"+containerName(e.name)+"/unpause", nil, nil); err != nil {
+			return err
+		}
+	}
 	if there && c.State.Running {
 		switch {
 		case stale:

@@ -34,6 +34,7 @@ type fakeDocker struct {
 type fakeContainer struct {
 	ID, Started string
 	Running     bool
+	Paused      bool
 	Code        int
 	Order       struct {
 		Image, User string
@@ -87,6 +88,8 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 			os.WriteFile(filepath.Join(data, "notes"), []byte("spoiled"), 0o600)
 			c.Running, c.Code = false, 3
 		}
+	case what == "POST containers pause" || what == "POST containers unpause":
+		c.Paused = path[2] == "pause"
 	case what == "POST containers stop":
 		c.Running = false
 	case what == "GET containers json":
@@ -94,7 +97,7 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		if c.Running {
 			ip = "127.0.0.1"
 		}
-		json.NewEncoder(rw).Encode(map[string]any{"Id": c.ID, "State": map[string]any{"Running": c.Running, "ExitCode": c.Code, "StartedAt": c.Started},
+		json.NewEncoder(rw).Encode(map[string]any{"Id": c.ID, "State": map[string]any{"Running": c.Running, "Paused": c.Paused, "ExitCode": c.Code, "StartedAt": c.Started},
 			"Config": map[string]any{"Labels": c.Order.Labels}, "HostConfig": map[string]any{},
 			"NetworkSettings": map[string]any{"Networks": map[string]any{path[1]: map[string]any{"IPAddress": ip}}}})
 	case what == "GET containers logs":
