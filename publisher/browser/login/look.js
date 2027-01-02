@@ -37,3 +37,10 @@ export async function look(page, info, name) {
 }
 
 export const title = (page, text) => expect(page.getByRole('heading', { level: 1 })).toHaveText(text);
+
+// The login's button does nothing until its scripts are there, and a test is faster than they are.
+export async function addIt(page) {
+  await title(page, 'Add a passkey.');
+  await page.waitForLoadState('load');
+  await page.getByRole('button', { name: 'Add it' }).click();
+}

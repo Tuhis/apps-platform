@@ -2,7 +2,7 @@
 // authenticator and the app: the publisher, its proxy, the registrar, the login and
 // its theme.
 import { expect, test } from '@playwright/test';
-import { look, sizes, title } from './look.js';
+import { addIt, look, sizes, title } from './look.js';
 
 const { E2E_APP: app, E2E_MANY: many, E2E_ONE: one, E2E_OTHER: other, E2E_NAME: some } = process.env;
 const words = 'several words of my own';
@@ -106,7 +106,7 @@ test('someone new opens an app, and adds a passkey', async ({ page, context }, i
   await look(page, info, 'join-6-passkey-cancelled');
   await touch(true);
   await page.getByRole('link', { name: 'Try again' }).click();
-  await page.getByRole('button', { name: 'Add it' }).click();
+  await addIt(page);
   await title(page, 'Your passkey is ready.');
   expect(await keys()).toBe(1);
   await touch(false);
