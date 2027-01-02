@@ -60,6 +60,7 @@ func (w *Worker) Watch(ctx context.Context) {
 	var looked time.Time
 	said := ""
 	for {
+		w.tidy(ctx)
 		if err := w.ready(ctx); err != nil {
 			if err.Error() != said && ctx.Err() == nil {
 				said = err.Error()
@@ -233,6 +234,12 @@ func (w *Worker) tendApp(ctx context.Context, e *entry) error {
 	w.mu.Lock()
 	stale, addr, next := e.stale, e.addr, e.use.next
 	w.mu.Unlock()
+	digest := ""
+	if set, err := w.sealedSet(e.name); err != nil {
+		return err
+	} else if set != nil {
+		digest = set.Digest()
+	}
 	if there && c.State.Paused { // this program ended while it copied the data
 		if err := w.docker.Call(ctx, "POST", "/containers/"+containerName(e.name)+"/unpause", nil, nil); err != nil {
 			return err
@@ -243,6 +250,12 @@ func (w *Worker) tendApp(ctx context.Context, e *entry) error {
 		case stale:
 			w.log.Info("starting an app again, as the rule changed or was away", "app", e.name)
 		case c.Config.Labels[labelVersion] != strconv.Itoa(a.Current):
+		case c.Config.Labels[labelSecrets] != digest: // this program ended while it set them
+			if addr == "" { // it stays if the new ones can't be opened
+				if err := w.findAddress(ctx, e); err != nil {
+					return err
+				}
+			}
 		case addr == "": // since this program started
 			return w.findAddress(ctx, e)
 		default:

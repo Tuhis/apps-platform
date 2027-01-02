@@ -109,11 +109,12 @@ func nft(ctx context.Context, stdin string, args ...string) (string, error) {
 	return out.String(), nil
 }
 
-// keep sees that this rule holds. gone is true if it didn't hold for a while: then
+// keep sees that the rule holds which should says, asked when it is this one's turn. gone is true if it didn't hold for a while: then
 // apps may have opened connections that it wouldn't have let through.
-func (f *fence) keep(ctx context.Context, text string) (gone bool, err error) {
+func (f *fence) keep(ctx context.Context, should func() string) (gone bool, err error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	text := should()
 	if f.last.Text == "" {
 		if err := files.ReadJSON(f.file, &f.last); err == nil && f.last.Text != text {
 			gone = true // another version of this program, or the file was changed meanwhile

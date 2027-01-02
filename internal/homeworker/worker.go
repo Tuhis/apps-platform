@@ -80,6 +80,7 @@ type Worker struct {
 	stop   func(error) // ends the build that runs
 
 	builds sync.Mutex // one at a time
+	tidied bool       // needs builds
 }
 
 type entry struct {
@@ -146,6 +147,7 @@ func refuse(status int, format string, args ...any) error {
 }
 
 var errNoApp = refuse(http.StatusNotFound, "no such app")
+var errDeleted = errors.New("the app was deleted meanwhile")
 
 func (w *Worker) path(parts ...string) string {
 	return filepath.Join(append([]string{w.set.Dir}, parts...)...)
@@ -411,6 +413,9 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 	v, err := func() (*Version, error) {
 		w.builds.Lock()
 		defer w.builds.Unlock()
+		if now, err := w.entry(name); err != nil || now != e {
+			return nil, errNoApp // while it waited
+		}
 		w.setState(d, "building")
 		if err := w.makeRoom(ctx); err != nil { // the builds that it waited for have used some
 			return nil, err
@@ -425,7 +430,9 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 		}
 		return v, err
 	}()
-	if err != nil {
+	if errors.Is(err, errNoApp) {
+		return "", errDeleted
+	} else if err != nil {
 		return "", err
 	}
 	registered := false
@@ -454,7 +461,7 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 		}
 	}
 	if errors.Is(err, errNoApp) {
-		return "", errors.New("the app was deleted meanwhile")
+		return "", errDeleted
 	}
 	return output, err
 }

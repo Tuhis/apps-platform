@@ -10,7 +10,7 @@ name: home
 on:
   workflow_dispatch:
   pull_request:
-    paths: [cmd/home-worker/**, internal/**, go.mod, plugin/templates/**, nixos/tests/testdata/home-driver.go, .github/workflows/home.yml]
+    paths: [cmd/home-worker/**, internal/**, go.mod, plugin/templates/**, nixos/tests/testdata/home-driver.go, publisher/internal/relay/**, publisher/internal/check/**, publisher/go.mod, .github/workflows/home.yml]
 
 permissions:
   contents: read

@@ -164,6 +164,28 @@ func (w *Worker) buildOnce(ctx context.Context, archive string, log io.Writer) (
 	return v, nil
 }
 
+// endBuild ends the one that runs, and waits for its end. Those that wait for their
+// turn look first whether their app is still there.
+func (w *Worker) endBuild(ctx context.Context, why error) {
+	for range 300 { // a build can only be ended once its container is there
+		if w.builds.TryLock() {
+			w.builds.Unlock()
+			return
+		}
+		w.mu.Lock()
+		stop := w.stop
+		w.mu.Unlock()
+		if stop != nil {
+			stop(why)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+}
+
 // check refuses an image that would get more places to write than /data, and says
 // as whom it runs.
 func (w *Worker) check(ctx context.Context, i *imageInfo) (user string, err error) {

@@ -25,6 +25,7 @@ const (
 	labelApp     = "apps.home"
 	labelVersion = "apps.home.version"
 	labelSecrets = "apps.home.secrets" // the digest of the set that it has
+	labelImage   = "apps.home.image"   // of all images that were built here: see build.sh
 	ordinary     = "10001:10001"       // for an image that wants to be root
 )
 
@@ -104,6 +105,10 @@ func (w *Worker) start(ctx context.Context, e *entry, version int, secrets map[s
 	if err := w.halt(ctx, e); err != nil {
 		return err
 	}
+	// Before the owner's file is looked at, which may change from here on.
+	w.mu.Lock()
+	e.stale = false
+	w.mu.Unlock()
 	name := containerName(a.Name)
 	if err := errors.Join(w.ready(ctx), w.confineAll(ctx), w.network(ctx, name, bridge(a.Name))); err != nil {
 		return err
@@ -148,9 +153,6 @@ func (w *Worker) start(ctx context.Context, e *entry, version int, secrets map[s
 	if err := w.guard(ctx); err != nil {
 		return err
 	}
-	w.mu.Lock()
-	e.stale = false
-	w.mu.Unlock()
 	if err := w.docker.Call(ctx, "POST", "/containers/"+name+"/start", nil, nil); err != nil {
 		return err
 	}
@@ -293,7 +295,10 @@ var errGone = errors.New("the computer's firewall rule was away for a moment: tr
 
 // guard sees that the rule holds. Without it no app and no build runs.
 func (w *Worker) guard(ctx context.Context) error {
-	gone, err := w.fence.keep(ctx, w.rule())
+	// Whoever stops waiting hasn't removed the rule.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 30*time.Second)
+	defer cancel()
+	gone, err := w.fence.keep(ctx, w.rule)
 	w.mu.Lock()
 	defer w.mu.Unlock()
 	if err != nil || gone {
@@ -341,6 +346,52 @@ type imageInfo struct {
 func (w *Worker) image(ctx context.Context, id string) (*imageInfo, error) {
 	i := &imageInfo{}
 	return i, w.docker.Call(ctx, "GET", "/images/"+id+"/json", nil, i)
+}
+
+// tidy ends what an earlier process was in the middle of, once: a build, which would go
+// on without its limits, and images that no app has.
+func (w *Worker) tidy(ctx context.Context) {
+	if w.tidied || !w.builds.TryLock() {
+		return // if a build of this process runs, later
+	}
+	defer w.builds.Unlock()
+	if err := errors.Join(w.docker.Remove(ctx, buildContainer), w.sweepImages(ctx)); err != nil {
+		w.log.Warn("removing what an earlier process left", "err", err)
+		return
+	}
+	w.tidied = true
+}
+
+// sweepImages needs w.builds. It looks only at images that were built here: the
+// computer's owner has others.
+func (w *Worker) sweepImages(ctx context.Context) error {
+	var all []imageInfo
+	if err := w.docker.Call(ctx, "GET", "/images/json?"+url.Values{"filters": {`{"label":["` + labelImage + `"]}`}}.Encode(), nil, &all); err != nil {
+		return err
+	}
+	wanted := map[string]bool{}
+	w.mu.Lock()
+	for _, e := range w.apps {
+		for n := range e.app.Versions {
+			wanted[imageName(e.name, n)] = true
+		}
+		if e.deploy != nil { // it may have its image, and not be noted yet
+			wanted[imageName(e.name, e.deploy.Version)] = true
+		}
+	}
+	w.mu.Unlock()
+	var problems []error
+	for _, i := range all {
+		if len(i.RepoTags) == 0 {
+			problems = append(problems, w.docker.RemoveImage(ctx, i.ID))
+		}
+		for _, tag := range i.RepoTags {
+			if strings.HasPrefix(tag, "apps-home/") && !wanted[tag] {
+				problems = append(problems, w.docker.RemoveImage(ctx, tag))
+			}
+		}
+	}
+	return errors.Join(problems...)
 }
 
 // dropNameless removes an image that no app has. By its ID alone, another app's with

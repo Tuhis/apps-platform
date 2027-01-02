@@ -14,10 +14,12 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/Tuhis/apps-platform/internal/files"
 	"github.com/Tuhis/apps-platform/internal/sealed"
 )
 
@@ -559,7 +561,7 @@ func TestCommands(t *testing.T) {
 	e.make = func(context.Context, string, io.Writer) (*Version, error) {
 		return &Version{Image: "good"}, nil
 	}
-	said := make(chan map[string]any, 2)
+	said := make(chan map[string]any, 3)
 	console := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		var about map[string]any
 		json.NewDecoder(r.Body).Decode(&about)
@@ -577,20 +579,46 @@ func TestCommands(t *testing.T) {
 	if out, err := command("connect", map[string]string{"console": console.URL, "code": "good", "name": "attic"}); err != nil || !strings.Contains(out, "confirm") {
 		t.Error(out, err)
 	}
-	first := <-said
+	refused, first := <-said, <-said
+	if refused["identity"] == first["identity"] || refused["key"] == first["key"] {
+		t.Error("keys that the console may have taken are used again")
+	}
 	if first["name"] != "attic" || first["key"] == "" {
 		t.Error(first)
 	}
 	if _, err := command("connect", map[string]string{"console": console.URL, "code": "good", "name": "attic"}); err == nil {
 		t.Error("connected twice")
 	}
+	e.docker.mu.Lock()
+	e.docker.stuck = true
+	e.docker.mu.Unlock()
+	if out, err := command("disconnect", none); err == nil {
+		t.Error("disconnected, and an app is still there: ", out)
+	}
+	if out, _ := command("status", none); strings.Contains(out, ": connected") {
+		t.Error("it says that it is connected: ", out)
+	}
+	e.docker.mu.Lock()
+	e.docker.stuck = false
+	e.docker.mu.Unlock()
+	// A build that runs ends with it.
+	e.builds.Lock()
+	e.mu.Lock()
+	e.stop = func(error) { e.builds.Unlock() }
+	e.mu.Unlock()
 	if out, err := command("disconnect", none); err != nil || e.docker.get("recipes") != nil {
 		t.Error(out, err)
 	}
+	if !e.builds.TryLock() {
+		t.Fatal("a build goes on")
+	}
+	e.builds.Unlock()
+	e.mu.Lock()
+	e.stop = nil
+	e.mu.Unlock()
 	if _, err := command("connect", map[string]string{"console": console.URL, "code": "good", "name": "attic"}); err != nil {
 		t.Error(err)
 	}
-	<-said
 	if third := <-said; third["identity"] == first["identity"] || third["key"] == first["key"] {
 		t.Error("a computer that was disconnected comes back with its old keys")
 	}
@@ -725,5 +753,145 @@ func TestANewProcessFindsAFrozenApp(t *testing.T) {
 	e.tend(t.Context())
 	if now := e.docker.get("recipes"); now != c || c.Paused || e.apps["recipes"].addr == "" {
 		t.Errorf("%+v", now)
+	}
+}
+
+// What an earlier process was in the middle of.
+func TestANewProcessTidiesUp(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	e.docker.containers[buildContainer] = &fakeContainer{ID: "build", Running: true}
+	e.docker.images = []map[string]any{
+		{"Id": "good", "RepoTags": []string{"apps-home/recipes:1"}},
+		{"Id": "half", "RepoTags": []string{"apps-home/recipes:2"}},
+		{"Id": "gone", "RepoTags": []string{"apps-home/deleted:7", "the-owners:own"}},
+		{"Id": "nameless"},
+	}
+	e.restart(e.port)
+	e.builds.Lock() // a build of this process
+	if e.tidy(t.Context()); e.docker.containers[buildContainer] == nil {
+		t.Error("it ended a build of its own")
+	}
+	e.builds.Unlock()
+	e.tidy(t.Context())
+	if e.docker.containers[buildContainer] != nil {
+		t.Error("a build goes on, without its limits")
+	}
+	if got := strings.Join(e.docker.removed, " "); got != "apps-home/recipes:2 apps-home/deleted:7 nameless" {
+		t.Errorf("removed %q", got)
+	}
+	e.docker.containers[buildContainer] = &fakeContainer{ID: "build", Running: true}
+	if e.tidy(t.Context()); e.docker.containers[buildContainer] == nil {
+		t.Error("it tidies up again")
+	}
+}
+
+// Secrets were replaced, and the process ended before the app was.
+func TestANewProcessSeesOldSecrets(t *testing.T) {
+	e := setup(t)
+	m := NewMember(e.Worker)
+	public, err := m.secretsKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	key, err := sealed.ParsePublicKey([]byte(public))
+	if err != nil {
+		t.Fatal(err)
+	}
+	seal := func(revision int64, value string) *sealed.Set {
+		b, err := sealed.Seal(key, "recipes", "TOKEN", []byte(value))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &sealed.Set{Revision: revision, Secrets: map[string]sealed.Secret{"TOKEN": {Key: sealed.KeyID(key.Bytes()), Sealed: b}}}
+	}
+	if _, err := e.SetSecrets(t.Context(), "recipes", seal(1, "leaked")); err != nil {
+		t.Fatal(err)
+	}
+	e.live("recipes", 1)
+	first := e.docker.get("recipes").ID
+	e.tend(t.Context())
+	if e.docker.get("recipes").ID != first {
+		t.Fatal("control: started again for no reason")
+	}
+	if err := files.WriteJSON(e.sealedFile("recipes"), seal(2, "fresh")); err != nil {
+		t.Fatal(err)
+	}
+	e.restart(e.port)
+	e.tend(t.Context())
+	if c := e.docker.get("recipes"); !slices.Contains(c.Order.Env, "TOKEN=fresh") {
+		t.Errorf("it runs with %q", c.Order.Env)
+	}
+	// Running with the old ones is better than not at all.
+	before := e.docker.get("recipes").ID
+	files.WriteJSON(e.sealedFile("recipes"), &sealed.Set{Revision: 3, Secrets: map[string]sealed.Secret{"TOKEN": {Key: "lost"}}})
+	e.tend(t.Context())
+	if c := e.docker.get("recipes"); c == nil || c.ID != before {
+		t.Error("an app was stopped because its secrets can't be opened")
+	}
+}
+
+// The file is read again while an app starts with what was in it before.
+func TestReloadDuringAStart(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	e.limit = func(context.Context, int64, float64) error { return nil }
+	normal, once := e.fence.run, false
+	e.config("[limits]\napp_memory_mb = 100")
+	e.fence.run = func(ctx context.Context, in string, args ...string) (string, error) {
+		// The last look at the rule, when the container has been made.
+		if c := e.docker.get("recipes"); !once && c != nil && !c.Running {
+			once = true
+			c, _ := ReadConfig(e.set.File)
+			e.mu.Lock()
+			e.Worker.config = c
+			e.apps["recipes"].stale = true
+			e.mu.Unlock()
+		}
+		return normal(ctx, in, args...)
+	}
+	if err := e.Start(t.Context(), "recipes"); err != nil || !once {
+		t.Fatal(err, once)
+	}
+	e.tend(t.Context())
+	if got := e.docker.get("recipes").Order.HostConfig["Memory"]; got != 100.0*(1<<20) {
+		t.Errorf("it has %v of memory", got)
+	}
+}
+
+// Who waits to look at the rule takes what it should be then, not what it was before.
+func TestAnOldRuleDoesntComeBack(t *testing.T) {
+	e := setup(t)
+	e.tend(t.Context())
+	e.fence.mu.Lock()
+	done := make(chan struct{})
+	go func() { defer close(done); e.guard(context.Background()) }()
+	time.Sleep(50 * time.Millisecond)
+	e.mu.Lock()
+	c := *e.Worker.config
+	c.Allow = []Allow{{App: "recipes", To: netip.MustParseAddrPort("192.0.2.10:631")}}
+	e.Worker.config = &c
+	e.mu.Unlock()
+	e.fence.mu.Unlock()
+	<-done
+	if !strings.Contains(e.nft.text, "192.0.2.10") {
+		t.Error("the rule is the old one")
+	}
+}
+
+// Someone who gives up waiting for a command hasn't removed the rule.
+func TestACancelledLook(t *testing.T) {
+	e := setup(t)
+	e.live("recipes", 1)
+	e.fence.run = func(ctx context.Context, in string, args ...string) (string, error) {
+		if ctx.Err() != nil {
+			return "", ctx.Err()
+		}
+		return e.nft.run(ctx, in, args...)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := e.guard(ctx); err != nil || e.apps["recipes"].stale {
+		t.Error(err, "the app has to start again")
 	}
 }

@@ -51,7 +51,7 @@ done
 # Uncompressed, so that the size it counts is the size on disk.
 code=0
 buildctl --addr "$addr" build --progress=plain --frontend dockerfile.v0 --local context="$src" --local dockerfile="$src" \
-  "$@" --output type=docker,compression=uncompressed,force-compression=true || code=1
+  "$@" --opt label:apps.home.image= --output type=docker,compression=uncompressed,force-compression=true || code=1
 exec >&-
 buildctl --addr "$addr" prune --all --keep-storage "$CACHE_MB" > /dev/null 2>&1 || true
 # It writes down what it has before it ends.

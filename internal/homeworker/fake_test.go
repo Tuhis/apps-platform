@@ -27,7 +27,9 @@ type fakeDocker struct {
 	containers map[string]*fakeContainer
 	networks   map[string]map[string]any
 	info       map[string]any
-	removed    []string // images
+	removed    []string         // images
+	images     []map[string]any // that are there, by what is asked with a label
+	stuck      bool             // it doesn't stop containers
 	starts     int
 }
 
@@ -90,6 +92,8 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		}
 	case what == "POST containers pause" || what == "POST containers unpause":
 		c.Paused = path[2] == "pause"
+	case what == "POST containers stop" && d.stuck:
+		rw.WriteHeader(500)
 	case what == "POST containers stop":
 		c.Running = false
 	case what == "GET containers json":
@@ -104,6 +108,8 @@ func (d *fakeDocker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 		rw.Write(append([]byte{2, 0, 0, 0, 0, 0, 0, 6}, "output"...))
 	case path[0] == "containers" && r.Method == "DELETE":
 		delete(d.containers, path[1])
+	case what == "GET images json" && len(path) == 2 && strings.Contains(r.URL.Query().Get("filters"), "label"):
+		json.NewEncoder(rw).Encode(d.images)
 	case path[0] == "images" && r.Method == "DELETE":
 		d.removed = append(d.removed, strings.Join(path[1:], "/"))
 	case path[0] == "images" || path[0] == "containers":

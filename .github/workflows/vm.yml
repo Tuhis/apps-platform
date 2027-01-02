@@ -68,7 +68,7 @@ jobs:
             # What no other test has in it: the program for creators' own computers. And
             # the relay, which only those tests have from the publisher.
             others=$(printf %s "$files" | grep -vE '^(cmd/home-worker/|internal/home|nixos/tests/home\.nix$|nixos/tests/testdata/home-)' || true)
-            relay=$(printf %s "$publisher" | grep -E '^publisher/(internal/relay/|main\.go$)' || true)
+            relay=$(printf %s "$publisher" | grep -E '^publisher/(internal/(relay|check)/|main\.go$|go\.(mod|sum)$)' || true)
             if [ -z "$others" ]; then
               checks=
               [ -z "$publisher" ] || checks='"secrets-keys", "secrets-loss"'

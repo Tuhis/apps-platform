@@ -218,6 +218,11 @@ func (h *Member) connect(life, ctx context.Context, say func(string), args map[s
 	if err := h.check(ctx, say); err != nil {
 		return err
 	}
+	// The console may have taken the keys of an earlier try, although its answer didn't
+	// arrive, and takes none twice. No app has used them.
+	if err := h.forgetKeys(); err != nil {
+		return err
+	}
 	key, err := h.identity()
 	if err != nil {
 		return err
@@ -255,11 +260,16 @@ func (h *Member) disconnect(ctx context.Context, say func(string)) error {
 		}
 		say("Removed " + a.Name + ". Its data is kept for two weeks, in " + h.w.path("trash"))
 	}
-	err := errors.Join(os.RemoveAll(h.w.path("joined.json")), os.RemoveAll(h.w.path("identity")), os.RemoveAll(h.w.path("keys")))
+	h.w.endBuild(ctx, errors.New("this computer was disconnected"))
+	err := errors.Join(os.RemoveAll(h.w.path("joined.json")), h.forgetKeys())
 	if err == nil {
 		say("This computer isn't connected any more. Remove it in the console too.")
 	}
 	return err
+}
+
+func (h *Member) forgetKeys() error {
+	return errors.Join(os.RemoveAll(h.w.path("identity")), os.RemoveAll(h.w.path("keys")))
 }
 
 func (h *Member) status(out io.Writer) {
@@ -274,7 +284,9 @@ func (h *Member) status(out io.Writer) {
 		h.mu.Lock()
 		for _, kind := range []string{"orders", "visits"} {
 			state := "connected"
-			if err := h.link[kind]; err != nil {
+			if err, open := h.link[kind]; !open {
+				state = "closed. Run `apps-home disconnect` again"
+			} else if err != nil {
 				state = err.Error()
 			}
 			fmt.Fprintf(out, "Connection for %s: %s\n", kind, state)

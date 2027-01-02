@@ -485,6 +485,8 @@ in
             # The home worker ends, and with it the build. The app stays as it was.
             home.succeed("systemctl restart apps-home")
             platform.wait_until_succeeds("curl -sf http://127.0.0.1:9000/orders/v1/apps", timeout=60)
+            home.wait_until_succeeds("! docker container inspect apps-home_build", timeout=30)
+            home.fail("pgrep -f '^/bin/sleep 31'")
             d = wait("second", 2)
             assert d["state"] == "failed" and "interrupted" in d["error"], d
             assert "v1" in get("notes")
@@ -520,6 +522,7 @@ in
         with case("disconnecting leaves the computer as it was"):
             home.succeed("apps-home disconnect")
             assert home.succeed("docker ps -a --format '{{.Names}}'").split() == ["ordinary"]
+            assert home.succeed("docker images -q --filter label=apps.home.image") == ""
             assert home.succeed("docker inspect -f '{{.State.StartedAt}}' ordinary") == ordinary_since
             platform.fail("curl -sf -m 10 http://127.0.0.1:9000/orders/v1/apps")
 
