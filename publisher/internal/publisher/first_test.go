@@ -64,11 +64,13 @@ func TestTheGuideFollowsWhatHappens(t *testing.T) {
 		t.Fatal("the page doesn't notice the app")
 	}
 	e.first(anna, "/", "film-night", "Nothing published yet", "Waiting for it to start.", "-"+guideAsk)
+	e.stop() // or its jobs would find out that the worker has no such version
 	e.p.db.Exec(`INSERT INTO versions (app, version, upload, created, state) VALUES ('film-night', 1, 'x', 1, 'failed')`)
 	e.first(anna, "/", "No version has worked yet", "fix it and publish it again", `data-busy`)
 	e.p.db.Exec(`UPDATE versions SET state = 'building'`)
 	e.first(anna, "/", "Building version 1", "Waiting for it to start.", "-publish it again")
 	e.p.db.Exec(`DELETE FROM versions`)
+	e.start()
 	e.must(anna, "deploy", args{"app": "film-night", "upload_id": e.upload(anna, "film-night", "Dockerfile", "FROM scratch")})
 	e.first(anna, "/", guideLive, `href="https://film-night.apps.example.com"`, `href="/apps/film-night/sharing"`, "-data-busy", "-"+guideStart)
 }
