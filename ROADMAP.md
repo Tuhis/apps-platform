@@ -612,10 +612,8 @@ that is finished. In the end, no program of ours can change an account any more.
 
 **Acceptance**: [VF1 to VF4](docs/24-joining-without-a-one-time-password.md#chunks).
 
-**Status**: 🔧 all five questions are answered, and `VF1` to `VF3` are built, 2027-01-02. They do nothing until
-`JOIN_CLIENT_ID` is set. Tests go the whole way in a browser with the real login, in the version in use. Left:
+**Status**: 🔧 `VF1` and `VF2` are done and all of it is in use, since 2027-01-02. A test account went the whole way in
+production, and the VM doesn't reach the registrar's new port. Left:
 
-- the private side, as [the design lists](docs/24-joining-without-a-one-time-password.md#what-this-side-expects-of-the-private-side),
-- what `VF3` asks for in production: a test account goes the whole way, the VM doesn't reach the new port, and
-  someone who has never been here joins on their phone without help,
-- `VF4`, two weeks after that.
+- the last thing that `VF3` asks for: someone who has never been here joins on their phone without help,
+- `VF4`, two weeks after the day it came into use, without trouble.
