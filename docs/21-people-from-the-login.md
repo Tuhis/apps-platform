@@ -105,6 +105,10 @@ case, and is never looked for in the names that people chose.
 | No such account, three times | The same, and the 7 days begin |
 | Nothing, or something else | Nothing changes, and no deletion is done |
 
+*Added 2027-01-02, with `PL2`:* where the login tells of somebody who was never here, pages and
+operators' commands have that name, and still say that they haven't been here. Whoever shares one
+address or username with another is never added by it, also if one of the two is the author who asks.
+
 Each step can be repeated, and the leader goes on with what is unfinished.
 
 While someone is paused, their links let nobody in, as their author can't publish, and work again

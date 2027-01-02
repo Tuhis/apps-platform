@@ -322,8 +322,14 @@ func (p *Publisher) operatorPeople(rw http.ResponseWriter, r *http.Request, u Us
 			rest = append(rest, who)
 		}
 	}
+	names, err := p.names(r.Context())
+	if err != nil {
+		return err
+	}
 	for _, id := range neverHere(people, now) {
-		rest = append(rest, whoIs(person{id: id}, now))
+		who := whoIs(person{id: id}, now)
+		who.Login = names[id]
+		rest = append(rest, who)
 	}
 	page.People = append(waiting, rest...)
 	switch len(waiting) {
@@ -353,7 +359,13 @@ func (p *Publisher) personPage(ctx context.Context, id string) (*console.Operato
 		return nil, errCantAsk
 	}
 	who := whoIs(person{id: id, name: name}, now)
-	if name != "" {
+	if name == "" {
+		names, err := p.names(ctx)
+		if err != nil {
+			return nil, err
+		}
+		who.Login = names[id]
+	} else {
 		people, err := p.people(ctx)
 		if err != nil {
 			return nil, err
@@ -731,7 +743,7 @@ func (p *Publisher) asksAboutPerson(ctx context.Context, r *http.Request) (*cons
 		return nil, err
 	}
 	page := &console.OperatorChange{OperatorFrame: console.OperatorFrame{Tab: "people"}, Who: who, Back: operatorPerson(who.ID)}
-	if who.Name == "" {
+	if who.Name == "" && who.Login == "" {
 		page.Facts = []console.OperatorFact{mind(phrase("Nobody with this ID has been here yet. Check that it is right."))}
 	}
 	return page, nil

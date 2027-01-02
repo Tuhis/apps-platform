@@ -305,6 +305,18 @@ func settings() (env func(string) string, missing func() error) {
 	}
 }
 
+// onOrOff reads an optional setting. One that is wrong must not look like off.
+func onOrOff(name string) (bool, error) {
+	switch v := os.Getenv(name); v {
+	case "on":
+		return true, nil
+	case "", "off":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be on or off, not %q", name, v)
+	}
+}
+
 func run(log *slog.Logger) error {
 	env, missing := settings()
 	cfg := publisher.Config{
@@ -317,6 +329,13 @@ func run(log *slog.Logger) error {
 	cfg.InviteKeyFile = os.Getenv("INVITE_KEY_FILE") // optional, as are the next
 	if cfg.RegistrarURL = strings.TrimSuffix(os.Getenv("REGISTRAR_URL"), "/"); cfg.RegistrarURL != "" {
 		cfg.RegistrarKeyFile = env("REGISTRAR_KEY_FILE")
+	}
+	var err error
+	if cfg.PeopleFromLogin, err = onOrOff("PEOPLE_FROM_LOGIN"); err != nil { // needs the registrar
+		return err
+	}
+	if cfg.CheckedEmailsOnly, err = onOrOff("CHECKED_EMAILS_ONLY"); err != nil {
+		return err
 	}
 	cfg.LogsURL = strings.TrimSuffix(os.Getenv("LOGS_URL"), "/") // optional
 	cfg.SecretsPublicKey = os.Getenv("SECRETS_PUBLIC_KEY")       // optional
@@ -337,7 +356,7 @@ func run(log *slog.Logger) error {
 	led := make(chan struct{})
 	go func() {
 		defer close(led)
-		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill, p.KeepJoins, p.TendHomes)
+		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill, p.KeepJoins, p.TendHomes, p.FollowLogin)
 	}()
 
 	s := publisher.Server(listen, p.Handler())

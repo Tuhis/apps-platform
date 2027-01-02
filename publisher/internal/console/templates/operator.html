@@ -11,7 +11,7 @@
 {{define "operator-row"}}<li>{{template "icon" .Name}}<div><b>{{template "name" .Name}}</b><small>{{template "state" .State}}{{if .By}}, by {{template "name" .By}}{{end}}</small>{{with .Use}}<small>{{.}}</small>{{end}}</div>
 <a class="link" href="/operator/apps/{{.Name}}" aria-label="Manage {{.Name}}">Manage</a></li>{{end}}
 
-{{define "operator-who"}}{{if .Name}}<b>{{template "name" .Name}}</b>{{else}}<b>Never been here</b>{{end}}<small class="mono">{{template "name" .ID}}</small>{{end}}
+{{define "operator-who"}}{{if .Name}}<b>{{template "name" .Name}}</b>{{else}}<b>{{with .Login}}{{template "name" .}}{{else}}Never been here{{end}}</b>{{if .Login}}<small>Never been here</small>{{end}}{{end}}<small class="mono">{{template "name" .ID}}</small>{{end}}
 
 {{define "operator-limits"}}<ul class="rows">{{range .}}<li><span>{{.Name}}<small>{{if not .Own}}Everyone’s default{{else if .Since.IsZero}}Set by an operator{{else}}Set by an operator, {{template "time" .Since}}{{end}}</small>{{range .Notes}}<small>{{.}}</small>{{end}}</span><b>{{.Value}}</b></li>{{end}}</ul>{{end}}
 
@@ -46,8 +46,8 @@
 {{template "bottom" .}}{{end}}
 
 {{define "operator-person"}}{{template "operator-top" .}}
-<header class="op-hero">{{template "face" .Who}}<div><h1>{{if .Who.Name}}{{template "name" .Who.Name}}{{else}}Nobody with this ID has been here yet{{end}}</h1><p class="mono soft">{{template "name" .Who.ID}}</p>{{if not .Who.First.IsZero}}<p class="soft">First here {{template "time" .Who.First}}</p>{{end}}{{with .By}}<p class="soft">Invited by <a href="/operator/people/{{.ID}}">{{template "name" .Shown}}</a></p>{{end}}</div></header>
-{{if not .Who.Name}}<p class="op-check">Check that the ID is right. Whoever has it gets what you give here.</p>{{end}}
+<header class="op-hero">{{template "face" .Who}}<div><h1>{{if .Who.Name}}{{template "name" .Who.Name}}{{else}}{{with .Who.Login}}{{template "name" .}} hasn’t been here yet{{else}}Nobody with this ID has been here yet{{end}}{{end}}</h1><p class="mono soft">{{template "name" .Who.ID}}</p>{{if not .Who.First.IsZero}}<p class="soft">First here {{template "time" .Who.First}}</p>{{end}}{{with .By}}<p class="soft">Invited by <a href="/operator/people/{{.ID}}">{{template "name" .Shown}}</a></p>{{end}}</div></header>
+{{if not (or .Who.Name .Who.Login)}}<p class="op-check">Check that the ID is right. Whoever has it gets what you give here.</p>{{end}}
 <div class="cards">
 <section class="card three"><h2>Role</h2><ul class="rows"><li><span>Role</span><b>{{.Who.Role}}</b></li></ul><a class="button quiet" href="/operator/people/{{.Who.ID}}/role">Change the role</a></section>
 <section class="card three"><h2>Operator</h2><ul class="rows"><li><span>May use these pages</span><b>{{if .Who.Operator}}Yes{{else}}No{{end}}</b></li></ul><a class="button quiet" href="/operator/people/{{.Who.ID}}/operator">{{if .Who.Operator}}Take this away{{else}}Make them an operator{{end}}</a></section>

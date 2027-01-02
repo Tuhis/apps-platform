@@ -48,6 +48,7 @@ type SharingForms struct {
 	Find     string // what one looks for among them, if the script didn’t do it
 	Most     bool   // it has as many guests as it can
 	NotYet   string // whether that isn't in force, in our words
+	Visited  bool   // only who has been here can be added
 }
 
 // Guest is someone whom the author let in, or could.

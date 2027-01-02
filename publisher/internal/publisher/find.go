@@ -14,12 +14,22 @@ import (
 // maxNamed is how many people an agent is told of that one name fits.
 const maxNamed = 10
 
-// named is whom a username or a name fits. A username has to be exact, and goes
-// before names. Of a name, each word has to be a whole word of theirs: one match
-// is enough to let someone in.
+// named is whom a username, an email address or a name fits. A username has to
+// be exact, and goes before names. Of a name, each word has to be a whole word of
+// theirs: one match is enough to let someone in.
 func named(text string, among []person) (all []person) {
 	if text == "" || text == noName {
 		return nil
+	}
+	if strings.Contains(text, "@") {
+		// Never one that somebody wrote into their name. If it is one's username
+		// and another's address, it fits both.
+		for _, c := range among {
+			if c.name == text || c.email != "" && c.email == address(text) {
+				all = append(all, c)
+			}
+		}
+		return all
 	}
 	for _, c := range among {
 		if c.name == text {
@@ -49,13 +59,22 @@ func named(text string, among []person) (all []person) {
 // name that nobody has, for someone without a role and for a username that two
 // people have, also if one of them has no role.
 func (p *Publisher) toAdd(ctx context.Context, u User, app, text string) (person, error) {
+	who, found, err := p.toAddNow(ctx, u, app, text)
+	if !found && p.lookAgain(ctx) {
+		who, _, err = p.toAddNow(ctx, u, app, text)
+	}
+	return who, err
+}
+
+// toAddNow goes by what is known. found is false if nobody fits.
+func (p *Publisher) toAddNow(ctx context.Context, u User, app, text string) (who person, found bool, err error) {
 	can, err := p.canBeAdded(ctx)
 	if err != nil {
-		return person{}, err
+		return person{}, true, err
 	}
-	all, err := p.people(ctx)
+	all, err := p.known(ctx)
 	if err != nil {
-		return person{}, err
+		return person{}, true, err
 	}
 	nobody := refuse("nobody with this name can be added. Your person can choose from a list in the console: %s", p.sharePage(app))
 	holders := func(name string) (n int) {
@@ -68,21 +87,23 @@ func (p *Publisher) toAdd(ctx context.Context, u User, app, text string) (person
 	}
 	// Someone's username isn't taken for another's first name.
 	if holders(text) > 0 && !slices.ContainsFunc(can, func(c person) bool { return c.name == text }) {
-		return person{}, nobody
+		return person{}, true, nobody
 	}
-	found := named(text, can)
-	if len(found) > 1 { // the author's namesake is meant, not the author
-		found = slices.DeleteFunc(found, func(c person) bool { return c.id == u.ID })
+	fits := named(text, can)
+	if len(fits) > 1 && !strings.Contains(text, "@") { // the author's namesake is meant, not the author
+		fits = slices.DeleteFunc(fits, func(c person) bool { return c.id == u.ID })
 	}
 	switch {
-	case len(found) == 0, !slices.ContainsFunc(found, func(c person) bool { return c.name != text }) && holders(text) > 1:
-		return person{}, nobody
-	case len(found) > 1:
-		return person{}, p.several(app, "added", found)
-	case holders(found[0].name) > 1:
-		return person{}, nobody
+	case len(fits) == 0:
+		return person{}, false, nobody
+	case !slices.ContainsFunc(fits, func(c person) bool { return c.name != text }) && holders(text) > 1:
+		return person{}, true, nobody
+	case len(fits) > 1:
+		return person{}, true, p.several(app, "added", fits)
+	case holders(fits[0].name) > 1:
+		return person{}, true, nobody
 	}
-	return found[0], nil
+	return fits[0], true, nil
 }
 
 // several asks back. Nobody is let in or removed on a guess.

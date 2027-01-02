@@ -456,6 +456,14 @@ name. If it fits one person who can be added, they are added, and the agent is t
 whom it was. If it fits several, nobody is, and it gets their names to ask with
 ([`docs/02`](docs/02-app-access.md#what-an-agent-can-do)).
 
+Without more settings that is who has a role and has been here. With `PEOPLE_FROM_LOGIN=on` the
+leading publisher asks the login, through [the registrar](#the-registrar), every five minutes about
+everyone who has a role, and keeps a copy of their names and email addresses
+([`docs/21`](docs/21-people-from-the-login.md)). Then people are also found before their first visit, and
+by their address. If nobody fits, it asks once more, at most once a minute. Nobody is shown an address. Any
+counts, also one that the login hasn't checked, unless `CHECKED_EMAILS_ONLY=on`. One metric needs an
+alert: `apps_publisher_login_answer_age_seconds`, if it goes above half an hour.
+
 ### Invite links
 
 An app's author can make a link in the console or through an agent (`invite_link`). Whoever
@@ -556,7 +564,7 @@ hours, by a count that a restart sets back. `names.go` has the names that nobody
 `POST /people` takes `ids`, at most 500, and tells for each whether the login has such an account,
 whether it is enabled, and its names and email address
 ([`docs/21`](docs/21-people-from-the-login.md)). If the login doesn't tell about all of them, the
-answer is an error, and never that somebody is missing. Nothing uses it yet. It needs a client of its
+answer is an error, and never that somebody is missing. The publisher uses it with `PEOPLE_FROM_LOGIN`. It needs a client of its
 own, named in `KEYCLOAK_PEOPLE_CLIENT_ID`, with its secret in the file `KEYCLOAK_PEOPLE_CLIENT_SECRET_FILE`,
 and without these settings there is no such order. The client has a service account with the role
 `view-users` of `realm-management`, the same role as its only scope, and the client scope

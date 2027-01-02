@@ -338,6 +338,9 @@ guest and closing an app are never refused for a limit.
 
 `restrict_app` finds a guest in the same way.
 
+*Added 2027-01-02:* with [`docs/21`](21-people-from-the-login.md) one can also be found before the
+first visit, and by an email address, which fits whole and is never looked for in names.
+
 ### Turning it on, and back
 
 1. OA1 fills OpenFGA while nothing asks it. Every app is open to all viewers.

@@ -40,10 +40,10 @@ type sharing struct {
 }
 
 type guest struct {
-	ID, Name string // no name if they never visited
+	ID, Name string // no name if they never visited and the login didn't tell
 	full     string // first and last name, if we know it. Only for the console
 	since    int64
-	seen     int64 // when they first visited
+	seen     int64 // when they first visited, 0 for never
 }
 
 // grants are what OpenFGA should have, with the revisions that added them.
@@ -70,9 +70,9 @@ type rowsQuerier interface {
 // included. It is one query, so that what it returns was true at one time.
 func getSharing(ctx context.Context, q rowsQuerier, app string) (map[string]*sharing, error) {
 	rows, err := q.QueryContext(ctx, `SELECT apps.name, owner, everyone, deleted IS NOT NULL, access_rev, owner_rev, everyone_rev,
-			coalesce(user_id, ''), coalesce(users.name, ''), coalesce(rev, 0), coalesce(first_seen, 0), coalesce(full_name, '')
-		FROM apps LEFT JOIN guests ON app = apps.name LEFT JOIN users ON users.id = user_id
-		WHERE $1 = '' OR apps.name = $1 ORDER BY apps.name, users.name, user_id`, app)
+			coalesce(guests.user_id, ''), coalesce(users.name, l.name, ''), coalesce(rev, 0), coalesce(first_seen, 0), coalesce(users.full_name, l.full_name, '')
+		FROM apps LEFT JOIN guests ON app = apps.name LEFT JOIN users ON users.id = guests.user_id LEFT JOIN login_people l ON l.user_id = guests.user_id
+		WHERE $1 = '' OR apps.name = $1 ORDER BY apps.name, coalesce(users.name, l.name), guests.user_id`, app)
 	if err != nil {
 		return nil, err
 	}
@@ -680,7 +680,7 @@ func (p *Publisher) adminAccess(ctx context.Context, rw http.ResponseWriter, r *
 }
 
 func (p *Publisher) names(ctx context.Context) (map[string]string, error) {
-	people, err := p.people(ctx)
+	people, err := p.known(ctx)
 	names := map[string]string{}
 	for _, u := range people {
 		names[u.id] = u.name

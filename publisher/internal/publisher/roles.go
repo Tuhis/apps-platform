@@ -181,9 +181,10 @@ const neverVisited = "This ID has never visited the console or connected an agen
 var uuidRE = regexp.MustCompile(`^[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}$`)
 
 // findPerson takes an ID or a username. A username only counts if exactly one
-// person in the record has it. name is empty for someone who never visited.
+// person has it, of those who visited and those whom the login told of. name is
+// empty for anyone else.
 func (p *Publisher) findPerson(ctx context.Context, who string, now *access.Standing) (id, name string, err error) {
-	people, err := p.people(ctx)
+	people, err := p.known(ctx)
 	if err != nil {
 		return "", "", err
 	}
@@ -304,8 +305,9 @@ func (p *Publisher) runningApps(ctx context.Context, user string) ([]string, err
 
 type person struct {
 	id, name  string
-	full      string // first and last name, if we know it
-	firstSeen time.Time
+	full      string    // first and last name, if we know it
+	email     string    // as the login has it, to find them by. It isn't shown to anyone
+	firstSeen time.Time // zero if only the login told of them
 	apps      int
 	invites   int    // how many people they may still invite
 	invitedBy string // whose link made them a creator, or nobody's
@@ -360,8 +362,12 @@ func (p *Publisher) adminUsers(ctx context.Context, rw http.ResponseWriter, _ *h
 	for _, u := range people {
 		line(u.name, u.id, u.firstSeen.Format(time.DateOnly), u.apps)
 	}
+	names, err := p.names(ctx)
+	if err != nil {
+		return err
+	}
 	for _, id := range neverHere(people, now) {
-		line("-", id, "never", 0)
+		line(cmp.Or(names[id], "-"), id, "never", 0)
 	}
 	w.Flush()
 	if askErr != nil {

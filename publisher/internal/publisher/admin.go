@@ -264,6 +264,13 @@ func (p *Publisher) MetricsHandler() http.Handler {
 			if n := p.secretsDiffer.Load(); n >= 0 {
 				all = append(all, metric{"secrets_differing", "gauge", "Apps whose secrets on the worker weren't the ones in the database, before the last try to send them.", n})
 			}
+			if p.cfg.PeopleFromLogin {
+				if age, err := p.sinceAnswer(r.Context()); err != nil {
+					p.log.Error("metrics", "err", err)
+				} else {
+					all = append(all, metric{"login_answer_age_seconds", "gauge", "Time since the login last told about everyone with a role.", age})
+				}
+			}
 			if p.cfg.LogsURL != "" {
 				all = append(all, metric{"logs_behind_seconds", "gauge", "Time since collecting logs last worked for every app, or since this copy leads. One that writes too much may still be behind.", time.Now().Unix() - p.logsAt.Load()})
 			}

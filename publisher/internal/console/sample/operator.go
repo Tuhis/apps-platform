@@ -62,7 +62,8 @@ func init() {
 	mika, robin, toni, alex := who("mika", "No role", "No apps."), who("robin", "Creator", "Two apps."), who("toni", "Viewer", "No apps."), who("alex", "Creator", "Four apps.")
 	alex.Operator = true
 	never := console.OperatorWho{ID: "0b0b0b0b-0000-4000-8000-00000000000f", Role: "Viewer", Apps: "No apps."}
-	add("operator-people", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: []console.Phrase{{Name: "mika", Text: " is waiting for a role."}}}, People: []console.OperatorWho{mika, alex, robin, sam, toni, never}})
+	told := console.OperatorWho{Login: "noor", ID: "0b0b0b0b-0000-4000-8000-00000000000e", Role: "Viewer", Apps: "No apps."}
+	add("operator-people", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: []console.Phrase{{Name: "mika", Text: " is waiting for a role."}}}, People: []console.OperatorWho{mika, alex, robin, sam, toni, never, told}})
 	add("operator-people-nobody-waits", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: text("One person.", "Nobody is waiting for a role.")}, People: []console.OperatorWho{alex}})
 	together := []console.OperatorLimit{{Name: "Memory", Value: "4096 MB", Own: true, Since: morning, Notes: []string{"They use 271 MB."}}, {Name: "Disk space", Value: "30720 MB", Notes: []string{"They use 700 MB."}}}
 	add("operator-person", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: robin, Limits: together, Apps: []console.OperatorApp{{Name: "pizza-poll", State: stopped, By: "", Use: "Memory 0 of 512 MB"}, {Name: "song-swap", State: live, By: "", Use: "Memory 210 of 1024 MB"}}})
@@ -75,6 +76,7 @@ func init() {
 	add("operator-people-invited", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: text("Two people.", "Nobody is waiting for a role.")}, People: []console.OperatorWho{inviter, invited}})
 	never.Role = "No role"
 	add("operator-person-never-here", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: never})
+	add("operator-person-not-yet", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: told})
 
 	change := func(tab, back string) console.OperatorChange {
 		return console.OperatorChange{OperatorFrame: operates("change", tab), Back: back}
@@ -229,7 +231,7 @@ func init() {
 	add("operator-test-alarm", &raise)
 
 	awful := console.OperatorWho{Name: Awful, ID: "0b0b0b0b-0000-4000-8000-00000000000a", Role: "No role", Apps: "No apps.", First: morning}
-	add("awful-operator-people", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: []console.Phrase{{Name: Awful, Text: " is waiting for a role."}}}, People: []console.OperatorWho{awful}})
+	add("awful-operator-people", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: []console.Phrase{{Name: Awful, Text: " is waiting for a role."}}}, People: []console.OperatorWho{awful, {Login: Awful, ID: awful.ID, Role: "Viewer", Apps: "No apps."}}})
 	add("awful-operator-apps", &console.OperatorApps{OperatorFrame: operates("apps", "apps"), Say: console.Say{Text: text("One app from one person.")}, Apps: []console.OperatorApp{{Name: "a-name-that-is-as-long-as-one-can-be-1234", State: live, By: Awful, Use: "Memory 61 of 512 MB"}}, Strangers: []console.OperatorStranger{{Name: Awful, Valid: false}}})
 	add("awful-operator-app", &console.OperatorOne{OperatorFrame: operates("app", "apps"), App: "a-name-that-is-as-long-as-one-can-be-1234", State: live, Version: 5, Owner: awful, Limits: limits, Why: console.Words{From: "There are no numbers now. The app server says", Text: Awful}})
 	awfulNote := console.OperatorNote{ID: 13, Title: "Something went wrong", By: Awful, ByID: awful.ID, Time: morning, Words: console.Words{From: "The agent says", Text: Awful}}
