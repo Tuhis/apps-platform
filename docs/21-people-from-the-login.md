@@ -105,6 +105,13 @@ case, and is never looked for in the names that people chose.
 | No such account, three times | The same, and the 7 days begin |
 | Nothing, or something else | Nothing changes, and no deletion is done |
 
+*Revised 2027-01-02, with `PL3`:* the publisher also asks about, and keeps, everyone who has an app but no
+role (D2, D3): an author whom the operator set to `none` may be disabled too, and then their apps
+have to stop. Only an answer of the last 20 minutes begins or ends a pause, so a copy that came back from a
+backup does neither. Whoever joins through a link just before a pause gets the role when it ends. A
+version that waits for its turn when the pause begins fails, and has to be deployed again. The operator is
+notified of each pause and its end.
+
 *Added 2027-01-02, with `PL2`:* where the login tells of somebody who was never here, pages and
 operators' commands have that name, and still say that they haven't been here. Whoever shares one
 address or username with another is never added by it, also if one of the two is the author who asks.

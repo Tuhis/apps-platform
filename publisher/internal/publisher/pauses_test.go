@@ -96,8 +96,8 @@ func TestWhoeverIsDisabledIsPausedAndComesBack(t *testing.T) {
 	e.runs("todo", false)
 	e.runs("halted", false)
 	e.runs("poll", true)
-	if text, ok := e.call(anna, "list_apps", nil); ok {
-		t.Error("/mcp:", text)
+	if _, code, message := e.raw(anna, "tools/list", nil); code == 0 || !strings.Contains(message, "given access") {
+		t.Error("/mcp:", code, message)
 	}
 	e.must(erin, "list_apps", nil)
 	for path, form := range map[string]url.Values{"/": nil, "/apps/todo": nil} {
