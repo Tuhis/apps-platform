@@ -105,7 +105,7 @@ func TestWhatTheWorkerStoppedDidNotCrash(t *testing.T) {
 	}
 	// The signal came before the last look, the end after it.
 	fake.events = event("die", "old", 990) + event("kill", "stopped", 995) + event("die", "stopped", 1001) + event("die", "crashed", 1002)
-	exits, err := w.docker.exits(t.Context(), since, time.Unix(1015, 0))
+	exits, err := exits(t.Context(), w.docker, since, time.Unix(1015, 0))
 	if err != nil || !reflect.DeepEqual(exits, map[string][]exit{"app-poll": {{1, "1"}}}) {
 		t.Errorf("exits are %v, %v", exits, err)
 	}

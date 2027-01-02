@@ -12,6 +12,8 @@ import (
 	"strconv"
 	"strings"
 	"syscall"
+
+	"github.com/Tuhis/apps-platform/internal/files"
 )
 
 // Disk space is counted with everything an app causes: its data, the copies from
@@ -136,10 +138,10 @@ func (a *App) outdated(keep int, room int64) (drop []int) {
 
 // binned returns what is in the trash, as apps.
 func (w *Worker) binned() (apps []App) {
-	files, _ := filepath.Glob(filepath.Join(w.cfg.AppData, "trash", "*", "app.json"))
-	for _, f := range files {
+	all, _ := filepath.Glob(filepath.Join(w.cfg.AppData, "trash", "*", "app.json"))
+	for _, f := range all {
 		var a App
-		if err := readJSON(f, &a); err == nil {
+		if err := files.ReadJSON(f, &a); err == nil {
 			apps = append(apps, a)
 		}
 	}

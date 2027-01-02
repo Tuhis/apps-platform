@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/files"
 )
 
 func TestTally(t *testing.T) {
@@ -69,7 +71,7 @@ echo '{"nftables":[{"set":{"name":"refused","elem":[{"elem":{"val":"br-012345678
 	refuse(9, 4)
 	want("connections 512", "requests 13", "requests 4")
 	var kept history
-	if err := readJSON(w.historyFile("poll"), &kept); err != nil || kept.Began == 0 {
+	if err := files.ReadJSON(w.historyFile("poll"), &kept); err != nil || kept.Began == 0 {
 		t.Errorf("%+v, %v", kept, err)
 	}
 	w.apps["poll"].use.Began -= 10 // what comes in the same second isn't added

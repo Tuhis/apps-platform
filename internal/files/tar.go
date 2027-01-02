@@ -1,4 +1,4 @@
-package worker
+package files
 
 import (
 	"archive/tar"
@@ -11,10 +11,10 @@ import (
 
 type inode struct{ dev, ino uint64 }
 
-// writeTar archives a directory that nobody else changes. Links of both kinds
+// WriteTar archives a directory that nobody else changes. Links of both kinds
 // are archived as links, never followed or repeated; sockets and devices are
 // left out. A nil w only measures.
-func writeTar(w io.Writer, dir string) (size int64, err error) {
+func WriteTar(w io.Writer, dir string) (size int64, err error) {
 	out := tar.NewWriter(io.Discard)
 	if w != nil {
 		out = tar.NewWriter(w)

@@ -15,6 +15,9 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/files"
+	"github.com/Tuhis/apps-platform/internal/sealed"
 )
 
 // secretsTest is a worker whose app poll answers over HTTP, so that starting it
@@ -56,26 +59,26 @@ func (s *secretsTest) addKey(file string) (hpke.PrivateKey, string) {
 	s.Helper()
 	os.MkdirAll(s.w.cfg.SecretKeys, 0o700)
 	var private bytes.Buffer
-	if err := NewKey(&private, &bytes.Buffer{}); err != nil {
+	if err := sealed.NewKey(&private, &bytes.Buffer{}); err != nil {
 		s.Fatal(err)
 	}
 	if err := os.WriteFile(filepath.Join(s.w.cfg.SecretKeys, file), private.Bytes(), 0o600); err != nil {
 		s.Fatal(err)
 	}
-	key, _ := parsePrivateKey(private.Bytes())
-	return key, keyID(key.PublicKey().Bytes())
+	key, _ := sealed.ParsePrivateKey(private.Bytes())
+	return key, sealed.KeyID(key.PublicKey().Bytes())
 }
 
 // set seals pairs of names and values.
-func (s *secretsTest) set(app string, revision int64, pairs ...string) *sealedSet {
+func (s *secretsTest) set(app string, revision int64, pairs ...string) *sealed.Set {
 	s.Helper()
-	set := &sealedSet{Revision: revision, Secrets: map[string]sealedSecret{}}
+	set := &sealed.Set{Revision: revision, Secrets: map[string]sealed.Secret{}}
 	for i := 0; i < len(pairs); i += 2 {
-		b, err := seal(s.key.PublicKey(), app, pairs[i], []byte(pairs[i+1]))
+		b, err := sealed.Seal(s.key.PublicKey(), app, pairs[i], []byte(pairs[i+1]))
 		if err != nil {
 			s.Fatal(err)
 		}
-		set.Secrets[pairs[i]] = sealedSecret{s.id, b}
+		set.Secrets[pairs[i]] = sealed.Secret{Key: s.id, Sealed: b}
 	}
 	return set
 }
@@ -84,7 +87,7 @@ func (s *secretsTest) call(method, path string, in any, status int) (answer stru
 	Revision int64
 	Started  bool
 	Error    string
-	Secrets  map[string]sealedSecret
+	Secrets  map[string]sealed.Secret
 }) {
 	s.Helper()
 	b, _ := json.Marshal(in)
@@ -162,7 +165,7 @@ func TestDigestOfASet(t *testing.T) {
 	}
 	var v struct {
 		Sets []struct {
-			Set    sealedSet
+			Set    sealed.Set
 			Digest string
 		}
 	}
@@ -170,7 +173,7 @@ func TestDigestOfASet(t *testing.T) {
 		t.Fatal(len(v.Sets), err)
 	}
 	for _, x := range v.Sets {
-		if got := x.Set.digest(); got != x.Digest {
+		if got := x.Set.Digest(); got != x.Digest {
 			t.Errorf("revision %d: %s", x.Set.Revision, got)
 		}
 	}
@@ -181,14 +184,14 @@ func TestDigestOfASet(t *testing.T) {
 	}
 	set := s.set("poll", 3, "KEY", "v4lue")
 	s.call("PUT", "/poll/secrets", set, 200)
-	if a := s.status("poll"); a.SecretsDigest != set.digest() {
+	if a := s.status("poll"); a.SecretsDigest != set.Digest() {
 		t.Errorf("%+v", a)
 	}
 	// Nobody can open it now, but it is still the same.
 	if err := os.RemoveAll(s.w.cfg.SecretKeys); err != nil {
 		t.Fatal(err)
 	}
-	if a := s.status("poll"); a.SecretsDigest != set.digest() || a.SecretsError == "" {
+	if a := s.status("poll"); a.SecretsDigest != set.Digest() || a.SecretsError == "" {
 		t.Errorf("%+v", a)
 	}
 }
@@ -233,7 +236,7 @@ func TestSealedSecretsReachTheApp(t *testing.T) {
 func TestBadSetsAreRefusedWhole(t *testing.T) {
 	s := newSecretsTest(t)
 	s.call("PUT", "/poll/secrets", s.set("poll", 1, "KEY", "v4lue"), 200)
-	good := func(pairs ...string) *sealedSet {
+	good := func(pairs ...string) *sealed.Set {
 		return s.set("poll", 2, append([]string{"GOOD", "v4lue"}, pairs...)...)
 	}
 	moved := good()
@@ -241,17 +244,17 @@ func TestBadSetsAreRefusedWhole(t *testing.T) {
 	damaged := good()
 	damaged.Secrets["GOOD"].Sealed[1138] ^= 1
 	short := good()
-	short.Secrets["GOOD"] = sealedSecret{s.id, []byte("x")}
+	short.Secrets["GOOD"] = sealed.Secret{Key: s.id, Sealed: []byte("x")}
 	unknown := good()
-	unknown.Secrets["GOOD"] = sealedSecret{"0123456789abcdef", unknown.Secrets["GOOD"].Sealed}
+	unknown.Secrets["GOOD"] = sealed.Secret{Key: "0123456789abcdef", Sealed: unknown.Secrets["GOOD"].Sealed}
 	nameless := good()
-	nameless.Secrets["GOOD"] = sealedSecret{"", nameless.Secrets["GOOD"].Sealed}
+	nameless.Secrets["GOOD"] = sealed.Secret{Key: "", Sealed: nameless.Secrets["GOOD"].Sealed}
 	many := []string{}
-	for i := range maxSecrets {
+	for i := range sealed.Max {
 		many = append(many, fmt.Sprint("K", i), "v4lue")
 	}
 	for name, c := range map[string]struct {
-		set    *sealedSet
+		set    *sealed.Set
 		status int
 	}{
 		"of another app":   {s.set("other", 2, "KEY", "v4lue"), 400},
@@ -394,7 +397,7 @@ func TestInterruptedChangeOfSecrets(t *testing.T) {
 			if s.started() != n {
 				t.Error("restarted for nothing")
 			}
-			if err := writeJSON(s.w.sealedFile("poll"), s.set("poll", 2, left...)); err != nil {
+			if err := files.WriteJSON(s.w.sealedFile("poll"), s.set("poll", 2, left...)); err != nil {
 				t.Fatal(err)
 			}
 			// The key comes later.
@@ -447,7 +450,7 @@ func TestPlainSecretsReachTheAppInTheEnd(t *testing.T) {
 func TestInterruptedChangeAndNoDocker(t *testing.T) {
 	s := newSecretsTest(t)
 	s.call("PUT", "/poll/secrets", s.set("poll", 1, "KEY", "leaked v4lue"), 200)
-	if err := writeJSON(s.w.sealedFile("poll"), s.set("poll", 2, "KEY", "v4lue")); err != nil {
+	if err := files.WriteJSON(s.w.sealedFile("poll"), s.set("poll", 2, "KEY", "v4lue")); err != nil {
 		t.Fatal(err)
 	}
 	w, err := New(t.Context(), s.w.cfg, s.w.log)
@@ -533,7 +536,7 @@ func TestDamagedCopyIsReplaced(t *testing.T) {
 			}
 			s.call("PUT", "/poll/secrets", s.set("poll", 6, "KEY", "v4lue"), 409)
 			a := s.call("POST", "/poll/secrets/seal", m{"key": s.id, "revision": 6}, 200)
-			if got, err := unseal(s.key, "poll", "OTHER", a.Secrets["OTHER"].Sealed); err != nil || string(got) != "v4lue" || a.Revision != 6 {
+			if got, err := sealed.Unseal(s.key, "poll", "OTHER", a.Secrets["OTHER"].Sealed); err != nil || string(got) != "v4lue" || a.Revision != 6 {
 				t.Errorf("%q %v %d", got, err, a.Revision)
 			}
 			// One with all of them loses none, and may have a newer value.
@@ -598,7 +601,7 @@ func TestAdoptedForAKeyThatIsGone(t *testing.T) {
 	key, id := s.addKey("next")
 	s.call("POST", "/poll/secrets/seal", m{"key": id, "revision": 5}, 409)
 	a := s.call("POST", "/poll/secrets/seal", m{"key": id, "revision": 6}, 200)
-	if got, err := unseal(key, "poll", "KEY", a.Secrets["KEY"].Sealed); err != nil || string(got) != "v4lue" || a.Revision != 6 {
+	if got, err := sealed.Unseal(key, "poll", "KEY", a.Secrets["KEY"].Sealed); err != nil || string(got) != "v4lue" || a.Revision != 6 {
 		t.Errorf("%q %v %d", got, err, a.Revision)
 	}
 	// Not from a plaintext that is something else.
@@ -658,7 +661,7 @@ func TestLargestSet(t *testing.T) {
 	s := newSecretsTest(t)
 	s.w.cfg.MaxSecret = 32 << 10
 	var pairs []string
-	for i := range maxSecrets {
+	for i := range sealed.Max {
 		pairs = append(pairs, fmt.Sprintf("K%063d", i), strings.Repeat("v4lue678", 4<<10))
 	}
 	s.call("PUT", "/poll/secrets", s.set("poll", 1, pairs...), 200)
@@ -706,7 +709,7 @@ func TestPlaintextIsAdopted(t *testing.T) {
 		t.Fatalf("%+v", a)
 	}
 	for name, want := range map[string]string{"KEY": "v4lue", "OLD": "v4lue 2"} {
-		if got, err := unseal(s.key, "poll", name, a.Secrets[name].Sealed); err != nil || string(got) != want || a.Secrets[name].Key != s.id {
+		if got, err := sealed.Unseal(s.key, "poll", name, a.Secrets[name].Sealed); err != nil || string(got) != want || a.Secrets[name].Key != s.id {
 			t.Errorf("%s is %q, %v", name, got, err)
 		}
 	}
@@ -715,8 +718,8 @@ func TestPlaintextIsAdopted(t *testing.T) {
 	}
 	// The answer got lost: the same comes again.
 	again := s.call("POST", "/poll/secrets/seal", m{"key": s.id, "revision": 6}, 200)
-	adopted := &sealedSet{again.Revision, again.Secrets}
-	if !adopted.equal(&sealedSet{a.Revision, a.Secrets}) {
+	adopted := &sealed.Set{Revision: again.Revision, Secrets: again.Secrets}
+	if !adopted.Equal(&sealed.Set{Revision: a.Revision, Secrets: a.Secrets}) {
 		t.Error("the second answer is another")
 	}
 	s.call("PUT", "/poll/secrets", adopted, 200)
@@ -753,18 +756,18 @@ func TestSealForAnotherKey(t *testing.T) {
 	s.call("POST", "/poll/secrets/seal", m{"key": id, "revision": 1}, 409)
 	a := s.call("POST", "/poll/secrets/seal", m{"key": id, "revision": 2}, 200)
 	// One that was changed meanwhile, with a publisher that has the old key.
-	mixed := &sealedSet{3, map[string]sealedSecret{"KEY": a.Secrets["KEY"], "OTHER": s.set("poll", 3, "OTHER", "v4lue 2").Secrets["OTHER"]}}
+	mixed := &sealed.Set{Revision: 3, Secrets: map[string]sealed.Secret{"KEY": a.Secrets["KEY"], "OTHER": s.set("poll", 3, "OTHER", "v4lue 2").Secrets["OTHER"]}}
 	s.call("PUT", "/poll/secrets", mixed, 200)
 	b := s.call("POST", "/poll/secrets/seal", m{"key": id, "revision": 4}, 200)
 	if !bytes.Equal(b.Secrets["KEY"].Sealed, a.Secrets["KEY"].Sealed) || b.Secrets["OTHER"].Key != id {
 		t.Error("the wrong ones were sealed again")
 	}
 	a = b
-	if got, err := unseal(key, "poll", "KEY", a.Secrets["KEY"].Sealed); err != nil || string(got) != "v4lue" || a.Revision != 4 {
+	if got, err := sealed.Unseal(key, "poll", "KEY", a.Secrets["KEY"].Sealed); err != nil || string(got) != "v4lue" || a.Revision != 4 {
 		t.Errorf("%q %v %d", got, err, a.Revision)
 	}
 	os.Remove(filepath.Join(s.w.cfg.SecretKeys, "current"))
-	s.call("PUT", "/poll/secrets", &sealedSet{a.Revision, a.Secrets}, 200)
+	s.call("PUT", "/poll/secrets", &sealed.Set{Revision: a.Revision, Secrets: a.Secrets}, 200)
 	if s.started() != n {
 		t.Error("the app was restarted")
 	}

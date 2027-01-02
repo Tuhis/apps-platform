@@ -7,6 +7,9 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
+	"github.com/Tuhis/apps-platform/internal/files"
 )
 
 // Each app has a systemd slice of its own, and so has each person, around the
@@ -76,7 +79,7 @@ func (w *Worker) slice(ctx context.Context, name string, properties ...string) e
 
 // enforce makes the limits of a running app what they should be, without a
 // restart.
-func (w *Worker) enforce(ctx context.Context, a *App, c *containerInfo) error {
+func (w *Worker) enforce(ctx context.Context, a *App, c *docker.Container) error {
 	l := a.limits(w.cfg.DefaultLimits)
 	if c.HostConfig.CgroupParent == a.slice() && !w.confined(a, l) {
 		if err := w.confine(ctx, a, l); err != nil {
@@ -87,7 +90,7 @@ func (w *Worker) enforce(ctx context.Context, a *App, c *containerInfo) error {
 	if c.HostConfig.Memory == memory && c.HostConfig.NanoCpus == cpu {
 		return nil
 	}
-	return w.docker.call(ctx, "POST", "/containers/"+containerName(a.Name)+"/update",
+	return w.docker.Call(ctx, "POST", "/containers/"+containerName(a.Name)+"/update",
 		m{"Memory": memory, "MemorySwap": memory, "NanoCpus": cpu}, nil)
 }
 
@@ -154,7 +157,7 @@ func (w *Worker) setOwner(asked Asked) error {
 	}
 	next := maps.Clone(w.owners)
 	next[asked.Owner] = asked.OwnerLimits
-	if err := writeJSON(w.ownersFile(), next); err != nil {
+	if err := files.WriteJSON(w.ownersFile(), next); err != nil {
 		return err
 	}
 	w.owners = next

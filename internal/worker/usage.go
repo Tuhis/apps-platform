@@ -17,6 +17,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
+	"github.com/Tuhis/apps-platform/internal/files"
 )
 
 // What apps use, and which limits they hit. The numbers come from the VM's
@@ -96,7 +99,7 @@ func (w *Worker) look(ctx context.Context) error {
 	if since.IsZero() {
 		since = now
 	}
-	exits, err := w.docker.exits(ctx, since, now)
+	exits, err := exits(ctx, w.docker, since, now)
 	if err != nil {
 		return err
 	}
@@ -214,7 +217,7 @@ func (w *Worker) lookAt(e *entry, a *App, used map[int]int64, exits []exit, refu
 	w.mu.Unlock()
 
 	if string(before) != string(after) {
-		if err := writeFile(w.historyFile(a.Name), after, 0o600); err != nil && !os.IsNotExist(err) {
+		if err := files.WriteFile(w.historyFile(a.Name), after, 0o600); err != nil && !os.IsNotExist(err) {
 			w.log.Warn("keeping an app's events", "app", a.Name, "err", err)
 		}
 	}
@@ -515,10 +518,10 @@ type exit struct {
 // exits returns the ends of containers that ended by themselves or were
 // ended by the kernel, by name. Docker tells of the signals it sends: what ends
 // after one of them, the worker stopped.
-func (d *docker) exits(ctx context.Context, since, until time.Time) (map[string][]exit, error) {
+func exits(ctx context.Context, d *docker.Client, since, until time.Time) (map[string][]exit, error) {
 	early := since.Add(-time.Minute) // a stop may take 10 s
 	q := url.Values{"since": {stamp(early)}, "until": {stamp(until)}, "filters": {`{"type":["container"],"event":["die","kill"]}`}}
-	res, err := d.do(ctx, http.MethodGet, "/events?"+q.Encode(), nil, "")
+	res, err := d.Do(ctx, http.MethodGet, "/events?"+q.Encode(), nil, "")
 	if err != nil {
 		return nil, err
 	}

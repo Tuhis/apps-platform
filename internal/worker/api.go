@@ -16,6 +16,9 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
+	"github.com/Tuhis/apps-platform/internal/sealed"
 )
 
 // Handler is the API for the publisher. Who may call it is TLSConfig's job.
@@ -107,10 +110,10 @@ func (w *Worker) Handler() http.Handler {
 	handle("DELETE /v1/apps/{app}", func(_ http.ResponseWriter, r *http.Request) (any, error) {
 		return ok, w.Delete(detached(r), r.PathValue("app"))
 	})
-	// The body is a sealedSet.
+	// The body is a sealed.Set.
 	handle("PUT /v1/apps/{app}/secrets", func(rw http.ResponseWriter, r *http.Request) (any, error) {
-		set := &sealedSet{}
-		limit := maxSecrets*(w.cfg.MaxSecret+sealOverhead)*4/3 + 64<<10
+		set := &sealed.Set{}
+		limit := sealed.Max*(w.cfg.MaxSecret+sealed.Overhead)*4/3 + 64<<10
 		if err := json.NewDecoder(http.MaxBytesReader(rw, r.Body, limit)).Decode(set); err != nil {
 			return nil, refuse(http.StatusBadRequest, "not a set of sealed secrets")
 		}
@@ -163,13 +166,13 @@ func (w *Worker) Handler() http.Handler {
 		if err != nil {
 			return nil, err
 		}
-		out, err := w.docker.logs(r.Context(), containerName(r.PathValue("app")), lines, w.cfg.MaxLog)
-		if isStatus(err, http.StatusNotFound) && w.get(e).Crashed {
+		out, err := w.docker.Logs(r.Context(), containerName(r.PathValue("app")), lines, w.cfg.MaxLog)
+		if docker.IsStatus(err, http.StatusNotFound) && w.get(e).Crashed {
 			b, err := os.ReadFile(w.lastLog(r.PathValue("app")))
 			all := strings.SplitAfter(strings.TrimSuffix(string(b), "\n"), "\n")
 			return m{"log": strings.Join(all[max(0, len(all)-lines):], "")}, err
 		}
-		if isStatus(err, http.StatusNotFound) {
+		if docker.IsStatus(err, http.StatusNotFound) {
 			return nil, refuse(http.StatusConflict, "the app is not running")
 		}
 		return m{"log": out}, err

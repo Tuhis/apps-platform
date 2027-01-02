@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/files"
 )
 
 func TestOutdatedVersions(t *testing.T) {
@@ -73,7 +75,7 @@ func TestAPersonsDiskSpace(t *testing.T) {
 	w.apps["stranger"] = &entry{app: App{Name: "stranger", Project: 1003, Owner: 8, Versions: map[int]*Version{}}}
 	bin := filepath.Join(w.cfg.AppData, "trash/gone-1")
 	os.Mkdir(bin, 0o700)
-	writeJSON(filepath.Join(bin, "app.json"), App{Name: "gone", Project: 1004, Owner: 7})
+	files.WriteJSON(filepath.Join(bin, "app.json"), App{Name: "gone", Project: 1004, Owner: 7})
 	quotaReport(t, w, "#0 99999999 0 0 0\n#1001 "+kib+" 0 0 0\n#1001001 "+kib+" 0 0 0\n#1002 "+kib+" 0 0 0\n#1003 99999999 0 0 0\n#1004 "+kib+" 0 0 0")
 	// In all 5 GB: poll's data, copies and image, other's data, and the deleted.
 	try := func(app string, owner int, gb, image int64) error {

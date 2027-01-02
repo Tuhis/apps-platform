@@ -6,7 +6,7 @@ agents, each behind a shared login, without trusting the code they publish.
 | Directory | What it is | State |
 |---|---|---|
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
-| `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use |
+| `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps. What it will share with the one for creators' computers ([`docs/20`](docs/20-home-apps.md)) is in `internal/docker`, `internal/files`, `internal/image` and `internal/sealed` | In use |
 | `cmd/runsc-output` | Starts gVisor for Docker, and limits what a container prints | In use |
 | `publisher/` | The part outside it that decides who may do what | In use |
 | `canary/` | An app that tells the publisher's `canary-probe` what reached it | In use |

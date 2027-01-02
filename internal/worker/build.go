@@ -9,6 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+
+	"github.com/Tuhis/apps-platform/internal/image"
 )
 
 const buildContainer = "apps-build"
@@ -40,7 +42,7 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 	cmd := exec.CommandContext(ctx, "docker", w.buildArgs(builder)...)
 	cmd.Stdin = source
 	cmd.Stderr = log
-	image, err := cmd.StdoutPipe()
+	made, err := cmd.StdoutPipe()
 	if err != nil {
 		return "", err
 	}
@@ -49,11 +51,11 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 		return "", err
 	}
 
-	filter := &imageFilter{max: w.cfg.MaxImage, maxFiles: maxFiles}
+	filter := &image.Filter{Max: w.cfg.MaxImage, MaxFiles: image.MaxFiles}
 	r, pw := io.Pipe()
 	loaded := make(chan error, 1)
 	go func() {
-		err := w.docker.load(ctx, r)
+		err := w.docker.Load(ctx, r)
 		if err != nil {
 			r.CloseWithError(err)
 		} else {
@@ -61,15 +63,15 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 		}
 		loaded <- err
 	}()
-	err = filter.copy(pw, image)
+	err = filter.Copy(pw, made)
 	timeout := errors.Is(ctx.Err(), context.DeadlineExceeded)
 	if err != nil {
 		// Docker waits for somebody to read the rest before it removes it.
-		go io.Copy(io.Discard, image)
-		w.docker.remove(context.WithoutCancel(ctx), buildContainer)
+		go io.Copy(io.Discard, made)
+		w.docker.Remove(context.WithoutCancel(ctx), buildContainer)
 	}
 	// Docker gets the end of the archive only after a build that succeeded.
-	if exit := cmd.Wait(); exit != nil && (err == nil || errors.Is(err, errNoImage) || errors.Is(err, io.ErrUnexpectedEOF)) {
+	if exit := cmd.Wait(); exit != nil && (err == nil || errors.Is(err, image.ErrNone) || errors.Is(err, io.ErrUnexpectedEOF)) {
 		err = errors.New("the build failed")
 	}
 	if err != nil && w.buildEnded(false) {
@@ -79,7 +81,7 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 		err = fmt.Errorf("the build took longer than %s", w.cfg.BuildTimeout)
 	}
 	if err == nil {
-		err = filter.finish()
+		err = filter.Finish()
 	}
 	pw.CloseWithError(err) // io.EOF if nil
 	// If Docker stopped reading, its reason is the interesting one.
@@ -90,7 +92,7 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 		return "", err
 	}
 
-	info, err := w.docker.image(ctx, filter.id)
+	info, err := w.docker.Image(ctx, filter.ID)
 	if err != nil {
 		return "", err
 	}
@@ -100,7 +102,7 @@ func (w *Worker) build(ctx context.Context, archive string, log io.Writer) (stri
 			return "", fmt.Errorf("the image declares VOLUME %.80q: only /data is kept, so remove that line or use another base image", path)
 		}
 	}
-	return filter.id, nil
+	return filter.ID, nil
 }
 
 // buildEnded says whether the build that runs was ended for memory, by Guard or
@@ -127,7 +129,7 @@ func (w *Worker) readyBuild(ctx context.Context) error {
 	if err := os.MkdirAll(w.buildDir(), 0o700); err != nil {
 		return err
 	}
-	return w.docker.ensureNetwork(ctx, buildContainer)
+	return w.docker.EnsureNetwork(ctx, buildContainer)
 }
 
 func (w *Worker) buildArgs(image string, command ...string) []string {
@@ -160,7 +162,7 @@ func (w *Worker) buildArgs(image string, command ...string) []string {
 }
 
 func (w *Worker) cleanBuild(ctx context.Context) error {
-	if err := w.docker.remove(ctx, buildContainer); err != nil {
+	if err := w.docker.Remove(ctx, buildContainer); err != nil {
 		return err
 	}
 	return os.RemoveAll(w.buildDir())

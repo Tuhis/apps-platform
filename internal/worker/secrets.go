@@ -1,12 +1,8 @@
 package worker
 
 import (
-	"bytes"
-	"cmp"
 	"context"
 	"crypto/hpke"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -17,51 +13,11 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
+	"github.com/Tuhis/apps-platform/internal/files"
+	"github.com/Tuhis/apps-platform/internal/sealed"
 )
-
-const maxSecrets = 50 // of one app
-
-// sealedSet is all secrets of an app, as the publisher keeps them. The VM's
-// copy is beside the app's data. It is opened to start a container, and to see
-// that it isn't damaged.
-type sealedSet struct {
-	Revision int64                   `json:"revision"` // only grows
-	Secrets  map[string]sealedSecret `json:"secrets"`
-}
-
-type sealedSecret struct {
-	Key    string `json:"key"` // the ID of the key it is sealed for
-	Sealed []byte `json:"sealed"`
-}
-
-func (s *sealedSet) equal(o *sealedSet) bool {
-	return s.Revision == o.Revision && maps.EqualFunc(s.Secrets, o.Secrets, func(a, b sealedSecret) bool {
-		return a.Key == b.Key && bytes.Equal(a.Sealed, b.Sealed)
-	})
-}
-
-// digest tells the publisher whether two sets with the same revision are the
-// same. The publisher computes it too: it is part of the contract in
-// docs/12-durable-secrets.md, and testdata/digest-v1.json has examples.
-func (s *sealedSet) digest() string {
-	h := sha256.New()
-	fmt.Fprintf(h, "apps-platform secrets v1\x00%d\x00", s.Revision)
-	for _, name := range slices.Sorted(maps.Keys(s.Secrets)) {
-		sum := sha256.Sum256(s.Secrets[name].Sealed)
-		fmt.Fprintf(h, "%s\x00%s\x00%s", name, s.Secrets[name].Key, sum[:])
-	}
-	return hex.EncodeToString(h.Sum(nil))
-}
-
-// missing is the first key, by ID, that the set needs and keys doesn't have.
-func (s *sealedSet) missing(keys map[string]hpke.PrivateKey) string {
-	for _, name := range slices.Sorted(maps.Keys(s.Secrets)) {
-		if id := s.Secrets[name].Key; keys[id] == nil {
-			return cmp.Or(id, "none")
-		}
-	}
-	return ""
-}
 
 func (w *Worker) sealedFile(app string) string { return filepath.Join(w.appDir(app), "sealed.json") }
 func (w *Worker) plainFile(app string) string  { return filepath.Join(w.appDir(app), "secrets.json") }
@@ -71,9 +27,9 @@ var errDamaged = errors.New("the VM's copy of the app's secrets is damaged")
 // sealed returns nil for an app that never got a set. A copy that can't be read,
 // or doesn't open although its keys are there, is damaged. That doesn't matter
 // while the plaintext is there, which has the same in it: then it is nil too.
-func (w *Worker) sealed(app string) (*sealedSet, error) {
-	s := &sealedSet{}
-	err := readJSON(w.sealedFile(app), s)
+func (w *Worker) sealed(app string) (*sealed.Set, error) {
+	s := &sealed.Set{}
+	err := files.ReadJSON(w.sealedFile(app), s)
 	if errors.Is(err, os.ErrNotExist) {
 		return nil, nil
 	} else if errors.As(err, new(*fs.PathError)) {
@@ -84,10 +40,10 @@ func (w *Worker) sealed(app string) (*sealedSet, error) {
 	}
 	if err == nil {
 		keys, _ := w.secretKeys() // once: they can change at any time
-		if s.missing(keys) != "" {
+		if s.Missing(keys) != "" {
 			return s, nil // nobody can tell
 		}
-		if _, err = s.open(app, keys); err == nil {
+		if _, err = openWith(app, s, keys); err == nil {
 			return s, nil
 		}
 	}
@@ -100,6 +56,21 @@ func (w *Worker) sealed(app string) (*sealedSet, error) {
 	return nil, fmt.Errorf("%w: %v", errDamaged, err)
 }
 
+// secretKeys reads the private keys, by ID. The files are read each time, like
+// the certificates, so that a new key needs no restart.
+func (w *Worker) secretKeys() (map[string]hpke.PrivateKey, error) {
+	return sealed.Keys(w.cfg.SecretKeys)
+}
+
+// openWith returns the values.
+func openWith(app string, s *sealed.Set, keys map[string]hpke.PrivateKey) (map[string]string, error) {
+	values, err := s.Open(app, keys)
+	if err != nil {
+		return nil, refuse(http.StatusBadRequest, "%v", err)
+	}
+	return values, nil
+}
+
 func noKey(id string, err error) error {
 	if err != nil {
 		return refuse(http.StatusPreconditionFailed, "the VM has no key %.40q to open its secrets with: %v", id, err)
@@ -108,25 +79,12 @@ func noKey(id string, err error) error {
 }
 
 // open returns the values.
-func (w *Worker) open(app string, s *sealedSet) (map[string]string, error) {
+func (w *Worker) open(app string, s *sealed.Set) (map[string]string, error) {
 	keys, keyErr := w.secretKeys()
-	if id := s.missing(keys); id != "" {
+	if id := s.Missing(keys); id != "" {
 		return nil, noKey(id, keyErr)
 	}
-	return s.open(app, keys)
-}
-
-// open needs every key that the set names. An error never quotes a value.
-func (s *sealedSet) open(app string, keys map[string]hpke.PrivateKey) (map[string]string, error) {
-	values := map[string]string{}
-	for name, x := range s.Secrets {
-		value, err := unseal(keys[x.Key], app, name, x.Sealed)
-		if err != nil {
-			return nil, refuse(http.StatusBadRequest, "%s doesn't open: it was sealed for another app or name, or is damaged", name)
-		}
-		values[name] = string(value)
-	}
-	return values, nil
+	return openWith(app, s, keys)
 }
 
 // secretValues is what the app's container gets.
@@ -141,12 +99,10 @@ func (w *Worker) secretValues(app string) (map[string]string, error) {
 	return w.open(app, s)
 }
 
-func badSecretName(name string) bool { return !secretRE.MatchString(name) || name == "PORT" }
-
 // SetSecrets replaces all secrets of an app, which may be one that isn't
 // deployed yet. The app is restarted only if it runs with other values. problem
 // says why it didn't start then: the set is kept all the same.
-func (w *Worker) SetSecrets(ctx context.Context, name string, set *sealedSet) (problem error, err error) {
+func (w *Worker) SetSecrets(ctx context.Context, name string, set *sealed.Set) (problem error, err error) {
 	if !appRE.MatchString(name) {
 		return nil, refuse(http.StatusBadRequest, "bad app name")
 	}
@@ -156,11 +112,11 @@ func (w *Worker) SetSecrets(ctx context.Context, name string, set *sealedSet) (p
 	if set.Secrets == nil { // not the same as none
 		return nil, refuse(http.StatusBadRequest, "not a set of sealed secrets")
 	}
-	if len(set.Secrets) > maxSecrets {
-		return nil, refuse(http.StatusBadRequest, "an app can have %d secrets", maxSecrets)
+	if len(set.Secrets) > sealed.Max {
+		return nil, refuse(http.StatusBadRequest, "an app can have %d secrets", sealed.Max)
 	}
 	for key := range set.Secrets {
-		if badSecretName(key) {
+		if sealed.BadName(key) {
 			return nil, refuse(http.StatusBadRequest, "bad secret name: capital letters, digits and _, and not PORT")
 		}
 	}
@@ -200,11 +156,11 @@ func (w *Worker) SetSecrets(ctx context.Context, name string, set *sealedSet) (p
 				}
 			}
 		}
-		if old != nil && (set.Revision < old.Revision || set.Revision == old.Revision && !set.equal(old)) {
+		if old != nil && (set.Revision < old.Revision || set.Revision == old.Revision && !set.Equal(old)) {
 			return refuse(http.StatusConflict, "revision %d of the secrets is not newer than %d", set.Revision, old.Revision)
 		}
-		if old == nil || !set.equal(old) {
-			if err := writeJSON(w.sealedFile(name), set); err != nil {
+		if old == nil || !set.Equal(old) {
+			if err := files.WriteJSON(w.sealedFile(name), set); err != nil {
 				return err
 			}
 			e.stale = true
@@ -212,7 +168,7 @@ func (w *Worker) SetSecrets(ctx context.Context, name string, set *sealedSet) (p
 		// The publisher has every one of them now. If this fails, it sends the set
 		// again, and housekeeping sees to the app.
 		if err := os.Remove(w.plainFile(name)); err == nil {
-			if err := syncDir(w.appDir(name)); err != nil {
+			if err := files.SyncDir(w.appDir(name)); err != nil {
 				return err
 			}
 		} else if !errors.Is(err, os.ErrNotExist) {
@@ -235,12 +191,12 @@ func (w *Worker) SetSecrets(ctx context.Context, name string, set *sealedSet) (p
 func (w *Worker) renewSecrets(ctx context.Context, e *entry, values map[string]string) error {
 	a := w.get(e)
 	e.stale = true
-	c, err := w.docker.inspect(ctx, containerName(a.Name))
-	if err != nil && !isStatus(err, http.StatusNotFound) {
+	c, err := w.docker.Inspect(ctx, containerName(a.Name))
+	if err != nil && !docker.IsStatus(err, http.StatusNotFound) {
 		return err
 	}
 	if err == nil {
-		image, err := w.docker.image(ctx, c.Image)
+		image, err := w.docker.Image(ctx, c.Image)
 		if err != nil {
 			return err
 		}
@@ -248,7 +204,7 @@ func (w *Worker) renewSecrets(ctx context.Context, e *entry, values map[string]s
 			e.stale = false
 			return nil
 		}
-		if err := w.docker.stop(ctx, containerName(a.Name)); err != nil {
+		if err := w.docker.Stop(ctx, containerName(a.Name)); err != nil {
 			return err
 		}
 	}
@@ -317,7 +273,7 @@ func (w *Worker) ensure(ctx context.Context, name string) error {
 // the given revision. That is how secrets from before they were sealed get to
 // the publisher, and how a key is replaced. If there is nothing to change, it
 // returns what there is. The app isn't touched: its values stay the same.
-func (w *Worker) Seal(name, id string, revision int64) (set *sealedSet, err error) {
+func (w *Worker) Seal(name, id string, revision int64) (set *sealed.Set, err error) {
 	keys, keyErr := w.secretKeys()
 	key := keys[id]
 	if key == nil {
@@ -328,9 +284,9 @@ func (w *Worker) Seal(name, id string, revision int64) (set *sealedSet, err erro
 		if err != nil {
 			return err
 		}
-		set = &sealedSet{Revision: revision, Secrets: map[string]sealedSecret{}}
+		set = &sealed.Set{Revision: revision, Secrets: map[string]sealed.Secret{}}
 		if old != nil {
-			if !slices.ContainsFunc(slices.Collect(maps.Values(old.Secrets)), func(x sealedSecret) bool { return x.Key != id }) {
+			if !slices.ContainsFunc(slices.Collect(maps.Values(old.Secrets)), func(x sealed.Secret) bool { return x.Key != id }) {
 				set = old
 				return nil
 			}
@@ -339,7 +295,7 @@ func (w *Worker) Seal(name, id string, revision int64) (set *sealedSet, err erro
 			}
 		}
 		values, err := w.secretValues(name)
-		if err != nil && old != nil && old.missing(keys) != "" {
+		if err != nil && old != nil && old.Missing(keys) != "" {
 			// Its key is gone. The plaintext may still be there, with the same.
 			plain, plainErr := w.secrets(name)
 			if plainErr == nil && len(plain) > 0 && slices.Equal(slices.Sorted(maps.Keys(plain)), slices.Sorted(maps.Keys(old.Secrets))) {
@@ -361,11 +317,11 @@ func (w *Worker) Seal(name, id string, revision int64) (set *sealedSet, err erro
 				set.Secrets[secret] = old.Secrets[secret]
 				continue
 			}
-			sealed, err := seal(key.PublicKey(), name, secret, []byte(value))
+			b, err := sealed.Seal(key.PublicKey(), name, secret, []byte(value))
 			if err != nil {
 				return err
 			}
-			set.Secrets[secret] = sealedSecret{id, sealed}
+			set.Secrets[secret] = sealed.Secret{Key: id, Sealed: b}
 		}
 		// Before anything relies on it.
 		if opened, err := w.open(name, set); err != nil {
@@ -373,7 +329,7 @@ func (w *Worker) Seal(name, id string, revision int64) (set *sealedSet, err erro
 		} else if !maps.Equal(opened, values) {
 			return errors.New("the sealed secrets don't open to what they were")
 		}
-		if err := writeJSON(w.sealedFile(name), set); err != nil {
+		if err := files.WriteJSON(w.sealedFile(name), set); err != nil {
 			return err
 		}
 		w.log.Info("secrets sealed", "app", name, "key", id, "revision", revision, "number", len(values))
@@ -403,9 +359,9 @@ func (w *Worker) describeSecrets(s *appStatus, keys map[string]hpke.PrivateKey) 
 		s.Secrets = append(s.Secrets, slices.Sorted(maps.Keys(plain))...)
 		return
 	}
-	s.SecretsRevision, s.SecretsDigest = set.Revision, set.digest()
+	s.SecretsRevision, s.SecretsDigest = set.Revision, set.Digest()
 	s.Secrets = append(s.Secrets, slices.Sorted(maps.Keys(set.Secrets))...)
-	if id := set.missing(keys); id != "" {
+	if id := set.Missing(keys); id != "" {
 		s.SecretsError = noKey(id, nil).Error()
 	}
 }

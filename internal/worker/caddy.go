@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+
+	"github.com/Tuhis/apps-platform/internal/files"
 )
 
 // The login cookies, by the start of their names. The edge removes them before
@@ -108,7 +110,7 @@ func (w *Worker) route(ctx context.Context) error {
 		return err
 	}
 	// First the file: it is what Caddy reads when it restarts.
-	if err := writeFile(w.cfg.CaddyConfig, b, 0o644); err != nil {
+	if err := files.WriteFile(w.cfg.CaddyConfig, b, 0o644); err != nil {
 		return err
 	}
 	client := &http.Client{Transport: &http.Transport{

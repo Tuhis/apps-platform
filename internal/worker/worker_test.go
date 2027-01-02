@@ -31,6 +31,10 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Tuhis/apps-platform/internal/docker"
+	"github.com/Tuhis/apps-platform/internal/files"
+	"github.com/Tuhis/apps-platform/internal/image"
 )
 
 type file struct {
@@ -234,12 +238,12 @@ func TestImageFilter(t *testing.T) {
 		"a huge number of blobs": {append(many, good...), "unexpected entry"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			f := &imageFilter{max: 30 << 10, maxFiles: 1000}
+			f := &image.Filter{Max: 30 << 10, MaxFiles: 1000}
 			if c.err == "more than 1000 files" || name == "a huge number of blobs" || name == "many directories in one name" {
-				f.max = 10 << 20
+				f.Max = 10 << 20
 			}
 			var out bytes.Buffer
-			err := f.copy(&out, bytes.NewReader(archive(c.files...)))
+			err := f.Copy(&out, bytes.NewReader(archive(c.files...)))
 			if c.err != "" {
 				if err == nil || !strings.Contains(err.Error(), c.err) {
 					t.Fatalf("got %v, want %q", err, c.err)
@@ -252,7 +256,7 @@ func TestImageFilter(t *testing.T) {
 			if bytes.HasSuffix(out.Bytes(), make([]byte, 1024)) {
 				t.Error("the archive was already complete")
 			}
-			if err := f.finish(); err != nil {
+			if err := f.Finish(); err != nil {
 				t.Fatal(err)
 			}
 			n := 0
@@ -266,14 +270,14 @@ func TestImageFilter(t *testing.T) {
 			if n != len(c.files) {
 				t.Errorf("%d entries came through, not %d", n, len(c.files))
 			}
-			if name == "as BuildKit writes it" && f.id != digest {
-				t.Errorf("it is %q, not %q", f.id, digest)
+			if name == "as BuildKit writes it" && f.ID != digest {
+				t.Errorf("it is %q, not %q", f.ID, digest)
 			}
 		})
 	}
 	t.Run("data after it", func(t *testing.T) {
-		f := &imageFilter{max: 30 << 10, maxFiles: 1000}
-		if err := f.copy(io.Discard, io.MultiReader(bytes.NewReader(archive(good...)), bytes.NewReader(make([]byte, 2<<20)))); err == nil {
+		f := &image.Filter{Max: 30 << 10, MaxFiles: 1000}
+		if err := f.Copy(io.Discard, io.MultiReader(bytes.NewReader(archive(good...)), bytes.NewReader(make([]byte, 2<<20)))); err == nil {
 			t.Error("was accepted")
 		}
 	})
@@ -315,7 +319,7 @@ func TestExportKeepsLinksAsLinks(t *testing.T) {
 	os.Symlink(other, filepath.Join(dir, "file"))
 	os.Symlink(filepath.Dir(other), filepath.Join(dir, "dir"))
 	var b bytes.Buffer
-	if _, err := writeTar(&b, dir); err != nil {
+	if _, err := files.WriteTar(&b, dir); err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(b.String(), "mine") || strings.Contains(b.String(), "another app's") {
@@ -406,7 +410,7 @@ func TestLimits(t *testing.T) {
 }
 
 func TestTailKeepsTheEnd(t *testing.T) {
-	l := &tail{max: 5}
+	l := &docker.Tail{Max: 5}
 	for range 10 {
 		io.WriteString(l, "abc")
 	}
@@ -419,12 +423,12 @@ func TestExportSize(t *testing.T) {
 	dir := t.TempDir()
 	os.WriteFile(filepath.Join(dir, "a"), make([]byte, 5000), 0o600)
 	os.Link(filepath.Join(dir, "a"), filepath.Join(dir, "b"))
-	size, err := writeTar(nil, dir)
+	size, err := files.WriteTar(nil, dir)
 	if err != nil || size != 5000 {
 		t.Errorf("a file with two names: %d bytes, %v", size, err)
 	}
 	var b bytes.Buffer
-	if _, err := writeTar(&b, dir); err != nil {
+	if _, err := files.WriteTar(&b, dir); err != nil {
 		t.Fatal(err)
 	}
 	r := tar.NewReader(&b)
@@ -435,7 +439,7 @@ func TestExportSize(t *testing.T) {
 	f, _ := os.Create(filepath.Join(dir, "holes"))
 	f.Truncate(1 << 40)
 	f.Close()
-	if size, _ = writeTar(nil, dir); size < 1<<40 {
+	if size, _ = files.WriteTar(nil, dir); size < 1<<40 {
 		t.Errorf("a file of holes counts as %d", size)
 	}
 }
@@ -580,7 +584,7 @@ func testWorker(t *testing.T, change func(*App)) (*Worker, *fakeDocker, func() s
 		t.Fatal(err)
 	}
 	os.WriteFile(filepath.Join(data, "note"), []byte("precious"), 0o600)
-	if err := writeJSON(filepath.Join(dir, "apps/poll/app.json"), app); err != nil {
+	if err := files.WriteJSON(filepath.Join(dir, "apps/poll/app.json"), app); err != nil {
 		t.Fatal(err)
 	}
 	w, err := New(t.Context(), &Config{AppData: dir, Scratch: dir, DockerSocket: filepath.Join(dir, "docker.sock"),
@@ -996,7 +1000,7 @@ func TestNoBuildWithoutRoom(t *testing.T) {
 	w, _, _ := testWorker(t, nil)
 	e, _ := w.entry("poll")
 	w.cfg.MaxImage = 1 << 60
-	d := &Deployment{Version: 3, log: &lockedTail{tail: tail{max: 100}}}
+	d := &Deployment{Version: 3, log: &lockedTail{Tail: docker.Tail{Max: 100}}}
 	if err := w.buildAndSwitch(t.Context(), e, d, "/nonexistent"); !isUserError(err) {
 		t.Errorf("got %v", err)
 	}
@@ -1085,11 +1089,11 @@ func isUserError(err error) bool {
 func TestRemoveContainerThatIsEnding(t *testing.T) {
 	w, fake, _ := testWorker(t, nil)
 	fake.running, fake.dying = "one", 1
-	if err := w.docker.remove(t.Context(), "app-poll"); err != nil || fake.running != "" {
+	if err := w.docker.Remove(t.Context(), "app-poll"); err != nil || fake.running != "" {
 		t.Errorf("%q still runs: %v", fake.running, err)
 	}
 	fake.dying = 100
-	if err := w.docker.remove(t.Context(), "app-poll"); !isStatus(err, 500) {
+	if err := w.docker.Remove(t.Context(), "app-poll"); !docker.IsStatus(err, 500) {
 		t.Errorf("a container that stays gives %v", err)
 	}
 }
