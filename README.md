@@ -542,16 +542,26 @@ The publisher has the same two as `apps_publisher_access_…`.
 `/publisher registrar` is a separate program in the same image. It makes accounts in the
 login, Keycloak, for people who join through a link
 ([`docs/03-invite-links.md`](docs/03-invite-links.md#the-registrar)). The publisher orders them.
-It is apart from the publisher because of its credential, which has rights over the accounts
-in one group and over no others: a test for each of them is in
+It is apart from the publisher because of its credentials. The one that makes accounts has rights
+over those in one group and over no others: a test for each of them is in
 `internal/registrar/login_test.go`.
 
-It takes two orders from whoever has its key. `POST /keys` lists somebody's own passkeys, without that
+It takes three orders from whoever has its key. `POST /keys` lists somebody's own passkeys, without that
 credential: see [Your account](#your-account). `POST /accounts` takes a `username` and a one-time
 `password`. The answer's `result` is `made`, with the account's `id`, or `in use`,
 `refused` or `failed`, after which nothing was made, or `unknown`: the login's answer was
 lost, so the account may be there. It never tries twice. It makes at most 100 accounts in 24
 hours, by a count that a restart sets back. `names.go` has the names that nobody gets.
+
+`POST /people` takes `ids`, at most 500, and tells for each whether the login has such an account,
+whether it is enabled, and its names and email address
+([`docs/21`](docs/21-people-from-the-login.md)). If the login doesn't tell about all of them, the
+answer is an error, and never that somebody is missing. Nothing uses it yet. It needs a client of its
+own, named in `KEYCLOAK_PEOPLE_CLIENT_ID`, with its secret in the file `KEYCLOAK_PEOPLE_CLIENT_SECRET_FILE`,
+and without these settings there is no such order. The client has a service account with the role
+`view-users` of `realm-management`, the same role as its only scope, and the client scope
+`kc-admin-api`: see `people` in `keycloaktest/realm.json` and `setUp` beside it. It can read every
+account in the realm, and change none.
 
 At `METRICS_LISTEN` are `/ready`, which waits until the login gives it a token, `/alive` and:
 

@@ -37,7 +37,7 @@ change on the private side".
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
 | R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 designed 2027-01-02: [`docs/20-home-apps.md`](docs/20-home-apps.md). Its questions are answered, and nothing is built |
-| R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). Its questions are answered, and nothing is built |
+| R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` is built, and its check from the VM is left |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -533,5 +533,6 @@ keeps a copy. A pause keeps roles and guest lists. Before a deletion the operato
 
 **Acceptance**: [PL1 to PL4](docs/21-people-from-the-login.md#chunks).
 
-**Status**: 🔧 Designed 2027-01-02, nothing is built. The owner answered OD1 to OD6 the same day.
-Next: `PL1`. For later: once the login can send email, only checked addresses count (D7).
+**Status**: 🔧 Designed 2027-01-02, and the owner answered OD1 to OD6 the same day. `PL1` is built and
+its tests pass. Left of it: the credential on the private side, and the check that the VM can't reach
+it. Nothing uses it yet. Next: `PL2`. For later: once the login can send email, only checked addresses count (D7).

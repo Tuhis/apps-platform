@@ -118,9 +118,20 @@ operator's decision (D10).
 the registrar, as today. Disabling stays the way to close an account for a while or for good: a deleted one frees
 its username in the login ([R3](03-invite-links.md#containment)).
 
-**To be tried first**, as `PL1` depends on it: which role in the version in use lets a credential look
-at accounts and nothing more, and what the login answers about an ID that isn't there, compared with
-one that the credential may not see.
+**Tried on 2027-01-02**, for `PL1`, with the version of the login that is in use. A client with the
+role `view-users` of `realm-management`, and with that role as its only scope, asks about an ID:
+
+| | The login answers |
+|---|---|
+| An account, in any group or none | 200, with `enabled` true or false |
+| No such account | 404, "User not found" |
+| Any ID, without the right to look | 403 |
+| Any ID, with only the right to search (`query-users`) | 403 if there is such an account, and the same 404 if there isn't |
+| A realm that isn't there | 404 too, but "Realm not found." |
+| Changing, disabling, signing out or deleting an account, resetting its password, making one, its groups, settings, reading clients | 403 |
+
+So only a 404 with that text means that somebody is gone. Before it asks about people, the registrar
+looks at its credential's own account, which must be there.
 
 ## Chunks
 

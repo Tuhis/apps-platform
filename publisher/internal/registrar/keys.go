@@ -3,7 +3,6 @@ package registrar
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -101,16 +100,9 @@ func (g *Registrar) keys(ctx context.Context, o keysOrder) (*Keys, error) {
 	if err := g.ask(req, &t); err != nil {
 		return nil, fmt.Errorf("the token: %w", err)
 	}
-	// It comes from the login itself, so its signature needs no check.
-	var claims struct {
-		Sub string `json:"sub"`
-	}
-	parts := strings.Split(t.Token, ".")
-	if len(parts) != 3 {
-		return nil, errors.New("the token isn't one")
-	}
-	if b, err := base64.RawURLEncoding.DecodeString(parts[1]); err != nil || json.Unmarshal(b, &claims) != nil || !access.UserID.MatchString(claims.Sub) {
-		return nil, errors.New("the token doesn't say whose it is")
+	own, err := ownerOf(t.Token)
+	if err != nil {
+		return nil, err
 	}
 
 	if req, err = http.NewRequestWithContext(ctx, http.MethodGet, realm+"/account/credentials", nil); err != nil {
@@ -131,7 +123,7 @@ func (g *Registrar) keys(ctx context.Context, o keysOrder) (*Keys, error) {
 	if err := g.ask(req, &kinds); err != nil {
 		return nil, fmt.Errorf("the list: %w", err)
 	}
-	k := &Keys{ID: claims.Sub, Passkeys: []Passkey{}}
+	k := &Keys{ID: own, Passkeys: []Passkey{}}
 	for _, kind := range kinds {
 		switch kind.Type {
 		case "password":
