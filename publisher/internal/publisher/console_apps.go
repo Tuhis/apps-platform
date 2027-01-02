@@ -48,7 +48,7 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 	}
 	pg := &console.Apps{Frame: f, More: !f.Viewer && len(apps) < maxApps, Shared: p.section(shared, len(apps) == 0), Invites: invites}
 	if f.Viewer {
-		pg.Facts = []string{mayAsk, isSeen}
+		pg.Facts = []string{mayAsk, p.isSeen()}
 	}
 	if len(apps) == 0 {
 		pg.Say = shared.alone()
@@ -143,7 +143,7 @@ const (
 
 	formerCan = "You can't change these any more, but you can download their data and source."
 	mayAsk    = "To publish your own, ask the operator to make you a creator."
-	isSeen    = "Whoever publishes here can see your name and username, so that they can share an app with you. Their AI agents can find you by them. The apps you open get both too."
+	isSeen    = "Whoever publishes here can see your name and username, so that they can share an app with you. Their AI agents can find you by them%s. The apps you open get both too."
 )
 
 // ofSeveral is what to say if several apps have the same trouble. Apps with the
@@ -287,4 +287,12 @@ func calm(apps []Status) (text []console.Phrase) {
 	add(coming, " is on its way.", " are on their way.")
 	add(empty, " has nothing published yet.", " have nothing published yet.")
 	return text
+}
+
+// isSeen says what others here learn about someone.
+func (p *Publisher) isSeen() string {
+	if p.cfg.PeopleFromLogin {
+		return fmt.Sprintf(isSeen, ", and by your email address, which isn’t shown to them")
+	}
+	return fmt.Sprintf(isSeen, "")
 }

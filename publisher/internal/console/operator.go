@@ -69,6 +69,7 @@ func (*OperatorOne) template() string { return "operator-app" }
 // OperatorWho is a person. The ID tells people with the same name apart.
 type OperatorWho struct {
 	Name      string // empty for someone who never visited
+	Login     string // what the login calls them then, if we know it
 	ID        string
 	Role      string // "Creator", "Viewer" or "No role"
 	Operator  bool
@@ -79,7 +80,7 @@ type OperatorWho struct {
 }
 
 // Initial is for the round picture.
-func (w OperatorWho) Initial() string { return cmp.Or(initial(w.Name), "·") }
+func (w OperatorWho) Initial() string { return cmp.Or(initial(cmp.Or(w.Name, w.Login)), "·") }
 
 // initial is the first letter or digit of a name, or empty.
 func initial(name string) string {
@@ -95,12 +96,7 @@ func initial(name string) string {
 func (w OperatorWho) Tint() uint32 { return iconHash(w.ID) % 5 }
 
 // Shown is the name, or the ID if there is none.
-func (w OperatorWho) Shown() string {
-	if w.Name == "" {
-		return w.ID
-	}
-	return w.Name
-}
+func (w OperatorWho) Shown() string { return cmp.Or(w.Name, w.Login, w.ID) }
 
 // OperatorPeople is everyone who was here or has a role.
 type OperatorPeople struct {

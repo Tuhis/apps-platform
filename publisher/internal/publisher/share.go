@@ -41,6 +41,9 @@ func (p *Publisher) Share(ctx context.Context, u User, app string, everyone bool
 			return false, err
 		}
 		if !slices.ContainsFunc(can, func(c person) bool { return c.id == who }) {
+			if p.cfg.PeopleFromLogin {
+				return false, refuse("this person can't be added. They need access here")
+			}
 			return false, refuse("this person can't be added. They need access here, and have to open the console once")
 		}
 	}
@@ -84,13 +87,14 @@ func (p *Publisher) changeOwn(ctx context.Context, u User, app, by string, do fu
 	return err == nil, p.noted(ctx, u, app, err)
 }
 
-// canBeAdded is everyone who has a role and has been here (D7, D14).
+// canBeAdded is everyone who has a role, and has been here or is known from the
+// login (D7, D14).
 func (p *Publisher) canBeAdded(ctx context.Context) ([]person, error) {
 	roles, err := p.access.Roles(ctx)
 	if err != nil {
 		return nil, errors.Join(errCantAsk, err)
 	}
-	all, err := p.people(ctx)
+	all, err := p.known(ctx)
 	return slices.DeleteFunc(all, func(u person) bool { return roles[u.id] == "" }), err
 }
 
@@ -201,7 +205,7 @@ type (
 	shareArgs struct {
 		App      string `json:"app"`
 		Everyone bool   `json:"everyone,omitempty" jsonschema:"let in everyone who has access to this platform, now or later"`
-		Person   string `json:"person,omitempty" jsonschema:"or add one person, by their username or name, as your person gave it"`
+		Person   string `json:"person,omitempty" jsonschema:"or add one person, by their username, name or email address, as your person gave it"`
 	}
 	restrictArgs struct {
 		App        string `json:"app"`
@@ -245,15 +249,12 @@ func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs)
 		}
 		who := slices.DeleteFunc(slices.Clone(s.Guests), func(g guest) bool { return g.Called() != name })
 		if len(who) == 0 {
-			all, err := p.people(ctx)
+			fits, err := p.guestsNamed(ctx, s, name)
+			if err == nil && len(fits) == 0 && p.lookAgain(ctx) {
+				fits, err = p.guestsNamed(ctx, s, name)
+			}
 			if err != nil {
 				return "", err
-			}
-			isGuest := func(c person) bool { return slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id }) }
-			var fits []person
-			// Someone's username isn't taken for a guest's first name.
-			if !slices.ContainsFunc(all, func(c person) bool { return c.name == name }) {
-				fits = named(name, slices.DeleteFunc(all, func(c person) bool { return !isGuest(c) }))
 			}
 			if len(fits) > 1 {
 				return "", p.several(in.App, "removed", fits)
@@ -290,6 +291,21 @@ func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs)
 	return text + found, err
 }
 
+// guestsNamed is whom of an app's guests a name or an email address fits.
+func (p *Publisher) guestsNamed(ctx context.Context, s *Shared, name string) ([]person, error) {
+	all, err := p.known(ctx)
+	if err != nil {
+		return nil, err
+	}
+	// Someone's username isn't taken for a guest's first name.
+	if !strings.Contains(name, "@") && slices.ContainsFunc(all, func(c person) bool { return c.name == name }) {
+		return nil, nil
+	}
+	return named(name, slices.DeleteFunc(all, func(c person) bool {
+		return !slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id })
+	})), nil
+}
+
 // nowShared answers a change, with whether that was in force at once.
 func (p *Publisher) nowShared(ctx context.Context, u User, app string, inForce bool) (string, error) {
 	s, err := p.Shared(ctx, u, app)
@@ -323,7 +339,7 @@ func (s *Shared) notInForce(until string) string {
 
 // sharingForms are what the author and an operator choose from.
 func (p *Publisher) sharingForms(ctx context.Context, s *Shared, to string) (console.SharingForms, error) {
-	f := console.SharingForms{App: s.App, To: to, Everyone: s.Everyone, Most: len(s.Guests) >= maxGuests, NotYet: s.notInForce(untilLooked)}
+	f := console.SharingForms{App: s.App, Visited: !p.cfg.PeopleFromLogin, To: to, Everyone: s.Everyone, Most: len(s.Guests) >= maxGuests, NotYet: s.notInForce(untilLooked)}
 	can, err := p.canBeAdded(ctx)
 	if err != nil {
 		return f, err
@@ -338,7 +354,9 @@ func (p *Publisher) sharingForms(ctx context.Context, s *Shared, to string) (con
 		}
 	}
 	apart := func(name string, firstSeen time.Time) string {
-		if names[name] > 1 {
+		if names[name] > 1 && firstSeen.Unix() <= 0 {
+			return name + ", not here yet"
+		} else if names[name] > 1 {
 			return fmt.Sprintf("%s, here since %s", name, firstSeen.UTC().Format(timeFormat))
 		}
 		return name

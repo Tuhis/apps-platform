@@ -409,6 +409,24 @@ BEGIN
 	END IF;
 	RETURN NULL;
 END $$;
+`, `
+-- What the login said last about everyone with a role (docs/21). Apart from
+-- users, who are those that have been here.
+CREATE TABLE login_people (
+	user_id   text PRIMARY KEY,
+	name      text NOT NULL,
+	full_name text NOT NULL,
+	email     text NOT NULL, -- in small letters, or empty. Nobody is shown it
+	checked   boolean NOT NULL, -- whether the login knows that the address is theirs
+	enabled   boolean NOT NULL
+);
+
+CREATE TABLE login_state (
+	tried    bigint NOT NULL DEFAULT 0,
+	answered bigint NOT NULL DEFAULT 0, -- about everyone
+	since    bigint NOT NULL DEFAULT 0 -- when it was first asked
+);
+INSERT INTO login_state DEFAULT VALUES;
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

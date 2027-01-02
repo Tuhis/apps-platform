@@ -8,7 +8,7 @@
 <ul class="facts">
 <li>The app shows up under Apps in their console, with your username. They aren’t told that you added them, so tell them, or send them the app’s address.</li>
 <li>Someone you remove can’t load anything new. A connection that is open already ends within an hour, and what is on their screen or saved stays there.</li>
-<li>Someone is missing? They have to open this console once, at its address, and need access here from the operator.{{if .Link}} Or send them an invite link.{{end}}</li>
+<li>Someone is missing? {{if .Visited}}They have to open this console once, at its address, and need access here from the operator.{{else}}They need access here from the operator.{{end}}{{if .Link}} Or send them an invite link.{{end}}</li>
 </ul>
 <p class="cancel"><a class="link" href="/apps/{{.App}}">See the app’s page</a></p>
 </div>

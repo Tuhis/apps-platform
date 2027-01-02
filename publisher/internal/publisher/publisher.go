@@ -52,6 +52,12 @@ type Config struct {
 	InviteKeyFile                  string
 	RegistrarURL, RegistrarKeyFile string
 
+	// Whether the login tells, through the registrar, whom people are
+	// (docs/21-people-from-the-login.md), and whether only those email addresses
+	// count that it has checked.
+	PeopleFromLogin   bool
+	CheckedEmailsOnly bool
+
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
 }
@@ -103,6 +109,8 @@ type Publisher struct {
 	accessEvery time.Duration // to look for changes of who can open an app that wait
 	accessWait  time.Duration // for another copy of the same app's access
 
+	askLoginEvery time.Duration
+
 	// What the leader last found.
 	accessWaiting atomic.Int64
 	accessDiffers atomic.Int64 // -1 unknown
@@ -111,6 +119,9 @@ type Publisher struct {
 func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	if cfg.Access.URL == "" || cfg.Access.KeyFile == "" { // nobody could do anything
 		return nil, errors.New("OpenFGA isn't configured")
+	}
+	if cfg.PeopleFromLogin && cfg.RegistrarURL == "" {
+		return nil, errors.New("only the registrar can ask the login about people, and it isn't configured")
 	}
 	var seals *sealer
 	if cfg.SecretsPublicKey != "" {
@@ -131,6 +142,7 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, inner: inner, worker: newWorkerClient(&cfg), sealer: seals, adoptSaid: map[string]string{},
 		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 6 * time.Second}
 	p.alarmRetry = 5 * time.Second
+	p.askLoginEvery = askLoginEvery
 	if cfg.RegistrarURL != "" {
 		p.registrar = registrar.NewClient(cfg.RegistrarURL, cfg.RegistrarKeyFile)
 	}
