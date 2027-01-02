@@ -225,11 +225,12 @@ taken again, so a computer that was cut off comes back only as a new one.
 The creator or an operator can cut a computer off. Its apps then can't be visited, and the relay
 refuses its key from then on.
 
-**The connection** (HC2, 2027-01-02) is HTTP/2, over one connection that the computer opened, with the relay
-as the one who asks. Each stream in it is used as a connection of its own: one with an order has
+**The connection** (HC2, 2027-01-02) is HTTP/2, over connections that the computer opened, with the relay
+as the one who asks. There are two, one for orders and one for visits: what nobody takes fills a connection, so
+with a single one, a few stalled visits could hold up the publisher's orders. Each stream in it is used as a connection of its own: one with an order has
 TLS inside, for which the publisher and the computer each know the other's key. One with visits has plain
 HTTP/1.1, so WebSockets need nothing special. To get in, the computer signs a number that the relay made
-up, together with the address it meant to reach.
+up, together with the address it meant to reach and which of the two connections it is.
 
 **Visits.** The access check already answers for each visit. It also says where the app is, and
 the proxy sends the visit to the VM or to the relay. If the computer is away, the visitor gets a page that

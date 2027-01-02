@@ -28,6 +28,7 @@ import (
 	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"regexp"
 	"slices"
@@ -41,12 +42,15 @@ import (
 // if they are 0.
 type Config struct {
 	Domain  string // apps are <name>.<Domain>
+	Address string // where computers reach it, as the publisher tells them: https://…
 	KeyFile string // what the publisher must show. It is read each time, so that a new one needs no restart
 
 	Visits    int     // at the same time
 	PerSecond float64 // visits that begin
 	Burst     int     // of those
-	Speed     int     // bytes a second, each way, orders too
+	Speed     int     // bytes a second, each way, for orders and for visits
+
+	Patience time.Duration // with a visitor who takes nothing
 }
 
 // Table is what the publisher tells: which computers may connect, and which apps
@@ -61,19 +65,29 @@ type Computer struct {
 }
 
 type Relay struct {
-	cfg Config
-	log *slog.Logger
+	cfg  Config
+	host string // of cfg.Address
+	log  *slog.Logger
 
 	mu    sync.Mutex
 	told  time.Time       // when the table came, or zero
 	table Table           // what is in it is never changed, only replaced
 	where map[string]spot // by app
-	links map[string]*link
+	links map[way]*link
 
 	handshakes chan struct{} // computers that haven't shown yet who they are
 
 	passed, away, busy, none atomic.Int64 // visits, by what became of them
 }
+
+// way is one of a computer's two connections. Orders have their own, so that
+// visits can't hold them up, whatever visitors and apps do.
+type way struct{ kind, computer string }
+
+const (
+	forOrders = "orders"
+	forVisits = "visits"
+)
 
 // spot is where an app is.
 type spot struct {
@@ -94,7 +108,14 @@ func New(cfg Config, log *slog.Logger) *Relay {
 	if cfg.Speed == 0 {
 		cfg.Speed = 100e6 / 8 // as an app in the VM has
 	}
-	return &Relay{cfg: cfg, log: log, links: map[string]*link{}, handshakes: make(chan struct{}, 1000)}
+	if cfg.Patience == 0 {
+		cfg.Patience = time.Minute
+	}
+	host := ""
+	if u, err := url.Parse(cfg.Address); err == nil {
+		host = u.Host
+	}
+	return &Relay{cfg: cfg, host: host, log: log, links: map[way]*link{}, handshakes: make(chan struct{}, 1000)}
 }
 
 const (
@@ -108,7 +129,9 @@ var idRE = regexp.MustCompile(`^[0-9a-f]{32}$`) // of a computer
 // Computers is for where creators' computers connect, and has nothing else.
 func (g *Relay) Computers() http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /v1/connect", g.connect)
+	for _, kind := range []string{forOrders, forVisits} {
+		mux.HandleFunc("GET /v1/connect/"+kind, func(rw http.ResponseWriter, r *http.Request) { g.connect(rw, r, kind) })
+	}
 	return mux
 }
 
@@ -164,21 +187,21 @@ func (g *Relay) Tell(t Table) error {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.table, g.where, g.told = t, where, time.Now()
-	for id, l := range g.links {
-		if c, ok := t.Computers[id]; !ok || !c.Identity.Equal(l.identity) {
-			g.log.Info("cut off", "computer", id)
+	for w, l := range g.links {
+		if c, ok := t.Computers[w.computer]; !ok || !c.Identity.Equal(l.identity) {
+			g.log.Info("cut off", "computer", w.computer, "for", w.kind)
 			l.close()
-			delete(g.links, id)
+			delete(g.links, w)
 			continue
 		}
-		l.end(func(app string) bool { return where[app] != spot{id, true} })
+		l.end(func(app string) bool { return where[app] != spot{w.computer, true} })
 	}
 	return nil
 }
 
 // connect lets a computer in that shows that it has the key which the table has
 // for it. Then the connection is turned around: this side asks.
-func (g *Relay) connect(rw http.ResponseWriter, r *http.Request) {
+func (g *Relay) connect(rw http.ResponseWriter, r *http.Request, kind string) {
 	if !strings.EqualFold(r.Header.Get("Upgrade"), "apps-home") {
 		http.Error(rw, "this is for computers that run apps", http.StatusUpgradeRequired)
 		return
@@ -202,46 +225,48 @@ func (g *Relay) connect(rw http.ResponseWriter, r *http.Request) {
 		conn.Close()
 		return
 	}
-	answer, l := g.admit(conn, r.Host, id, nonce, signature)
+	answer, l := g.admit(conn, way{kind, id}, nonce, signature)
 	if l == nil {
 		io.WriteString(conn, answer)
 		conn.Close()
 		return
 	}
 	shaking()
-	g.log.Info("connected", "computer", id)
+	g.log.Info("connected", "computer", id, "for", kind)
 	<-l.ctx.Done()
 	g.mu.Lock()
-	if g.links[id] == l {
-		delete(g.links, id)
+	if w := (way{kind, id}); g.links[w] == l {
+		delete(g.links, w)
 	}
 	g.mu.Unlock()
-	g.log.Info("disconnected", "computer", id)
+	g.log.Info("disconnected", "computer", id, "for", kind)
 }
 
 // What a computer signs. It names the address that it meant to reach, so that
-// another server can't pass the signature on to this one. See internal/home/link.go.
-func signed(host, id, nonce string) []byte {
-	return []byte("apps-platform relay v1\x00" + host + "\x00" + id + "\x00" + nonce)
+// another server can't pass the signature on to this one. So this side takes its
+// own address, and not what the request says. See internal/home/link.go.
+func signed(kind, host, id, nonce string) []byte {
+	return []byte("apps-platform relay v1\x00" + kind + "\x00" + host + "\x00" + id + "\x00" + nonce)
 }
 
 // admit returns no link if the computer isn't let in. It isn't told why: an ID
 // that isn't there, a wrong key and one that was cut off look the same.
-func (g *Relay) admit(conn net.Conn, host, id, nonce string, signature []byte) (answer string, _ *link) {
+func (g *Relay) admit(conn net.Conn, w way, nonce string, signature []byte) (answer string, _ *link) {
+	id := w.computer
 	g.mu.Lock()
 	told, c := !g.told.IsZero(), g.table.Computers[id]
 	g.mu.Unlock()
 	if !told {
 		return "wait", nil
 	}
-	if len(c.Identity) != ed25519.PublicKeySize || !ed25519.Verify(c.Identity, signed(host, id, nonce), signature) {
+	if len(c.Identity) != ed25519.PublicKeySize || !ed25519.Verify(c.Identity, signed(w.kind, g.host, id, nonce), signature) {
 		return "gone", nil
 	}
 	if _, err := io.WriteString(conn, "okay"); err != nil {
 		return "", nil
 	}
 	conn.SetDeadline(time.Time{})
-	l, err := g.newLink(conn, id, c.Identity)
+	l, err := g.newLink(conn, id, c.Identity, w.kind)
 	if err != nil {
 		g.log.Warn("a computer doesn't speak as it should", "computer", id, "err", err)
 		return "", nil
@@ -253,22 +278,22 @@ func (g *Relay) admit(conn net.Conn, host, id, nonce string, signature []byte) (
 		l.close()
 		return "", nil
 	}
-	if before := g.links[id]; before != nil { // which may not know yet that it is gone
+	if before := g.links[w]; before != nil { // which may not know yet that it is gone
 		before.close()
 	}
-	g.links[id] = l
+	g.links[w] = l
 	return "", l
 }
 
 // passOrders joins the publisher with a computer. What goes through is TLS
 // between those two.
 func (g *Relay) passOrders(rw http.ResponseWriter, r *http.Request) {
-	l := g.linkTo(r.PathValue("id"))
+	l := g.linkTo(forOrders, r.PathValue("id"))
 	if l == nil {
 		http.Error(rw, "that computer isn't connected", http.StatusNotFound)
 		return
 	}
-	there, err := l.forOrders(r.Context())
+	there, err := l.order(r.Context())
 	if err != nil {
 		http.Error(rw, "that computer doesn't answer", http.StatusGatewayTimeout)
 		return
@@ -352,7 +377,12 @@ func (g *Relay) Status() http.Handler {
 	})
 	mux.HandleFunc("GET /metrics", func(rw http.ResponseWriter, _ *http.Request) {
 		g.mu.Lock()
-		told, known, connected := g.told, len(g.table.Computers), len(g.links)
+		told, known, connected := g.told, len(g.table.Computers), 0
+		for w := range g.links {
+			if w.kind == forOrders {
+				connected++
+			}
+		}
 		g.mu.Unlock()
 		rw.Header().Set("Content-Type", "text/plain; version=0.0.4")
 		gauge := func(name, help string, v int64) {
@@ -390,17 +420,19 @@ func (g *Relay) Status() http.Handler {
 func (g *Relay) Close() {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	for id, l := range g.links {
+	for w, l := range g.links {
 		l.close()
-		delete(g.links, id)
+		delete(g.links, w)
 	}
 }
 
-// Connected says whether a computer is.
-func (g *Relay) Connected(id string) bool { return g.linkTo(id) != nil }
+// Connected says whether a computer is, for orders and for visits.
+func (g *Relay) Connected(id string) bool {
+	return g.linkTo(forOrders, id) != nil && g.linkTo(forVisits, id) != nil
+}
 
-func (g *Relay) linkTo(id string) *link {
+func (g *Relay) linkTo(kind, id string) *link {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	return g.links[id]
+	return g.links[way{kind, id}]
 }

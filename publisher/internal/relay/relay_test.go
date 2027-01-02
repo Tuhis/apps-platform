@@ -48,14 +48,16 @@ func setup(t *testing.T, cfg Config) *env {
 		}
 	}
 	cfg.Domain, cfg.KeyFile = "apps.example.com", dir+"/relay"
-	e := &env{t: t, cfg: cfg}
-	e.restart()
+	e := &env{t: t}
 	serve := func(which func(*Relay) http.Handler) *httptest.Server {
 		s := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) { which(e.g.Load()).ServeHTTP(rw, r) }))
 		t.Cleanup(s.Close)
 		return s
 	}
 	e.computers, e.publisher, e.visits = serve((*Relay).Computers), serve((*Relay).Publisher), serve((*Relay).Visits)
+	cfg.Address = e.computers.URL
+	e.cfg = cfg
+	e.restart()
 	e.client = NewClient(e.publisher.URL, cfg.KeyFile, dir+"/orders")
 	t.Cleanup(func() { e.g.Load().Close() }) // before the servers, which wait for connections
 	return e
@@ -117,7 +119,7 @@ func (c *computer) with(apps ...string) Computer {
 	return Computer{Identity: c.key.Public().(ed25519.PublicKey), Apps: open}
 }
 
-func (e *env) connected(c *computer) bool { return e.g.Load().linkTo(c.id) != nil }
+func (e *env) connected(c *computer) bool { return e.g.Load().Connected(c.id) }
 
 func (e *env) waitFor(what string, ok func() bool) {
 	e.t.Helper()
@@ -298,7 +300,10 @@ var sockets = http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 })
 
 // knock tries once, and returns what the relay answers.
-func (e *env) knock(c *computer, host string) string {
+func (e *env) knock(c *computer, host string) string { return e.knockAs(c, "", host) }
+
+// knockAs says that it reached the relay as at, and signs for host.
+func (e *env) knockAs(c *computer, at, host string) string {
 	e.t.Helper()
 	conn, err := net.Dial("tcp", strings.TrimPrefix(e.computers.URL, "http://"))
 	if err != nil {
@@ -307,7 +312,10 @@ func (e *env) knock(c *computer, host string) string {
 	defer conn.Close()
 	conn.SetDeadline(time.Now().Add(10 * time.Second))
 	real := strings.TrimPrefix(e.computers.URL, "http://")
-	fmt.Fprintf(conn, "GET /v1/connect HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: apps-home\r\nX-Apps-Computer: %s\r\n\r\n", real, c.id)
+	if at == "" {
+		at = real
+	}
+	fmt.Fprintf(conn, "GET /v1/connect/orders HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: apps-home\r\nX-Apps-Computer: %s\r\n\r\n", at, c.id)
 	r := bufio.NewReader(conn)
 	resp, err := http.ReadResponse(r, nil)
 	if err != nil || resp.StatusCode != 101 {
@@ -316,7 +324,7 @@ func (e *env) knock(c *computer, host string) string {
 	if host == "" {
 		host = real
 	}
-	conn.Write(ed25519.Sign(c.key, signed(host, c.id, resp.Header.Get("X-Apps-Nonce"))))
+	conn.Write(ed25519.Sign(c.key, signed("orders", host, c.id, resp.Header.Get("X-Apps-Nonce"))))
 	b := make([]byte, 4)
 	if _, err := io.ReadFull(r, b); err != nil {
 		return err.Error()
@@ -345,6 +353,7 @@ func TestWhoIsLetIn(t *testing.T) {
 		"another's key":                       e.knock(thief, ""),
 		"an unknown computer":                 e.knock(stranger, ""),
 		"a signature meant for somebody else": e.knock(attic, "evil.example.com"),
+		"the same, passed on with its host":   e.knockAs(attic, "evil.example.com", "evil.example.com"),
 		"a computer without an ID":            e.knock(&computer{key: attic.key}, ""),
 	} {
 		if got != "gone" {
@@ -439,7 +448,7 @@ func TestTheRelayCantGiveOrders(t *testing.T) {
 	attic, cellar := e.computer("attic", count, nobody), e.computer("cellar", nobody, nobody)
 	e.tell(Table{Computers: map[string]Computer{attic.id: attic.with(), cellar.id: cellar.with()}})
 	e.waitFor("the computers", func() bool { return e.connected(attic) && e.connected(cellar) })
-	l := e.g.Load().linkTo(attic.id)
+	l := e.g.Load().linkTo("orders", attic.id)
 
 	_, own, _ := ed25519.GenerateKey(nil)
 	cert, err := certificate(own)
@@ -447,7 +456,7 @@ func TestTheRelayCantGiveOrders(t *testing.T) {
 		t.Fatal(err)
 	}
 	for what, cfg := range map[string]*tls.Config{"without TLS": nil, "without a key": {InsecureSkipVerify: true}, "with a key of its own": {InsecureSkipVerify: true, Certificates: []tls.Certificate{*cert}}} {
-		conn, err := l.stream(t.Context(), "orders")
+		conn, err := l.stream(t.Context())
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -600,7 +609,7 @@ func TestLimitsHoldForOneComputer(t *testing.T) {
 	for range 20 {
 		waiting.Go(func() { e.visit("busy", "/waits") })
 	}
-	e.waitFor("the visits", func() bool { return len(e.g.Load().linkTo(attic.id).visits) == 20 })
+	e.waitFor("the visits", func() bool { return len(e.g.Load().linkTo("visits", attic.id).visits) == 20 })
 	if status, text := e.visit("busy", "/"); status != 503 || !strings.Contains(text, "too many visits") {
 		t.Error(status, text)
 	}
@@ -644,13 +653,13 @@ func TestAComputerThatDoesntSpeakAsItShould(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		fmt.Fprintf(conn, "GET /v1/connect HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: apps-home\r\nX-Apps-Computer: %s\r\n\r\n", host, attic.id)
+		fmt.Fprintf(conn, "GET /v1/connect/visits HTTP/1.1\r\nHost: %s\r\nConnection: Upgrade\r\nUpgrade: apps-home\r\nX-Apps-Computer: %s\r\n\r\n", host, attic.id)
 		r := bufio.NewReader(conn)
 		resp, err := http.ReadResponse(r, nil)
 		if err != nil {
 			t.Fatal(err)
 		}
-		conn.Write(ed25519.Sign(key, signed(host, attic.id, resp.Header.Get("X-Apps-Nonce"))))
+		conn.Write(ed25519.Sign(key, signed("visits", host, attic.id, resp.Header.Get("X-Apps-Nonce"))))
 		io.WriteString(conn, after)
 		time.Sleep(100 * time.Millisecond)
 		began := time.Now()
@@ -661,5 +670,118 @@ func TestAComputerThatDoesntSpeakAsItShould(t *testing.T) {
 			t.Error(what, ": the other one is hit: ", status)
 		}
 		conn.Close()
+	}
+}
+
+// Visits that nobody reads at the other end fill what the connection may hold.
+func TestStalledVisitsHoldUpNothingElse(t *testing.T) {
+	e := setup(t, Config{Visits: 40})
+	release := make(chan struct{})
+	free := sync.OnceFunc(func() { close(release) })
+	defer free()
+	attic := e.computer("attic", says("order for"), http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		if r.Method == "POST" { // and never reads it
+			<-release
+			return
+		}
+		if r.URL.Path == "/endless" {
+			for b := make([]byte, 64<<10); ; {
+				if _, err := rw.Write(b); err != nil {
+					return
+				}
+			}
+		}
+		io.Copy(rw, strings.NewReader(strings.Repeat("x", 1<<20)))
+	}))
+	e.tell(Table{Computers: map[string]Computer{attic.id: attic.with("busy")}})
+	e.waitFor("the computer", func() bool { return e.connected(attic) })
+	works := func(what string) {
+		t.Helper()
+		done := make(chan string, 1)
+		go func() {
+			got, err := e.order(attic, attic.with().Identity, bytes.NewReader(make([]byte, 2<<20)))
+			if err != nil {
+				got = err.Error()
+			}
+			status, text := e.visit("busy", "/")
+			done <- fmt.Sprint(got, " ", status, " ", len(text))
+		}()
+		select {
+		case got := <-done:
+			if got != "order for home 200 1048576" {
+				t.Error(what, ": ", got)
+			}
+		case <-time.After(10 * time.Second):
+			t.Error(what, " hold up everything")
+		}
+	}
+	for range 15 {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(e.visits.URL, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		go func() { // more than all buffers on the way take
+			fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: busy.apps.example.com\r\nContent-Length: 99999999\r\n\r\n")
+			for b := make([]byte, 64<<10); ; {
+				if _, err := conn.Write(b); err != nil {
+					return
+				}
+			}
+		}()
+	}
+	time.Sleep(time.Second)
+	works("uploads that an app doesn't read")
+	for range 20 {
+		conn, err := net.Dial("tcp", strings.TrimPrefix(e.visits.URL, "http://"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close()
+		fmt.Fprintf(conn, "GET /endless HTTP/1.1\r\nHost: busy.apps.example.com\r\n\r\n")
+	}
+	time.Sleep(time.Second)
+	works("visitors who take nothing")
+}
+
+func TestAVisitorWhoWaitsLong(t *testing.T) {
+	e := setup(t, Config{Patience: 300 * time.Millisecond})
+	attic := e.computer("attic", nobody, http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		io.WriteString(rw, "first ")
+		rw.(http.Flusher).Flush()
+		time.Sleep(600 * time.Millisecond)
+		if r.URL.Path == "/more" {
+			io.WriteString(rw, "second")
+		}
+	}))
+	e.tell(Table{Computers: map[string]Computer{attic.id: attic.with("recipes")}})
+	e.waitFor("the computer", func() bool { return e.connected(attic) })
+	for path, want := range map[string]string{"/": "first ", "/more": "first second"} {
+		if status, text := e.visit("recipes", path); status != 200 || text != want {
+			t.Error(path, status, text)
+		}
+	}
+	// The proxy uses a connection again much later, also for a page of the relay's own.
+	conn, err := net.Dial("tcp", strings.TrimPrefix(e.visits.URL, "http://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	r := bufio.NewReader(conn)
+	for i, app := range []string{"recipes", "nowhere"} {
+		fmt.Fprintf(conn, "GET / HTTP/1.1\r\nHost: %s.apps.example.com\r\n\r\n", app)
+		resp, err := http.ReadResponse(r, nil)
+		if err != nil {
+			t.Fatal(i, err)
+		}
+		io.Copy(io.Discard, resp.Body)
+		time.Sleep(600 * time.Millisecond)
+	}
+	// Here something is sent before the app's answer.
+	fmt.Fprintf(conn, "POST / HTTP/1.1\r\nHost: recipes.apps.example.com\r\nContent-Length: 2\r\nExpect: 100-continue\r\n\r\nhi")
+	for _, want := range []int{100, 200} {
+		if resp, err := http.ReadResponse(r, nil); err != nil || resp.StatusCode != want {
+			t.Fatal(want, resp, err)
+		}
 	}
 }

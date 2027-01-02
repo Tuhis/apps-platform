@@ -275,7 +275,10 @@ func accessCheck(log *slog.Logger) error {
 // anywhere, so it has none of the publisher's access.
 func relayHomes(log *slog.Logger) error {
 	env, missing := settings()
-	cfg := relay.Config{Domain: env("APPS_DOMAIN"), KeyFile: env("RELAY_KEY_FILE")}
+	cfg := relay.Config{Domain: env("APPS_DOMAIN"), Address: env("RELAY_ADDRESS"), KeyFile: env("RELAY_KEY_FILE")}
+	if u, err := url.Parse(cfg.Address); cfg.Address != "" && (err != nil || u.Host == "") {
+		return errors.New("RELAY_ADDRESS must be an address with https://")
+	}
 	// Each has an address of its own, so that what may reach one can't reach the
 	// others.
 	computers, orders, visits, status := env("LISTEN"), env("ORDERS_LISTEN"), env("VISITS_LISTEN"), env("METRICS_LISTEN")

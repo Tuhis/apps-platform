@@ -1,7 +1,8 @@
 // Package home is a creator's computer's side of its connection to the platform
 // (docs/20-home-apps.md). The computer opens it, as home networks let nothing in.
-// The relay then has streams in it: through some come the publisher's orders, in
-// TLS that the relay is no part of, and through others people's visits.
+// The relay then has streams in it. There are two connections: through the streams
+// of one come the publisher's orders, in TLS that the relay is no part of, and
+// through those of the other people's visits, which so can't hold up the orders.
 //
 // The other side is publisher/internal/relay. The publisher is a Go module of its
 // own, and its tests read this file through a symlink, so that the two halves are
@@ -109,7 +110,7 @@ func address(s string) (*url.URL, error) {
 	return u, nil
 }
 
-// Link is the connection.
+// Link is the two connections.
 type Link struct {
 	Joined
 	Identity ed25519.PrivateKey
@@ -123,7 +124,7 @@ type Link struct {
 // confirmed yet, or was cut off.
 var errRefused = errors.New("the relay refused this computer: it isn't confirmed in the console yet, or was cut off there")
 
-// Run keeps the connection until ctx ends.
+// Run keeps the connections until ctx ends.
 func (l *Link) Run(ctx context.Context) error {
 	cert, err := certificate(l.Identity)
 	if err != nil {
@@ -133,28 +134,36 @@ func (l *Link) Run(ctx context.Context) error {
 		return errors.New("the publisher's key is missing")
 	}
 	orders, visits := newStreams(), newStreams()
+	var both sync.WaitGroup
 	for _, s := range []struct {
-		*http.Server
-		net.Listener
+		kind    string
+		streams *streams
+		server  *http.Server
+		in      net.Listener
 	}{
-		{l.server(l.Orders), tls.NewListener(orders, ordersTLS(cert, l.Publisher))},
-		{l.server(l.Visits), visits},
+		{"orders", orders, l.server(l.Orders), tls.NewListener(orders, ordersTLS(cert, l.Publisher))},
+		{"visits", visits, l.server(l.Visits), visits},
 	} {
-		go s.Server.Serve(s.Listener)
-		defer s.Server.Close()
+		go s.server.Serve(s.in)
+		defer s.server.Close()
+		both.Go(func() { l.keep(ctx, s.kind, s.streams) })
 	}
-	mux := http.NewServeMux()
-	mux.Handle("POST /orders", orders)
-	mux.Handle("POST /visits", visits)
+	both.Wait()
+	return ctx.Err()
+}
 
+// keep has one of the connections until ctx ends.
+func (l *Link) keep(ctx context.Context, kind string, to *streams) {
+	mux := http.NewServeMux()
+	mux.Handle("POST /stream", to)
 	var wait time.Duration
 	for {
 		began := time.Now()
-		err := l.connect(ctx, mux)
+		err := l.connect(ctx, kind, mux)
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return
 		}
-		l.Log.Warn("not connected to the relay", "err", err)
+		l.Log.Warn("not connected to the relay", "for", kind, "err", err)
 		switch {
 		case time.Since(began) > time.Minute:
 			wait = time.Second
@@ -165,7 +174,7 @@ func (l *Link) Run(ctx context.Context) error {
 		}
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
+			return
 		// Not all at the same moment, after the relay was away.
 		case <-time.After(wait/2 + mathrand.N(wait)):
 		}
@@ -181,30 +190,35 @@ func (l *Link) server(h http.Handler) *http.Server {
 // What both sides sign and read. See publisher/internal/relay/relay.go.
 const signedFor = "apps-platform relay v1"
 
-func toSign(host, id, nonce string) []byte {
-	return []byte(signedFor + "\x00" + host + "\x00" + id + "\x00" + nonce)
+func toSign(kind, host, id, nonce string) []byte {
+	return []byte(signedFor + "\x00" + kind + "\x00" + host + "\x00" + id + "\x00" + nonce)
 }
 
+// held is how much of a stream waits here until an app takes it. It is so little
+// that the 16 orders or 100 visits which the relay allows fit in the connection
+// together: then apps that read nothing don't hold up the others.
+var held = map[string]int{"orders": 232 << 10, "visits": 40 << 10}
+
 // connect serves the relay until the connection ends.
-func (l *Link) connect(ctx context.Context, h http.Handler) error {
+func (l *Link) connect(ctx context.Context, kind string, h http.Handler) error {
 	u, err := address(l.Relay)
 	if err != nil {
 		return err
 	}
-	conn, err := l.dial(ctx, u)
+	conn, err := l.dial(ctx, u, kind)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
-	l.Log.Info("connected to the relay")
+	l.Log.Info("connected to the relay", "for", kind)
 
 	// From here on the relay asks and this computer answers, in HTTP/2.
 	s := l.server(h)
 	s.Protocols = &http.Protocols{}
 	s.Protocols.SetUnencryptedHTTP2(true)
 	// So that either side notices within a minute that the other is gone.
-	s.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: 250, MaxReceiveBufferPerStream: 1 << 20, MaxReceiveBufferPerConnection: 4<<20 - 1, SendPingTimeout: 20 * time.Second, PingTimeout: 15 * time.Second}
+	s.HTTP2 = &http.HTTP2Config{MaxConcurrentStreams: 250, MaxReceiveBufferPerStream: held[kind], MaxReceiveBufferPerConnection: 4<<20 - 1, SendPingTimeout: 20 * time.Second, PingTimeout: 15 * time.Second}
 	s.IdleTimeout = 0
 	defer s.Close()
 	one := &single{conn: conn, closed: make(chan struct{})}
@@ -213,7 +227,7 @@ func (l *Link) connect(ctx context.Context, h http.Handler) error {
 }
 
 // dial connects and shows who this is.
-func (l *Link) dial(ctx context.Context, u *url.URL) (_ net.Conn, err error) {
+func (l *Link) dial(ctx context.Context, u *url.URL, kind string) (_ net.Conn, err error) {
 	ctx, cancel := context.WithTimeout(ctx, 20*time.Second)
 	defer cancel()
 	host := u.Host
@@ -237,7 +251,7 @@ func (l *Link) dial(ctx context.Context, u *url.URL) (_ net.Conn, err error) {
 	stop := context.AfterFunc(ctx, func() { conn.Close() })
 	defer stop()
 
-	req, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(u.String(), "/")+"/v1/connect", nil)
+	req, err := http.NewRequest(http.MethodGet, strings.TrimSuffix(u.String(), "/")+"/v1/connect/"+kind, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -254,7 +268,7 @@ func (l *Link) dial(ctx context.Context, u *url.URL) (_ net.Conn, err error) {
 		resp.Body.Close()
 		return nil, fmt.Errorf("the relay answered %d", resp.StatusCode)
 	}
-	if _, err := conn.Write(ed25519.Sign(l.Identity, toSign(u.Host, l.ID, resp.Header.Get("X-Apps-Nonce")))); err != nil {
+	if _, err := conn.Write(ed25519.Sign(l.Identity, toSign(kind, u.Host, l.ID, resp.Header.Get("X-Apps-Nonce")))); err != nil {
 		return nil, err
 	}
 	answer := make([]byte, 4)

@@ -595,17 +595,19 @@ publisher and the computer, so the relay can't read, change or make one.
 
 | Address | For | Must be reachable by |
 |---|---|---|
-| `LISTEN` | Computers, at `/v1/connect` | Everybody, over HTTPS. What is in front must pass on `Upgrade: apps-home`, keep the `Host`, and let a connection stay open |
+| `LISTEN` | Computers, at `/v1/connect/orders` and `/v1/connect/visits` | Everybody, over HTTPS. What is in front must pass on `Upgrade: apps-home`, and let a connection stay open |
 | `ORDERS_LISTEN` | The publisher | The publisher only. It also needs the key in `RELAY_KEY_FILE` |
 | `VISITS_LISTEN` | People's visits | **The proxy only**, as it trusts that the login and the access check were passed. It has no login of its own |
 | `METRICS_LISTEN` | `/metrics`, `/alive`, `/ready`, and `/apps` for the access check | As for the other programs |
 
-It also takes `APPS_DOMAIN`. Run one copy: a computer is connected to one, and the publisher tells one. What it
+It also takes `APPS_DOMAIN`, and the same `RELAY_ADDRESS` as the publisher: computers sign the host in it, and
+any other is refused. Run one copy: a computer is connected to one, and the publisher tells one. What it
 knows it has from the publisher, which tells it every 10 seconds and after each change. It keeps that in
 memory, so after a restart computers wait until it was told again. If the publisher is away, it goes on with what it knows.
 
 For each computer there are limits (`relay.go`): 100 visits at a time, 50 new ones a second after the first
-300, and 100 Mbit/s each way. What is over gets a 503 page.
+300, and 100 Mbit/s each way for visits, and as much again for orders. What is over gets a 503 page. Orders have
+a connection of their own, so visits can't hold them up.
 
 | Metric | Is |
 |---|---|
@@ -619,7 +621,7 @@ The publisher uses it with these settings. Without `RELAY_URL`, nobody can conne
 |---|---|
 | `RELAY_URL` | The relay's `ORDERS_LISTEN`, with `http://` |
 | `RELAY_KEY_FILE` | The same key as the relay's, 32 characters or more |
-| `RELAY_ADDRESS` | Where computers connect, with `https://` |
+| `RELAY_ADDRESS` | Where computers connect, with `https://`. What is in front of the publisher must also let `/connect-computer` through without a login, as a computer has none |
 | `ORDERS_KEY_FILE` | 32 random characters or more, which make the key that computers take orders from. The relay must not have it. **If it is lost or changed, every computer has to be connected again** |
 
 The computer's side is in `internal/home`, in the root module. `publisher/internal/home` is a link to it, for the tests.

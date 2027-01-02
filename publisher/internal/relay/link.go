@@ -15,7 +15,7 @@ import (
 	"golang.org/x/time/rate"
 )
 
-// link is one computer's connection. It is HTTP/2 with the computer as the
+// link is one of a computer's two connections. It is HTTP/2 with the computer as the
 // server, and each stream in it is a connection of its own: net/http speaks over
 // it as over any other. So a WebSocket needs nothing special.
 type link struct {
@@ -41,12 +41,14 @@ type visit struct {
 }
 
 const (
+	// What a connection holds of what nobody has taken yet. Go allows no more.
+	maxHeld   = 4<<20 - 1
 	maxOrders = 16 // at the same time. Some are kept for the next order
 	maxIdle   = 16 // visits' connections that are kept for the next visit
 	maxHeader = 16 << 10
 )
 
-func (g *Relay) newLink(conn net.Conn, id string, identity ed25519.PublicKey) (*link, error) {
+func (g *Relay) newLink(conn net.Conn, id string, identity ed25519.PublicKey, kind string) (*link, error) {
 	l := &link{id: id, identity: identity, orders: make(chan struct{}, maxOrders), visits: make(chan struct{}, g.cfg.Visits),
 		begin: rate.NewLimiter(rate.Limit(g.cfg.PerSecond), g.cfg.Burst), open: map[*visit]bool{}}
 	var cancel context.CancelFunc
@@ -54,13 +56,19 @@ func (g *Relay) newLink(conn net.Conn, id string, identity ed25519.PublicKey) (*
 	l.close = func() { cancel(); conn.Close() }
 	slowed := &limited{Conn: conn, ctx: l.ctx, closed: cancel, in: rate.NewLimiter(rate.Limit(g.cfg.Speed), chunk), out: rate.NewLimiter(rate.Limit(g.cfg.Speed), chunk)}
 
+	streams := g.cfg.Visits
+	if kind == forOrders {
+		streams = maxOrders
+	}
 	t := &http.Transport{
 		Protocols:              &http.Protocols{},
 		DialContext:            func(context.Context, string, string) (net.Conn, error) { return slowed, nil },
 		MaxResponseHeaderBytes: maxHeader,
-		// What a computer sends and nobody takes stays in memory here. So that is
-		// little for each stream, and has a limit for all of them together.
-		HTTP2: &http.HTTP2Config{MaxReceiveBufferPerStream: 128 << 10, MaxReceiveBufferPerConnection: 4<<20 - 1, SendPingTimeout: 20 * time.Second, PingTimeout: 15 * time.Second},
+		// What a computer sends and nobody takes stays in memory here, and counts
+		// for the whole connection. So each stream gets a share: if nobody takes
+		// anything from all others, one still gets through. Two are for streams that
+		// have just ended.
+		HTTP2: &http.HTTP2Config{MaxReceiveBufferPerStream: maxHeld / (streams + 2), MaxReceiveBufferPerConnection: maxHeld, SendPingTimeout: 20 * time.Second, PingTimeout: 15 * time.Second},
 	}
 	t.Protocols.SetUnencryptedHTTP2(true)
 	ctx, done := context.WithTimeout(l.ctx, handshakeIn)
@@ -70,6 +78,19 @@ func (g *Relay) newLink(conn net.Conn, id string, identity ed25519.PublicKey) (*
 		l.close()
 		return nil, err
 	}
+	// Any answer will do. The computer's settings come before it, and until they
+	// are here, a stream could send more than the computer takes.
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://home/", nil)
+	if err != nil {
+		l.close()
+		return nil, err
+	}
+	resp, err := l.h2.RoundTrip(req)
+	if err != nil {
+		l.close()
+		return nil, err
+	}
+	resp.Body.Close()
 	l.proxy = g.proxyTo(l)
 	return l, nil
 }
@@ -77,14 +98,14 @@ func (g *Relay) newLink(conn net.Conn, id string, identity ed25519.PublicKey) (*
 var errFull = errors.New("the computer has as many connections as it may")
 
 // stream opens one. ctx is only for the opening.
-func (l *link) stream(ctx context.Context, kind string) (net.Conn, error) {
+func (l *link) stream(ctx context.Context) (net.Conn, error) {
 	life, end := context.WithCancel(l.ctx)
 	ours, theirs := net.Pipe()
 	stop := context.AfterFunc(ctx, end)
 	late := time.AfterFunc(openIn, end)
 	body, up := io.Pipe()
 	all := func() { end(); up.Close(); ours.Close() }
-	req, err := http.NewRequestWithContext(life, http.MethodPost, "http://home/"+kind, body)
+	req, err := http.NewRequestWithContext(life, http.MethodPost, "http://home/stream", body)
 	if err != nil {
 		all()
 		return nil, err
@@ -111,15 +132,15 @@ func (l *link) stream(ctx context.Context, kind string) (net.Conn, error) {
 	return theirs, nil
 }
 
-// forOrders is stream with a limit.
-func (l *link) forOrders(ctx context.Context) (net.Conn, error) {
+// order is stream with a limit.
+func (l *link) order(ctx context.Context) (net.Conn, error) {
 	select {
 	case l.orders <- struct{}{}:
 	default:
 		return nil, errFull
 	}
 	free := sync.OnceFunc(func() { <-l.orders })
-	conn, err := l.stream(ctx, "orders")
+	conn, err := l.stream(ctx)
 	if err != nil {
 		free()
 		return nil, err

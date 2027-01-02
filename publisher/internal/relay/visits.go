@@ -30,13 +30,15 @@ var loginCookies = regexp.MustCompile(`(?i)(^|;)\s*(apps_at|apps_id|OauthHMAC|Oa
 // every method and path, so it must not be behind a ServeMux, which redirects some.
 func (g *Relay) Visits() http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+		p := &patient{rw, http.NewResponseController(rw), g.cfg.Patience}
+		defer p.renew() // what is left is sent after this
 		app := check.AppName(r.Host, g.cfg.Domain)
 		g.mu.Lock()
 		told, at, here := !g.told.IsZero(), spot{}, false
 		if app != "" {
 			at, here = g.where[app]
 		}
-		l := g.links[at.computer]
+		l := g.links[way{forVisits, at.computer}]
 		g.mu.Unlock()
 		switch {
 		case !told:
@@ -68,7 +70,7 @@ func (g *Relay) Visits() http.Handler {
 		// The app may have left between the two looks, and then nobody would have
 		// ended this visit.
 		g.mu.Lock()
-		still := g.where[app] == at && g.links[at.computer] == l
+		still := g.where[app] == at && g.links[way{forVisits, at.computer}] == l
 		g.mu.Unlock()
 		if !still {
 			g.away.Add(1)
@@ -76,14 +78,14 @@ func (g *Relay) Visits() http.Handler {
 			return
 		}
 		g.passed.Add(1)
-		l.proxy.ServeHTTP(&patient{rw, http.NewResponseController(rw)}, r.WithContext(ctx))
+		l.proxy.ServeHTTP(p, r.WithContext(ctx))
 	})
 }
 
 func (g *Relay) proxyTo(l *link) *httputil.ReverseProxy {
 	return &httputil.ReverseProxy{
 		Transport: &http.Transport{
-			DialContext:            func(ctx context.Context, _, _ string) (net.Conn, error) { return l.stream(ctx, "visits") },
+			DialContext:            func(ctx context.Context, _, _ string) (net.Conn, error) { return l.stream(ctx) },
 			MaxResponseHeaderBytes: maxHeader, // as in the VM
 			MaxIdleConnsPerHost:    maxIdle,
 			IdleConnTimeout:        30 * time.Second,
@@ -116,16 +118,24 @@ func (g *Relay) proxyTo(l *link) *httputil.ReverseProxy {
 	}
 }
 
-// patient gives up on a visitor who takes nothing for a minute. What is held for
-// them would be missing for others of the same computer.
+// patient gives up on a visitor who takes nothing for a minute, as they count
+// among the computer's visits.
 type patient struct {
 	http.ResponseWriter
-	rc *http.ResponseController
+	rc       *http.ResponseController
+	patience time.Duration
 }
 
+func (p *patient) renew() { p.rc.SetWriteDeadline(time.Now().Add(p.patience)) }
+
 func (p *patient) Write(b []byte) (int, error) {
-	p.rc.SetWriteDeadline(time.Now().Add(time.Minute))
+	p.renew()
 	return p.ResponseWriter.Write(b)
+}
+
+func (p *patient) FlushError() error {
+	p.renew()
+	return p.rc.Flush()
 }
 
 func (p *patient) Unwrap() http.ResponseWriter { return p.ResponseWriter }
