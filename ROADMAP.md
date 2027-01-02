@@ -523,7 +523,10 @@ tried on Debian and Ubuntu and works.
 - `HC2` is built, 2027-01-02, and its tests pass with the relay, the publisher and the computer's side of the
   connection together. Left: to run it. That needs an address for the relay, its two keys, and a proxy that goes by
   `X-Apps-Place`, all on the private side ([README](README.md#the-relay)). Until then nothing changes for anybody.
-- Next: `HC3`.
+- `HC3` is built, 2027-01-02. Its tests pass in a virtual machine, and it publishes the plugin's templates on Ubuntu, x86
+  and ARM, and on Debian. Nothing uses it yet. Left: a real Raspberry Pi, which is for M1, and a build that runs out
+  of memory or disk.
+- Next: `HC4`.
 
 ## R21 — People as the login knows them
 

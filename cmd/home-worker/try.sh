@@ -22,8 +22,8 @@ cleanup() {
   "$tmp/apps-home" cache clear > /dev/null 2>&1 || true
   systemctl stop apps-home-try 2> /dev/null || true
   [ -z "${driver:-}" ] || kill "$driver" 2> /dev/null || true
-  docker rm -f apps-home-ordinary apps-home-build > /dev/null 2>&1 || true
-  docker network rm apps-home-build > /dev/null 2>&1 || true
+  docker rm -f apps-home-ordinary apps-home_build > /dev/null 2>&1 || true
+  docker network rm apps-home_build > /dev/null 2>&1 || true
   nft delete table inet apps_home 2> /dev/null || true
   rm -rf "$tmp" /var/lib/apps-home /etc/apps-home publisher/internal/relay/drive
 }
@@ -81,12 +81,32 @@ change() { # the same app with another line
     go) echo "// $RANDOM" >> "$tmp/go/main.go" ;;
     node) echo "// $RANDOM" >> "$tmp/node/server.js" ;;
     python) echo "# $RANDOM" >> "$tmp/python/app.py" ;;
+    static) echo "$RANDOM" > "$tmp/static/public/try.txt" ;;
   esac
 }
 
 cp -r plugin/templates/{go,node,python,static} "$tmp/"
 for t in static python node go; do publish "$t, first" "try-$t" "$tmp/$t"; done
-for t in python node go; do change $t; publish "$t, changed" "try-$t" "$tmp/$t"; done
+for t in static python node go; do change $t; publish "$t, changed" "try-$t" "$tmp/$t"; done
+
+answers() { # app, code
+  local code=$(curl -s -m 20 -o /dev/null -w '%{http_code}' -H "Host: $1.apps.test" -H 'X-Apps-User-Id: u' -H 'X-Apps-User: anna' http://127.0.0.1:9003/)
+  [ "$code" = "$2" ] || fail "$1 answers $code and not $2, after $3"
+}
+life() { # app, its first version
+  order POST "/apps/$1/rollback/$2" -f > /dev/null
+  answers "$1" 200 "a rollback"
+  order POST "/apps/$1/stop" -f > /dev/null
+  answers "$1" 503 "stopping"
+  order POST "/apps/$1/start" -f > /dev/null
+  answers "$1" 200 "starting"
+  order DELETE "/apps/$1" -f > /dev/null
+  ! docker container inspect "apps-home-$1" > /dev/null 2>&1 || fail "$1 is there after it was deleted"
+}
+lives=()
+for t in static:1 python:2 node:3 go:4; do life "try-${t%:*}" "${t#*:}" & lives+=($!); done
+for p in "${lives[@]}"; do wait "$p" || fail "a template's life"; done
+result "each template was rolled back, stopped, started and deleted"
 
 cmd/home-worker/prepare-go.sh "$tmp/go.tar" > "$tmp/prepare.log" 2>&1 || { tail -20 "$tmp/prepare.log" >&2; fail "making Go's image"; }
 result "Go's image: $(du -m "$tmp/go.tar" | cut -f1) MB"

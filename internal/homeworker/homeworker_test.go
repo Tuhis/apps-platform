@@ -545,6 +545,15 @@ func TestCommands(t *testing.T) {
 		t.Error("others can give commands: ", info.Mode())
 	}
 
+	// A trial build that fails tells why, however much that is.
+	e.make = func(_ context.Context, _ string, log io.Writer) (*Version, error) {
+		io.WriteString(log, strings.Repeat("a line of the log\n", 400)+"the last line")
+		return nil, errBuilder
+	}
+	if out, err := command("check", none); err == nil || !strings.Contains(err.Error(), errBuilder.Error()) || !strings.Contains(err.Error(), "the last line") || !strings.Contains(out, "Building") {
+		t.Error(out, err)
+	}
+
 	// Connecting: a refused code leaves nothing behind.
 	e.make = func(context.Context, string, io.Writer) (*Version, error) {
 		return &Version{Image: "good"}, nil
@@ -636,8 +645,14 @@ func TestTheOwnersDisk(t *testing.T) {
 	if err := e.needRoom(t.Context()); err != nil {
 		t.Error("control: ", err)
 	}
+	// A build that was ended can't tidy up after itself. Nobody else would.
 	e.cache++
-	if err := e.Deploy(t.Context(), "recipes", 1, strings.NewReader("x")); err == nil || !strings.Contains(err.Error(), "its owner allows") {
+	e.live("recipes", 1)
+	if e.cache != 0 {
+		t.Error("the cache of builds wasn't emptied: ", e.cache)
+	}
+	e.update(e.apps["recipes"], func(a *App) { a.Versions[1].Size = 2<<30 + 1 })
+	if err := e.Deploy(t.Context(), "recipes", 2, strings.NewReader("x")); err == nil || !strings.Contains(err.Error(), "its owner allows") {
 		t.Error(err)
 	}
 }
@@ -651,5 +666,14 @@ func TestOwnersFileIsTheirs(t *testing.T) {
 	os.Chmod(e.set.File, 0o664)
 	if _, err := ReadConfig(e.set.File); err == nil {
 		t.Error("took a file that others can write")
+	}
+}
+
+// An app can have any name that appRE takes.
+func TestNoAppHasOurNames(t *testing.T) {
+	for _, name := range []string{buildContainer, lookContainer} {
+		if app := strings.TrimPrefix(name, containerName("")); appRE.MatchString(app) {
+			t.Errorf("an app named %s would have the container and network %s", app, name)
+		}
 	}
 }

@@ -388,7 +388,7 @@ in
 
         with case("an app is published and visited"):
             d = deploy("notes", 1, "${sources.web}")
-            visits("notes", "second", "root")
+            visits("notes", "second", "build")
             assert "v1" in get("notes"), get("notes")
             assert "built" in get("notes", "/built")
             assert status("notes")["state"] == "running"
@@ -408,9 +408,10 @@ in
             assert container("notes", "json .Mounts").count('"Destination"') == 1, container("notes", "json .Mounts")
             assert container("notes", "json .HostConfig.PortBindings") in ("{}", "null")
 
+        # Its name is a word that the home worker uses too.
         with case("an image that wants to be root isn't"):
-            deploy("root", 1, "${sources.root}")
-            assert inside("root", "id -u").strip() == "10001"
+            deploy("build", 1, "${sources.root}")
+            assert inside("build", "id -u").strip() == "10001"
 
         with case("images that would write elsewhere are refused"):
             d = deploy("volume", 1, "${sources.volume}", state="failed")
@@ -473,12 +474,12 @@ in
             uid = int([l for l in facts.split("\n") if l.startswith("Uid:")][0].split()[1])
             assert uid >= 1000, facts
             assert "Seccomp:\t2" in facts, facts
-            builder = home.succeed("docker inspect -f '{{json .HostConfig}}' apps-home-build")
+            builder = home.succeed("docker inspect -f '{{json .HostConfig}}' apps-home_build")
             b = json.loads(builder)
             assert not b["Privileged"] and sorted(c.removeprefix("CAP_") for c in b["CapAdd"]) == ["SETGID", "SETUID"], builder
             assert not b["Devices"] and not b["Binds"] and b["CgroupParent"] == "appshome.slice", builder
             # Nothing of it is root's, from the outside.
-            group = home.succeed("docker inspect -f '{{.Id}}' apps-home-build").strip()
+            group = home.succeed("docker inspect -f '{{.Id}}' apps-home_build").strip()
             owners = home.succeed(f"for p in $(cat $(find /sys/fs/cgroup/appshome.slice/docker-{group}.scope -name cgroup.procs)); do stat -c %u /proc/$p; done").split()
             assert owners and "0" not in owners, owners
             # The home worker ends, and with it the build. The app stays as it was.
@@ -543,8 +544,10 @@ in
               CMD ["/bin/httpd", "-f", "-p", "8080", "-h", "/www"]
             '';
             inherit index;
+            # /www/more has those that only the running test knows.
             start = ''
-              for a in ${lib.concatStringsSep " " addresses}; do
+              for a in ${lib.concatStringsSep " " addresses} $(cat /www/more); do
+                echo "TRIED=$a"
                 (nc -z -w 3 ''${a%:*} ''${a#*:} && echo "REACHED=$a") &
               done
               wait
@@ -590,6 +593,14 @@ in
             for a in addresses:
                 home.succeed(in_ordinary(port(a)))
 
+        def step_reaches_nothing(version, probe):
+            """Nothing but the internet, from a build step: also not the other app."""
+            address = container("two", "(index .NetworkSettings.Networks \"apps-home-two\").IPAddress") + ":8080"
+            home.succeed(port(address))
+            platform.succeed("rm -rf /tmp/probe; mkdir /tmp/probe", f"tar -xzf {probe} -C /tmp/probe", "chmod -R u+w /tmp/probe", f"echo {address} > /tmp/probe/www/more", "tar -czf /tmp/probe.tar.gz -C /tmp/probe .")
+            log = deploy("three", version, "/tmp/probe.tar.gz")["log"]
+            assert f"TRIED={address}" in log and "CONTROL=ok" in log and "REACHED=" not in log, log
+
         with case("an app reaches the internet, and nothing at home"):
             # Neither would an ordinary container reach another network's: Docker stops that.
             ordinary_reaches(*private, "${internet}:8000", "${internet}:80")
@@ -605,16 +616,14 @@ in
             home.fail(f"runuser -u nobody -- {port(f'{two_ip}:8080')}")
 
         with case("neither does a build step"):
-            d = deploy("three", 1, "${probe "a"}")
-            assert "CONTROL=ok" in d["log"] and "REACHED=" not in d["log"], d
+            step_reaches_nothing(1, "${probe "a"}")
 
         with case("an exception is for one app, one device and one port"):
             order("GET", "/apps")
             home.succeed("mkdir -p /etc/apps-home", f"printf '[[firewall.allow]]\napp = \"one\"\nto = \"{lan_ip}:631\"\n[[firewall.allow]]\napp = \"one\"\nto = \"{home_ip}:9000\"\n' > /etc/apps-home/config.toml", "apps-home reload")
             assert reached("one", *closed) == sorted([f"{lan_ip}:631", f"{home_ip}:9000"]), reached("one", *closed)
             assert reached("two", *private) == []
-            d = deploy("three", 2, "${probe "b"}")
-            assert "CONTROL=ok" in d["log"] and "REACHED=" not in d["log"], d
+            step_reaches_nothing(2, "${probe "b"}")
             assert status("one")["exceptions"] == 2 and status("two")["exceptions"] == 0
             assert order("GET", "/apps")["firewall"]
 
@@ -635,8 +644,7 @@ in
             home.succeed("printf '[firewall]\nenabled = false\n' > /etc/apps-home/config.toml", "apps-home reload")
             assert reached("one", *private) == sorted(private), reached("one", *private)
             assert reached("one", f"{two_ip}:8080") == []
-            d = deploy("three", 3, "${probe "c"}")
-            assert "CONTROL=ok" in d["log"] and "REACHED=" not in d["log"], d
+            step_reaches_nothing(3, "${probe "c"}")
             assert not order("GET", "/apps")["firewall"]
             home.succeed("rm /etc/apps-home/config.toml", "apps-home reload")
             home.wait_until_succeeds("curl -s -m 2 -o /dev/null http://$(docker inspect -f '{{range .NetworkSettings.Networks}}{{.IPAddress}}{{end}}' apps-home-one):8080/", timeout=30)

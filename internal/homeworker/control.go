@@ -133,8 +133,8 @@ func (h *Member) close() {
 	}
 }
 
-// Control answers the command line. What it prints comes as it is printed, and a
-// trailer says whether it went wrong.
+// Control answers the command line. What it prints comes as it is printed. If it
+// went wrong, a zero byte follows, and then why.
 func (h *Member) Control(ctx context.Context) http.Handler {
 	mux := http.NewServeMux()
 	handle := func(name string, f func(ctx context.Context, say func(string), args map[string]string) error) {
@@ -188,7 +188,7 @@ func (h *Member) Control(ctx context.Context) http.Handler {
 
 func answer(rw http.ResponseWriter, err error) {
 	if err != nil {
-		rw.Header().Set(http.TrailerPrefix+"X-Failed", base64.StdEncoding.EncodeToString([]byte(err.Error())))
+		io.WriteString(rw, "\x00"+err.Error())
 	}
 }
 
@@ -353,14 +353,35 @@ func Command(ctx context.Context, socket, name string, args any, out io.Writer) 
 		return fmt.Errorf("the home worker isn't running. `systemctl status apps-home` says more (%w)", err)
 	}
 	defer res.Body.Close()
-	if _, err := io.Copy(out, res.Body); err != nil {
+	said := &answered{out: out}
+	if _, err := io.Copy(said, res.Body); err != nil {
 		return fmt.Errorf("the home worker ended meanwhile: %w", err)
 	}
 	if res.StatusCode != http.StatusOK {
 		return errors.New("the home worker didn't understand: is it another version?")
 	}
-	if why, _ := base64.StdEncoding.DecodeString(res.Trailer.Get("X-Failed")); len(why) > 0 {
-		return errors.New(string(why))
+	if said.failed {
+		return errors.New(said.why.String())
 	}
 	return nil
+}
+
+// answered passes on what a command prints, and keeps why it failed.
+type answered struct {
+	out    io.Writer
+	failed bool
+	why    strings.Builder
+}
+
+func (a *answered) Write(p []byte) (int, error) {
+	n := len(p)
+	if !a.failed {
+		var printed []byte
+		printed, p, a.failed = bytes.Cut(p, []byte{0})
+		if _, err := a.out.Write(printed); err != nil {
+			return 0, err
+		}
+	}
+	a.why.Write(p)
+	return n, nil
 }

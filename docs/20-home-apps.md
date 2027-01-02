@@ -273,7 +273,8 @@ with that restriction left on. What the builder's container gets:
 once, and `npm install` and `pip install` run again only when the dependencies changed. Each build still gets a new
 container, and builds run one at a time, as BuildKit's state can have only one user. BuildKit removes what was
 least used when the cache is over 10 GB, or a tenth of the disk if that is less. `apps-home cache clear` empties it, and so does
-the home worker when a build can't start with it, after an update for example.
+the home worker when a build can't start with it, after an update for example, or when there is no room for a
+deployment otherwise.
 
 **Go's libraries** come compiled in an image of their own, which `FROM golang:1.27-alpine` then means, so the template's
 Dockerfile stays as it is. The cache alone doesn't spare Go this work: the template compiles everything in one step,

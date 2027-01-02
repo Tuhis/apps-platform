@@ -235,7 +235,7 @@ func (w *Worker) userOf(ctx context.Context, i *imageInfo) (string, error) {
 	if s := numbers(user, group); s != "" {
 		return s, nil
 	}
-	const name = "apps-home-look" // never started, and one at a time: see builds
+	const name = lookContainer // never started, and one at a time: see builds
 	if err := w.docker.Remove(ctx, name); err != nil {
 		return "", err
 	}

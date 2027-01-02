@@ -312,11 +312,18 @@ func (w *Worker) Deploy(ctx context.Context, name string, version int, source io
 	if !appRE.MatchString(name) {
 		return refuse(http.StatusBadRequest, "bad app name")
 	}
-	if err := w.needRoom(ctx); err != nil {
+	var err error
+	if w.builds.TryLock() {
+		err = w.makeRoom(ctx)
+		w.builds.Unlock()
+	} else { // a build runs, which has the cache
+		err = w.needRoom(ctx)
+	}
+	if err != nil {
 		return err
 	}
 	w.mu.Lock()
-	err := mayDeploy(w.apps[name], version)
+	err = mayDeploy(w.apps[name], version)
 	w.mu.Unlock()
 	if err != nil {
 		return err
@@ -405,7 +412,7 @@ func (w *Worker) buildAndSwitch(ctx context.Context, e *entry, d *Deployment, ar
 		w.builds.Lock()
 		defer w.builds.Unlock()
 		w.setState(d, "building")
-		if err := w.needRoom(ctx); err != nil { // the builds that it waited for have used some
+		if err := w.makeRoom(ctx); err != nil { // the builds that it waited for have used some
 			return nil, err
 		}
 		v, err := w.make(ctx, archive, d.log)

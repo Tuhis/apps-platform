@@ -25,7 +25,8 @@ import (
 const Builder = "moby/buildkit:v0.35.2-rootless@sha256:0d706fe3ed5604c894881c3c2b15a15f786f90520c3e40d3954b93c03db52585"
 
 const (
-	buildContainer = "apps-home-build"
+	buildContainer = "apps-home_build" // with _, which no app has in its name
+	lookContainer  = "apps-home_look"
 	cacheVolume    = "apps-home-cache"
 	buildWithin    = 10 * time.Minute
 	leastFree      = 1 << 30 // bytes. A build ends before it takes them
@@ -403,9 +404,31 @@ func (w *Worker) needRoom(ctx context.Context) error {
 		return refuse(http.StatusInsufficientStorage, "the computer's disk is almost full: it has %s free, and a deployment needs %s", gigabytes(free), gigabytes(spare))
 	}
 	if used, limit := w.used(ctx), w.diskLimit(); used > limit {
-		return refuse(http.StatusInsufficientStorage, "apps on this computer use %s of the %s that its owner allows them. Delete an app, or have its owner run `apps-home cache clear` or raise disk_gb", gigabytes(used), gigabytes(limit))
+		return refuse(http.StatusInsufficientStorage, "apps on this computer use %s of the %s that its owner allows them. Delete an app, or have its owner raise disk_gb", gigabytes(used), gigabytes(limit))
 	}
 	return nil
+}
+
+// makeRoom empties the cache of builds if there is no room otherwise. A build that
+// was ended, maybe because it filled the disk, hasn't tidied up after itself. It
+// needs w.builds.
+func (w *Worker) makeRoom(ctx context.Context) error {
+	err := w.needRoom(ctx)
+	if err == nil {
+		return nil
+	}
+	w.mu.Lock()
+	empty := w.cache == 0 // or not measured yet
+	w.mu.Unlock()
+	if empty {
+		return err
+	}
+	w.log.Warn("emptying the cache of builds, to make room", "why", err)
+	if err := w.emptyCache(ctx); err != nil {
+		return err
+	}
+	w.measureCache(ctx)
+	return w.needRoom(ctx)
 }
 
 func gigabytes(n int64) string { return fmt.Sprintf("%.1f GB", float64(n)/(1<<30)) }
