@@ -319,6 +319,16 @@ func TestAppsOnAConnectedComputer(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The database knows first, and the relay may not have heard of it.
+	r.exec(`UPDATE computers SET cut_off = 1 WHERE id = '` + attic.ID + `'`)
+	if !r.now.Load().Connected(attic.ID) {
+		t.Fatal("the relay knows already")
+	}
+	if _, err := r.p.at(t.Context(), "recipes").apps(t.Context()); err == nil {
+		t.Error("an order went to a computer that is cut off")
+	}
+	r.exec(`UPDATE computers SET cut_off = NULL`)
+
 	// Nobody else cuts it off.
 	path := computersPage + "/" + attic.ID + "/cut-off"
 	if status, _ := r.browse(bob, "POST", path, nil, nil); status != 404 || !r.answers(attic) {

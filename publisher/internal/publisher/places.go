@@ -88,11 +88,12 @@ func (p *Publisher) homeOf(c *computer) (*place, error) {
 	return &place{client, s, c}, nil
 }
 
-// placeOf finds where an app runs, also one that was deleted.
+// placeOf finds where an app runs, also one that was deleted. A computer that is
+// cut off has no identity, so nothing reaches it, whatever the relay knows.
 func (p *Publisher) placeOf(ctx context.Context, app string) (*place, error) {
 	c := &computer{}
 	var seen int64
-	err := p.db.QueryRowContext(ctx, `SELECT id, c.owner, c.name, c.key, coalesce(c.identity, ''), c.seen FROM apps JOIN computers AS c ON c.id = computer WHERE apps.name = $1`, app).Scan(&c.id, &c.owner, &c.name, &c.key, &c.identity, &seen)
+	err := p.db.QueryRowContext(ctx, `SELECT id, c.owner, c.name, c.key, CASE WHEN c.cut_off IS NULL THEN coalesce(c.identity, '') ELSE '' END, c.seen FROM apps JOIN computers AS c ON c.id = computer WHERE apps.name = $1`, app).Scan(&c.id, &c.owner, &c.name, &c.key, &c.identity, &seen)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p.cloud(), nil
 	} else if err != nil {
