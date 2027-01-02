@@ -61,6 +61,13 @@ func TestAnAgentSharesByName(t *testing.T) {
 	e.refused(anna, "share_app", share("Virtanen"), "obody with this name can be added")
 	e.refused(anna, "share_app", share("juho"), "obody with this name can be added")
 	e.wantIn("todo", anna)
+
+	// Nor when a guest is removed: juho isn't one, and bob is only called that.
+	e.must(anna, "share_app", share("bob"))
+	e.refused(anna, "restrict_app", share("juho"), "todo has no guest with this name")
+	e.wantIn("todo", anna, bob)
+	e.must(anna, "restrict_app", share("Juho"))
+	e.wantIn("todo", anna)
 }
 
 func TestManyOfOneName(t *testing.T) {

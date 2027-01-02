@@ -250,7 +250,11 @@ func (p *Publisher) restrictByName(ctx context.Context, u User, in restrictArgs)
 				return "", err
 			}
 			isGuest := func(c person) bool { return slices.ContainsFunc(s.Guests, func(g guest) bool { return g.ID == c.id }) }
-			fits := named(name, slices.DeleteFunc(all, func(c person) bool { return !isGuest(c) }))
+			var fits []person
+			// Someone's username isn't taken for a guest's first name.
+			if !slices.ContainsFunc(all, func(c person) bool { return c.name == name }) {
+				fits = named(name, slices.DeleteFunc(all, func(c person) bool { return !isGuest(c) }))
+			}
 			if len(fits) > 1 {
 				return "", p.several(in.App, "removed", fits)
 			}
