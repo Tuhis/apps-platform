@@ -126,7 +126,7 @@ func (r *rebuild) one(ctx context.Context, a App, say func(format string, args .
 	}
 	there := r.there.apps[a.Name]
 	if a.Stopped && there.Current == 0 {
-		say("%s: skipped, as you stopped it. After a release, run this again", a.Name)
+		say("%s: skipped, as it is stopped, by you or while its author is paused. Run this again when it isn't", a.Name)
 		note("skipped", "", 0)
 		return
 	}
@@ -168,7 +168,7 @@ func (r *rebuild) one(ctx context.Context, a App, say func(format string, args .
 
 // published lists the apps in the cloud that had a version that worked.
 func (p *Publisher) published(ctx context.Context) ([]App, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped FROM apps WHERE live != 0 AND deleted IS NULL AND computer IS NULL ORDER BY name`)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, `+isStopped+` FROM apps WHERE live != 0 AND deleted IS NULL AND computer IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, err
 	}

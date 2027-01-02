@@ -37,7 +37,7 @@ change on the private side".
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
 | R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` is built 2027-01-02, which nobody notices yet. Next: `HC2` |
-| R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` and `PL2` are built, and their checks in production are left |
+| R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` to `PL3` are built, and their checks in production are left |
 | R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | 🔧 built 2027-01-02, from [`docs/22`](docs/22-share-panel.md). Left: trying it in production |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
@@ -541,7 +541,8 @@ keeps a copy. A pause keeps roles and guest lists. Before a deletion the operato
 **Status**: 🔧 Designed 2027-01-02, and the owner answered OD1 to OD6 the same day. `PL1` is built and
 its tests pass. Left of it: the credential on the private side, and the check that the VM can't reach
 it. `PL2` is built and its tests pass. Left of it: the setting, and adding someone in production before
-their first visit. Next: `PL3`. For later: once the login can send email, only checked addresses count (D7).
+their first visit. `PL3` is built and its tests pass. Left of it: trying it in production with a test account.
+Next: `PL4`. For later: once the login can send email, only checked addresses count (D7).
 
 ## R22 — Sharing within a click or two
 

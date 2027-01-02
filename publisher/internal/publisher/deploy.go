@@ -251,9 +251,10 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 // worker builds one after another, in the order that they come. So it has at
 // most one of each author, their oldest, and the others get theirs in between.
 // An author's computer has a line of its own.
-// A version of an app that the operator has stopped never gets one.
+// A version of an app that the operator has stopped never gets one, nor one whose
+// author is paused.
 func (p *Publisher) turn(ctx context.Context, app string, version int) (bool, error) {
-	r, err := p.db.ExecContext(ctx, `UPDATE versions AS v SET sent = coalesce(sent, nextval('sendings')) FROM apps WHERE apps.name = v.app AND v.app = $1 AND v.version = $2 AND NOT apps.stopped
+	r, err := p.db.ExecContext(ctx, `UPDATE versions AS v SET sent = coalesce(sent, nextval('sendings')) FROM apps WHERE apps.name = v.app AND v.app = $1 AND v.version = $2 AND NOT `+isStopped+`
 		AND NOT EXISTS (SELECT 1 FROM versions AS o JOIN apps AS a ON a.name = o.app WHERE a.owner = apps.owner AND a.computer IS NOT DISTINCT FROM apps.computer AND o.seq < v.seq AND o.state NOT IN ('live', 'failed'))`, app, version)
 	if err != nil {
 		return false, err
@@ -262,7 +263,7 @@ func (p *Publisher) turn(ctx context.Context, app string, version int) (bool, er
 		return n == 1, err
 	}
 	var stopped bool
-	if err := p.db.QueryRowContext(ctx, `SELECT stopped FROM apps WHERE name = $1`, app).Scan(&stopped); err != nil {
+	if err := p.db.QueryRowContext(ctx, `SELECT `+isStopped+` FROM apps WHERE name = $1`, app).Scan(&stopped); err != nil {
 		return false, err
 	}
 	if stopped {
@@ -271,7 +272,7 @@ func (p *Publisher) turn(ctx context.Context, app string, version int) (bool, er
 	return false, nil
 }
 
-var errStopped = errors.New("the operator stopped the app before this version was sent to the app server. Ask them about it")
+var errStopped = errors.New("the app was stopped before this version was sent to the app server. Ask the operator about it")
 
 // ahead counts the deployments whose turn comes before this one's, if nobody
 // asks for another: first what the worker has, then each author's next.

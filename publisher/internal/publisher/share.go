@@ -562,13 +562,13 @@ func (p *Publisher) unsetApps(ctx context.Context, query string, args ...any) (a
 
 // toClose are the apps that are open and that nobody has set.
 func (p *Publisher) toClose(ctx context.Context) ([]unset, error) {
-	roles, err := p.access.Roles(ctx)
+	now, err := p.standing(ctx)
 	if err != nil {
 		return nil, err
 	}
 	all, err := p.unsetApps(ctx, `SELECT name, owner, false, false FROM apps WHERE deleted IS NULL AND everyone AND NOT access_set ORDER BY name`)
 	for i := range all {
-		all[i].former = roles[all[i].owner] != access.Creator
+		all[i].former = now.Roles[all[i].owner] != access.Creator
 	}
 	return all, err
 }

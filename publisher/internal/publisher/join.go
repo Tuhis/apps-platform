@@ -170,6 +170,11 @@ func (p *Publisher) mayJoin(ctx context.Context, user string) (*standing, error)
 	if err != nil {
 		return nil, cantNow(err)
 	}
+	if paused, err := pauseOf(ctx, p.db, user); err != nil {
+		return nil, cantNow(err)
+	} else if paused != nil { // also if they have no role to get back
+		return nil, errAccount
+	}
 	// Last, so that a join which was recorded meanwhile isn't taken for a disagreement.
 	var waits bool
 	if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM joins WHERE user_id = $1 AND state = 'recorded')
@@ -330,6 +335,14 @@ func (p *Publisher) finish(ctx context.Context, k *joinKind, id int64) error {
 		give := p.access.AddViewer
 		if k.role == access.Creator {
 			give = func(ctx context.Context, user string) error { return p.access.SetRole(ctx, user, access.Creator) }
+		}
+		if paused, err := pauseOf(ctx, p.db, user); err != nil {
+			return err
+		} else if paused != nil { // since they joined
+			give = func(ctx context.Context, user string) error {
+				_, err := p.db.ExecContext(ctx, `UPDATE pauses SET role = $1 WHERE user_id = $2 AND role <> $3`, k.role, user, access.Creator)
+				return err
+			}
 		}
 		if err := give(ctx, user); err != nil {
 			return err

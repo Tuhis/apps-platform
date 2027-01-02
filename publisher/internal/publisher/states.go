@@ -13,7 +13,7 @@ const notKnown = "Not known"
 
 // shown is an app's state, for its tile and its page.
 func (s *Status) shown() console.State {
-	if v := s.Latest; v != nil && !v.done() && !s.Stopped && s.State != workerAway {
+	if v := s.Latest; v != nil && !v.done() && !s.Stopped && !s.paused && s.State != workerAway {
 		switch v.State {
 		case "queued":
 			return console.State{Kind: "building", Text: fmt.Sprintf("Version %d waits for its turn", v.Version)}
@@ -28,6 +28,8 @@ func (s *Status) shown() console.State {
 		return console.State{Kind: "live", Text: "Running"}
 	case stoppedByOperator:
 		return console.State{Kind: "stopped", Text: "Stopped by the operator"}
+	case authorPaused:
+		return console.State{Kind: "stopped", Text: "Stopped while its author is paused"}
 	case crashed:
 		return console.State{Kind: "stopped", Text: "Stopped after crashes"}
 	case "stopped":
@@ -82,7 +84,7 @@ func (s *Status) trouble(hits []Event) *trouble {
 	switch {
 	case s.Stopped:
 		return &trouble{troubleStopped, "bad", " was stopped by the operator.", "Nobody can open it, and it can't be changed until the operator releases it. Ask them why."}
-	case s.State == workerAway || s.State == neverDeployed:
+	case s.State == workerAway || s.State == neverDeployed || s.paused:
 		return nil
 	case s.State == crashed:
 		return &trouble{troubleCrashed, "bad", " crashed too often, so it was stopped.", "Ask your agent to read its log and fix the cause. If the cause was elsewhere, such as a service that was down, it only has to be started again."}

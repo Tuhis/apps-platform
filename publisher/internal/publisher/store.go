@@ -461,6 +461,18 @@ CREATE TABLE login_state (
 	since    bigint NOT NULL DEFAULT 0 -- when it was first asked
 );
 INSERT INTO login_state DEFAULT VALUES;
+`, `
+-- Who keeps everything here and can use none of it (docs/21). OpenFGA has no role
+-- of theirs meanwhile. What they get back is here.
+CREATE TABLE pauses (
+	user_id  text PRIMARY KEY,
+	since    bigint NOT NULL,
+	role     text NOT NULL, -- none, viewer or creator
+	operator boolean NOT NULL
+);
+-- Whether an app ran when its author was paused, or would run by now, so that it
+-- has to be started after that.
+ALTER TABLE apps ADD COLUMN paused_ran boolean NOT NULL DEFAULT false;
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those
@@ -552,7 +564,7 @@ type querier interface {
 type App struct {
 	Name    string
 	Owner   string
-	Stopped bool
+	Stopped bool // by the operator, or because the author is paused
 	Live    int
 	Last    int // the highest version number ever used, also before a deletion
 	Newest  int // the newest version since then, 0 for none
@@ -568,7 +580,7 @@ func ownApp(ctx context.Context, q querier, u User, name string) (*App, error) {
 	if !appRE.MatchString(name) { // may hold bytes that the database refuses
 		return nil, refuse("you have no app called %q", name)
 	}
-	err := q.QueryRowContext(ctx, `SELECT stopped, live, last, `+newest+` FROM apps WHERE name = $1 AND owner = $2 AND deleted IS NULL`,
+	err := q.QueryRowContext(ctx, `SELECT `+isStopped+`, live, last, `+newest+` FROM apps WHERE name = $1 AND owner = $2 AND deleted IS NULL`,
 		name, u.ID).Scan(&a.Stopped, &a.Live, &a.Last, &a.Newest)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, refuse("you have no app called %q", name)

@@ -67,7 +67,7 @@ func (p *Publisher) AdminHandler() http.Handler {
 
 func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 	there, workerErr := p.worker.apps(r.Context())
-	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, computer IS NOT NULL, live, last, stopped, everyone, (SELECT count(*) FROM guests WHERE app = apps.name) FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
+	rows, err := p.db.QueryContext(r.Context(), `SELECT apps.name, users.name, computer IS NOT NULL, live, last, stopped, `+ownerPaused+`, everyone, (SELECT count(*) FROM guests WHERE app = apps.name) FROM apps JOIN users ON users.id = owner WHERE deleted IS NULL ORDER BY apps.name`)
 	if err != nil {
 		http.Error(rw, err.Error(), http.StatusInternalServerError)
 		return
@@ -78,8 +78,8 @@ func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 	for rows.Next() {
 		var app, owner string
 		var live, last, guests int
-		var atHome, stopped, everyone bool
-		if err := rows.Scan(&app, &owner, &atHome, &live, &last, &stopped, &everyone, &guests); err != nil {
+		var atHome, stopped, paused, everyone bool
+		if err := rows.Scan(&app, &owner, &atHome, &live, &last, &stopped, &paused, &everyone, &guests); err != nil {
 			http.Error(rw, err.Error(), http.StatusInternalServerError)
 			return
 		}
@@ -91,6 +91,9 @@ func (p *Publisher) adminList(rw http.ResponseWriter, r *http.Request) {
 		}
 		if stopped {
 			state += " (stopped by the operator)"
+		}
+		if paused {
+			state += " (its author is paused)"
 		}
 		if why := there[app].SecretsError; why != "" && !atHome {
 			state += ", secrets can't be opened: " + strings.Join(strings.Fields(why), " ")
@@ -126,6 +129,12 @@ func (p *Publisher) AdminStop(ctx context.Context, by User, app string) error {
 func (p *Publisher) AdminRelease(ctx context.Context, by User, app string) error {
 	if err := p.setStopped(ctx, by, app, false); err != nil {
 		return err
+	}
+	// It starts when its author's pause ends.
+	if r, err := p.db.ExecContext(ctx, `UPDATE apps SET paused_ran = true WHERE name = $1 AND live <> 0 AND `+ownerPaused, app); err != nil {
+		return err
+	} else if n, _ := r.RowsAffected(); n == 1 {
+		return nil
 	}
 	if err := p.at(ctx, app).start(ctx, app); err != nil {
 		return &halfDone{text: "the author can change " + app + " again, but it didn't start", err: err}
@@ -169,7 +178,7 @@ func (p *Publisher) AdminDelete(ctx context.Context, by User, app string) error 
 }
 
 // Watch asks the worker for its apps twice a minute, for the metrics and to
-// stop what should be stopped.
+// stop what should be stopped, and start what ran before its author was paused.
 func (p *Publisher) Watch(ctx context.Context) {
 	for {
 		if err := p.check(ctx); err != nil && ctx.Err() == nil {
@@ -184,6 +193,8 @@ func (p *Publisher) Watch(ctx context.Context) {
 }
 
 func (p *Publisher) check(ctx context.Context) error {
+	p.checking.Lock() // so that none goes by what the worker said before another's change
+	defer p.checking.Unlock()
 	there, err := p.worker.apps(ctx)
 	if err == nil {
 		p.workerUp.Store(1)
@@ -193,29 +204,76 @@ func (p *Publisher) check(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE stopped AND deleted IS NULL AND computer IS NULL`)
+	return p.stopAndStart(ctx, p.cloud(), there)
+}
+
+// stopAndStart stops at a place what the operator has stopped and what belongs to
+// someone who is paused, and starts what ran before a pause that is over. there
+// is what that place has.
+func (p *Publisher) stopAndStart(ctx context.Context, pl *place, there map[string]workerApp) error {
+	where := ""
+	if pl.home != nil {
+		where = pl.home.id
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped, `+ownerPaused+`, paused_ran FROM apps
+		WHERE deleted IS NULL AND coalesce(computer, '') = $1 AND (paused_ran OR `+isStopped+`) ORDER BY name`, where)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
-	var stop []string
+	type marked struct {
+		name                 string
+		stopped, paused, ran bool
+	}
+	var all []marked
 	for rows.Next() {
-		var app string
-		if err := rows.Scan(&app); err != nil {
+		var a marked
+		if err := rows.Scan(&a.name, &a.stopped, &a.paused, &a.ran); err != nil {
 			return err
 		}
-		if there[app].State == "running" {
-			stop = append(stop, app)
-		}
+		all = append(all, a)
 	}
 	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
 		return err
 	}
-	for _, app := range stop {
-		p.log.Info("stopping an app that the operator has stopped", "app", app)
-		err = errors.Join(err, p.worker.stop(ctx, app))
+	ran := func(app string, yes bool) error {
+		_, err := p.db.ExecContext(ctx, `UPDATE apps SET paused_ran = $1 WHERE name = $2`, yes, app)
+		return err
 	}
-	return err
+	var failed error
+	for _, a := range all {
+		running := there[a.name].State == "running"
+		if a.stopped || a.paused {
+			if a.stopped && !a.paused && a.ran { // a release starts it
+				failed = errors.Join(failed, ran(a.name, false))
+			}
+			if !running {
+				continue
+			}
+			if a.paused && !a.stopped && !a.ran { // before it is stopped, or it would be forgotten
+				if err := ran(a.name, true); err != nil {
+					failed = errors.Join(failed, err)
+					continue
+				}
+			}
+			p.log.Info("stopping an app that the operator has stopped, or whose author is paused", "app", a.name)
+			failed = errors.Join(failed, pl.stop(ctx, a.name))
+			continue
+		}
+		if !running {
+			p.log.Info("starting an app whose author isn't paused any more", "app", a.name)
+			err := pl.start(ctx, a.name)
+			if refused := (*workerError)(nil); errors.As(err, &refused) {
+				// Once is enough: the author sees that it doesn't run.
+				p.log.Warn("an app didn't start after its author's pause", "app", a.name, "err", err)
+			} else if err != nil {
+				failed = errors.Join(failed, err)
+				continue
+			}
+		}
+		failed = errors.Join(failed, ran(a.name, false))
+	}
+	return failed
 }
 
 func (p *Publisher) MetricsHandler() http.Handler {

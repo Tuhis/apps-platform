@@ -38,6 +38,7 @@ func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 	}
 	handle("GET /users", p.adminUsers)
 	handle("POST /role/{user}/{role}", p.adminRole)
+	handle("POST /resume/{user}", p.adminResume)
 	p.sharingRoutes(handle)
 	handle("POST /operator/{user}/{on}", p.adminOperator)
 	p.inviteRoutes(handle)
@@ -66,7 +67,8 @@ func (p *Publisher) roleLock(ctx context.Context) (unlock func(), err error) {
 
 // setRole returns the role from before and the apps whose links it ended, also
 // with an error. The audit log comes first: an attempt too many in it does no
-// harm. name is for the notification.
+// harm. name is for the notification. Of someone who is paused it changes what
+// they get back.
 func (p *Publisher) setRole(ctx context.Context, by User, user, name string, role access.Role) (before access.Role, ended []string, err error) {
 	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
 		return "", nil, refuse("the role must be viewer, creator or none")
@@ -79,14 +81,21 @@ func (p *Publisher) setRole(ctx context.Context, by User, user, name string, rol
 		return "", nil, err
 	}
 	defer unlock()
-	roles, err := p.access.Roles(ctx)
+	now, err := p.standing(ctx)
 	if err != nil {
 		return "", nil, err
 	}
-	before = cmp.Or(roles[user], access.None)
+	paused, err := pauseOf(ctx, p.db, user)
+	if err != nil {
+		return "", nil, err
+	}
+	before = cmp.Or(now.Roles[user], access.None)
 	message := news(by, "made %s a %s, was %s", called(name, user), role, before)
 	if role == access.None {
 		message = news(by, "took the role from %s, was %s", called(name, user), before)
+	}
+	if paused != nil && message != "" {
+		message += ". They are paused, so it counts after that"
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		if role == access.None {
@@ -94,9 +103,15 @@ func (p *Publisher) setRole(ctx context.Context, by User, user, name string, rol
 				return err
 			}
 		}
+		if _, err := tx.ExecContext(ctx, `UPDATE pauses SET role = $1 WHERE user_id = $2`, role, user); err != nil {
+			return err
+		}
 		return p.audit(ctx, tx, by, "", roleChanged, user+" "+string(role), message)
 	}); err != nil {
 		return before, nil, err
+	}
+	if paused != nil {
+		return before, ended, nil
 	}
 	if err := p.access.SetRole(ctx, user, role); err != nil {
 		return before, ended, &halfDone{fmt.Sprintf("%s may not have become %s", user, role), ". Run the command again", err}
@@ -124,10 +139,23 @@ func (p *Publisher) setOperator(ctx context.Context, by User, user, name string,
 	if !on {
 		detail, message = user+" off", fmt.Sprintf("%s took the operator's rights from %s", actor, called(name, user))
 	}
+	paused, err := pauseOf(ctx, p.db, user)
+	if err != nil {
+		return err
+	}
+	if paused != nil {
+		message += ". They are paused, so it counts after that"
+	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `UPDATE pauses SET operator = $1 WHERE user_id = $2`, on, user); err != nil {
+			return err
+		}
 		return p.audit(ctx, tx, by, "", operatorChanged, detail, message)
 	}); err != nil {
 		return err
+	}
+	if paused != nil { // it is what they get back
+		return nil
 	}
 	if err := p.access.SetOperator(ctx, user, on); err != nil {
 		return &halfDone{"whether " + user + " is an operator may not have changed", ". Try again", err}
@@ -140,7 +168,7 @@ func (p *Publisher) adminOperator(ctx context.Context, rw http.ResponseWriter, r
 	if !on && r.PathValue("on") != "off" {
 		return errors.New("say on or off")
 	}
-	now, err := p.access.Standing(ctx)
+	now, err := p.standing(ctx)
 	if err != nil {
 		return err
 	}
@@ -218,7 +246,7 @@ func (p *Publisher) adminRole(ctx context.Context, rw http.ResponseWriter, r *ht
 	if !slices.Contains([]access.Role{access.None, access.Viewer, access.Creator}, role) {
 		return errors.New("the role must be viewer, creator or none")
 	}
-	now, err := p.access.Standing(ctx)
+	now, err := p.standing(ctx)
 	if err != nil {
 		return err
 	}
@@ -284,7 +312,7 @@ func (p *Publisher) runningApps(ctx context.Context, user string) ([]string, err
 	if err != nil {
 		return nil, err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT name, computer IS NOT NULL AND live > 0 AND NOT stopped FROM apps WHERE owner = $1 AND deleted IS NULL ORDER BY name`, user)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, computer IS NOT NULL AND live > 0 AND NOT `+isStopped+` FROM apps WHERE owner = $1 AND deleted IS NULL ORDER BY name`, user)
 	if err != nil {
 		return nil, err
 	}
@@ -340,9 +368,13 @@ func (p *Publisher) adminUsers(ctx context.Context, rw http.ResponseWriter, _ *h
 	if err != nil {
 		return err
 	}
-	now, askErr := p.access.Standing(ctx)
+	now, askErr := p.standing(ctx)
 	if askErr != nil {
 		now = &access.Standing{}
+	}
+	paused, err := pauses(ctx, p.db)
+	if err != nil {
+		return err
 	}
 	w := tabwriter.NewWriter(rw, 0, 0, 2, ' ', 0)
 	fmt.Fprintln(w, "NAME\tID\tROLE\tFIRST VISIT\tAPPS\tOPERATOR")
@@ -356,6 +388,9 @@ func (p *Publisher) adminUsers(ctx context.Context, rw http.ResponseWriter, _ *h
 		}
 		if askErr != nil {
 			role, operates = "unknown", "unknown"
+		}
+		if paused[id] != nil {
+			role += " (paused)"
 		}
 		fmt.Fprintf(w, "%s\t%.70s\t%s\t%s\t%d\t%s\n", name, id, role, visit, apps, operates)
 	}

@@ -74,6 +74,7 @@ type OperatorWho struct {
 	Role      string // "Creator", "Viewer" or "No role"
 	Operator  bool
 	First     Time // zero for never
+	Paused    Time // since when, or zero
 	Apps      string
 	Invites   int    // how many people they may still invite
 	InvitedBy string // the name of whose link made them a creator, or empty

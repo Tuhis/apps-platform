@@ -572,6 +572,11 @@ func (p *Publisher) lastChanges(ctx context.Context, event string) (map[string]s
 func (p *Publisher) comparePeople(ctx context.Context, now *access.Standing) (roles []roleDifference, operators []operatorDifference, err error) {
 	differ := func() error {
 		roles, operators = nil, nil
+		paused, err := pauses(ctx, p.db)
+		if err != nil {
+			return err
+		}
+		now := withPauses(now, paused) // what they get back must be right too
 		last, err := p.lastChanges(ctx, roleChanged)
 		if err != nil {
 			return err
@@ -642,12 +647,18 @@ func (p *Publisher) adminAccess(ctx context.Context, rw http.ResponseWriter, r *
 		return err
 	}
 	roles, rolesErr := p.access.Roles(ctx)
+	paused, err := pauses(ctx, p.db)
+	if err != nil {
+		return err
+	}
 	note := func(g access.Grant, user string) string {
 		var notes []string
 		if haveErr == nil && !have.Grants[g] {
 			notes = append(notes, "not in force")
 		}
-		if user != "" && rolesErr == nil && roles[user] == "" {
+		if paused[user] != nil {
+			notes = append(notes, "paused, so they can't open it")
+		} else if user != "" && rolesErr == nil && roles[user] == "" {
 			notes = append(notes, "no role, so they can't open it")
 		}
 		if notes == nil {
@@ -708,7 +719,7 @@ func (p *Publisher) adminShare(ctx context.Context, rw http.ResponseWriter, r *h
 		if who == "" {
 			return refuse("say who: a username or an ID")
 		}
-		now, err := p.access.Standing(ctx)
+		now, err := p.standing(ctx)
 		if err != nil {
 			return err
 		}
@@ -824,7 +835,7 @@ func (p *Publisher) adminSettle(ctx context.Context, rw http.ResponseWriter, r *
 	}
 	user := ""
 	if who != "" && who != "everyone" {
-		now, err := p.access.Standing(ctx)
+		now, err := p.standing(ctx)
 		if err != nil {
 			return err
 		}

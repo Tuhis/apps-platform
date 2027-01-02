@@ -458,11 +458,22 @@ whom it was. If it fits several, nobody is, and it gets their names to ask with
 
 Without more settings that is who has a role and has been here. With `PEOPLE_FROM_LOGIN=on` the
 leading publisher asks the login, through [the registrar](#the-registrar), every five minutes about
-everyone who has a role, and keeps a copy of their names and email addresses
+everyone who has a role or an app here or is paused, and keeps a copy of their names and email addresses
 ([`docs/21`](docs/21-people-from-the-login.md)). Then people are also found before their first visit, and
 by their address. If nobody fits, it asks once more, at most once a minute. Nobody is shown an address. Any
 counts, also one that the login hasn't checked, unless `CHECKED_EMAILS_ONLY=on`. One metric needs an
 alert: `apps_publisher_login_answer_age_seconds`, if it goes above half an hour.
+
+### People who are disabled in the login
+
+With `PEOPLE_FROM_LOGIN=on`, whoever is disabled in the login is **paused** here within ten minutes: they
+can use nothing, also not as an operator, and their apps are shut down. Nothing is lost. Roles, places on guest lists,
+limits, invites and links are kept, and when the account is enabled again, all of it works as
+before and the apps that ran start again. An operator can change any of it meanwhile, which counts after the
+pause. The console and `admin users` show who is paused. Someone who has apps but no role is paused too.
+
+If the setting is switched off, those who are paused stay so: `admin resume <username or ID>` ends
+it. With the setting, only the login does.
 
 ### Invite links
 

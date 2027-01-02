@@ -42,7 +42,7 @@ func TestRebuildAll(t *testing.T) {
 	e.worker.apps["broken"] = &fakeApp{last: 1, states: map[int]string{1: "failed"}, files: map[int]map[string]string{}}
 	e.worker.refuse = 507
 	want := `broken: version 2 failed: no thanks
-paused: skipped, as you stopped it. After a release, run this again
+paused: skipped, as it is stopped, by you or while its author is paused. Run this again when it isn't
 todo: live again, as version 3
 todo: its author must set these secrets again: KEY
 done`
@@ -53,7 +53,7 @@ done`
 		t.Fatal(got)
 	}
 	want = `broken: live again, as version 3
-paused: skipped, as you stopped it. After a release, run this again
+paused: skipped, as it is stopped, by you or while its author is paused. Run this again when it isn't
 todo: still there
 todo: its author must set these secrets again: KEY
 done`
@@ -134,7 +134,7 @@ func TestARebuildIsStored(t *testing.T) {
 broken: Version 2 didn’t work
 busy: Failed before it got a version
 gone: Live again, as version 2, 2 lost
-paused: Skipped, as an operator stopped it
+paused: Skipped, as it is stopped
 stays: Still there, 1 lost`
 	if got := e.rebuilt(e.p); got != want {
 		t.Fatal(got)

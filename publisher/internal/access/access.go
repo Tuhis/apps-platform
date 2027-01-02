@@ -246,6 +246,24 @@ func (c *Client) SetOperator(ctx context.Context, user string, on bool) error {
 	return c.write(ctx, nil, t, false)
 }
 
+// SetStanding makes someone have this role and be an operator or not, in one
+// write. It can be repeated.
+func (c *Client) SetStanding(ctx context.Context, user string, r Role, on bool) error {
+	if !UserID.MatchString(user) {
+		return errors.New("not a user's ID")
+	}
+	var writes, deletes []tuple
+	for relation, has := range map[string]bool{string(Viewer): r == Viewer, string(Creator): r == Creator, operator: on} {
+		t := tuple{"user:" + user, relation, platform}
+		if has {
+			writes = append(writes, t)
+		} else {
+			deletes = append(deletes, t)
+		}
+	}
+	return c.write(ctx, writes, deletes, false)
+}
+
 // write makes all changes or none. What is so already doesn't matter, unless
 // exact is set: then it is an error, ErrChanged, and the write isn't repeated.
 func (c *Client) write(ctx context.Context, writes, deletes []tuple, exact bool) error {

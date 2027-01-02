@@ -218,10 +218,9 @@ func (p *Publisher) TendHomes(ctx context.Context) {
 	}
 }
 
-// placed are the apps that the record has on a computer, and whether the
-// operator stopped them.
+// placed are the apps that the record has on a computer.
 func (p *Publisher) placed(ctx context.Context, id string) (map[string]bool, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, stopped FROM apps WHERE computer = $1 AND deleted IS NULL`, id)
+	rows, err := p.db.QueryContext(ctx, `SELECT name FROM apps WHERE computer = $1 AND deleted IS NULL`, id)
 	if err != nil {
 		return nil, err
 	}
@@ -229,16 +228,15 @@ func (p *Publisher) placed(ctx context.Context, id string) (map[string]bool, err
 	all := map[string]bool{}
 	for rows.Next() {
 		var app string
-		var stopped bool
-		if err := rows.Scan(&app, &stopped); err != nil {
+		if err := rows.Scan(&app); err != nil {
 			return nil, err
 		}
-		all[app] = stopped
+		all[app] = true
 	}
 	return all, rows.Err()
 }
 
-// tendHome brings a computer what it missed: deletions, what the operator
+// tendHome brings a computer what it missed: deletions, what is
 // stopped, and secrets. It also writes down what its apps use. It returns the
 // peaks for the next time.
 func (p *Publisher) tendHome(ctx context.Context, c *computer, peaks map[string]int64) (map[string]int64, error) {
@@ -258,12 +256,7 @@ func (p *Publisher) tendHome(ctx context.Context, c *computer, peaks map[string]
 	if err != nil {
 		return peaks, errors.Join(failed, err)
 	}
-	for app, stopped := range apps {
-		if stopped && w.apps[app].State == "running" {
-			p.log.Info("stopping an app that the operator has stopped", "app", app)
-			failed = errors.Join(failed, pl.stop(ctx, app))
-		}
-	}
+	failed = errors.Join(failed, p.stopAndStart(ctx, pl, w.apps))
 	saved, err := p.savedSecrets(ctx, slices.AppendSeq([]string{}, maps.Keys(apps))...)
 	if err != nil {
 		return peaks, errors.Join(failed, err)
