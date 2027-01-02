@@ -36,6 +36,7 @@ change on the private side".
 | R17 | [Faster builds](#r17--faster-builds) | ✅ done 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md) |
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
+| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 designed 2027-01-02: [`docs/20-home-apps.md`](docs/20-home-apps.md). Its questions are answered, and nothing is built |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -44,13 +45,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R20 — Title
+## R21 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/20-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/21-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -486,3 +487,29 @@ whoever joins has none to hand out.
 **Acceptance**: [GI1](docs/19-creators-invites.md#chunks).
 
 **Status**: 🔧 `GI1` is built and its tests pass, 2026-12-31. Left: the check in production.
+
+## R20 — Apps on your own computer
+
+**Goal**: a creator connects a Raspberry Pi, a home server or a Linux desktop, and agents publish
+apps to it as they do here, with the same login and sharing. Each person has a default place for new
+apps, so that nobody is asked each time.
+
+**Why**: creators want to run their apps on hardware of their own. It isn't about room: the VM has
+enough.
+
+**Design**: [`docs/20-home-apps.md`](docs/20-home-apps.md). A small program on the computer connects
+to a relay of ours, takes the publisher's orders, and runs apps in the Docker that is there. A
+firewall rule keeps apps and builds out of the home network unless the computer's owner opens it
+there, and builds are rootless. GitHub builds and signs the program's releases, and it updates itself.
+
+- **M1, the owner's own computer**: the publisher knows several places (`HC1`), the relay (`HC2`),
+  the program (`HC3`), the default and the console (`HC4`).
+- **M2, a friend's computer**: signed releases and updates (`HC5`), small computers (`HC6`).
+
+**Order**: Needs R12 and R17, which are done. The private side needs an address for the relay, and a
+proxy that sends visits to it.
+
+**Acceptance**: [HC1 to HC6](docs/20-home-apps.md#chunks).
+
+**Status**: 🔧 designed 2027-01-02, not built. The rootless builder was tried on Debian and Ubuntu
+and works. The owner answered OD1 to OD9 the same day. Next: `HC1`.
