@@ -136,6 +136,15 @@ func (s *Server) setUp() (map[string]string, error) {
 	id, _ := account["id"].(string)
 	call("POST", "/users/"+id+"/role-mappings/clients/"+client["realm-management"], []any{role}, nil, 204)
 	call("POST", "/clients/"+client[PeopleClient]+"/scope-mappings/clients/"+client["realm-management"], []any{role}, nil, 204)
+	if failed == nil {
+		failed = vouching(func(method, path string, in, out any, want ...int) error {
+			failed = nil
+			call(method, path, in, out, want...)
+			err := failed
+			failed = nil
+			return err
+		})
+	}
 	// The first account after a start is slow, which isn't what the tests are about.
 	call("POST", "/users", NewUser(Name(), "test-first-password"), nil, 201)
 	return groups, failed
@@ -255,6 +264,7 @@ type Browser struct {
 	t    testing.TB
 	http *http.Client
 	page string // the last one
+	back string // where the login sends it in the end
 	// Back is set when the login sent the browser back to the app.
 	Back bool
 	Code string // which came along
@@ -293,21 +303,28 @@ func (s *Server) open(t testing.TB, client, back string, q url.Values) *Browser 
 	}
 	b := &Browser{t: t}
 	b.http = &http.Client{Jar: jar{cookies}, Timeout: 30 * time.Second, CheckRedirect: func(r *http.Request, _ []*http.Request) error {
-		if strings.HasPrefix(r.URL.String(), back) {
+		if strings.HasPrefix(r.URL.String(), b.back) {
 			b.Code = r.URL.Query().Get("code")
 			b.Back = b.Code != "" && r.URL.Query().Get("state") == "test-state"
 			return http.ErrUseLastResponse
 		}
 		return nil
 	}}
+	b.to(s, client, back, q)
+	return b
+}
+
+// to starts on the way to a client, as whoever this browser is signed in as.
+func (b *Browser) to(s *Server, client, back string, q url.Values) {
+	b.t.Helper()
 	if q == nil {
 		q = url.Values{}
 	}
+	b.back, b.Back, b.Code = back, false, ""
 	for name, v := range map[string]string{"client_id": client, "response_type": "code", "scope": "openid", "redirect_uri": back, "state": "test-state"} {
 		q.Set(name, v)
 	}
 	b.read(b.http.Get(s.URL + "/realms/" + Realm + "/protocol/openid-connect/auth?" + q.Encode()))
-	return b
 }
 
 func (b *Browser) read(resp *http.Response, err error) {

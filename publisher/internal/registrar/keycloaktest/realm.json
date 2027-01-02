@@ -33,6 +33,18 @@
       "optionalClientScopes": []
     },
     {
+      "clientId": "join",
+      "enabled": true,
+      "publicClient": true,
+      "standardFlowEnabled": true,
+      "directAccessGrantsEnabled": false,
+      "fullScopeAllowed": false,
+      "redirectUris": ["http://localhost:8199/joining/new"],
+      "attributes": {"pkce.code.challenge.method": "S256"},
+      "defaultClientScopes": [],
+      "optionalClientScopes": []
+    },
+    {
       "clientId": "account-keys",
       "enabled": true,
       "publicClient": true,
