@@ -110,6 +110,7 @@ type Publisher struct {
 	accessWait  time.Duration // for another copy of the same app's access
 
 	askLoginEvery time.Duration
+	checking      sync.Mutex // see check
 
 	// What the leader last found.
 	accessWaiting atomic.Int64
@@ -385,6 +386,7 @@ const crashed = "stopped after crashing too often"
 // The other states that aren't in the worker's words.
 const (
 	stoppedByOperator = "stopped by the operator"
+	authorPaused      = "stopped while its author is paused"
 	neverDeployed     = "never deployed"
 	neverWorked       = "no version has worked yet"
 	notOnWorker       = "not on the app server"
@@ -405,6 +407,7 @@ type Status struct {
 	SecretsError string // why it can't open them: untrusted
 	sealed       bool   // the database has them, so Secrets is known also if Away
 	unconfirmed  bool   // something was adopted, and the worker may have other values yet
+	paused       bool   // its author is
 	there        workerApp
 }
 
@@ -421,14 +424,14 @@ func (p *Publisher) Apps(ctx context.Context, u User) ([]Status, *Together, erro
 // statuses are the apps that a condition of ours picks. It also returns what
 // the worker has, whoever's it is, or why that isn't known.
 func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (all []Status, there map[string]workerApp, use *usage, workerErr, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, owner, stopped, live, last, `+newest+` FROM apps WHERE deleted IS NULL AND `+which+` ORDER BY name`, args...)
+	rows, err := p.db.QueryContext(ctx, `SELECT name, owner, stopped, `+ownerPaused+`, live, last, `+newest+` FROM apps WHERE deleted IS NULL AND `+which+` ORDER BY name`, args...)
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var s Status
-		if err := rows.Scan(&s.Name, &s.Owner, &s.Stopped, &s.Live, &s.Last, &s.Newest); err != nil {
+		if err := rows.Scan(&s.Name, &s.Owner, &s.Stopped, &s.paused, &s.Live, &s.Last, &s.Newest); err != nil {
 			return nil, nil, nil, nil, err
 		}
 		all = append(all, s)
@@ -468,6 +471,8 @@ func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (al
 		switch {
 		case s.Stopped:
 			s.State = stoppedByOperator
+		case s.paused:
+			s.State = authorPaused
 		case s.Newest == 0:
 			s.State = neverDeployed
 		case workerErr != nil:
@@ -641,7 +646,7 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string, alw
 			message = ""
 		}
 		for _, q := range []string{
-			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = false, stopped = false, memory_mb = NULL, milli_cpu = NULL, data_mb = NULL WHERE name = $1`,
+			`UPDATE apps SET deleted = unixepoch(), live = 0, announced = false, stopped = false, paused_ran = false, memory_mb = NULL, milli_cpu = NULL, data_mb = NULL WHERE name = $1`,
 			`DELETE FROM versions WHERE app = $1`,
 			`DELETE FROM uploads WHERE app = $1`,
 			`DELETE FROM downloads WHERE app = $1`,

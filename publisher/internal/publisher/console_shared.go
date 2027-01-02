@@ -39,7 +39,7 @@ func (p *Publisher) appsAndShared(ctx context.Context, u User) ([]Status, *Toget
 // sharedWith asks OpenFGA about the apps that the record says are shared with
 // this person. Only what both agree on is listed (D2).
 func (p *Publisher) sharedWith(ctx context.Context, u User, there map[string]workerApp, away bool) (*sharedApps, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT apps.name, users.name, stopped, live FROM apps JOIN users ON users.id = owner
+	rows, err := p.db.QueryContext(ctx, `SELECT apps.name, users.name, `+isStopped+`, live FROM apps JOIN users ON users.id = owner
 		WHERE deleted IS NULL AND owner <> $1 AND (everyone OR EXISTS (SELECT FROM guests WHERE app = apps.name AND user_id = $1)) ORDER BY apps.name`, u.ID)
 	if err != nil {
 		return nil, err

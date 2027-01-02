@@ -74,7 +74,7 @@ func (p *Publisher) operatorApps(rw http.ResponseWriter, r *http.Request, u User
 		s := &all[i]
 		owners[s.Owner] = true
 		switch s.State {
-		case stoppedByOperator, crashed, "stopped":
+		case stoppedByOperator, authorPaused, crashed, "stopped":
 			stopped++
 		case notOnWorker:
 			missing++
@@ -438,7 +438,7 @@ func (p *Publisher) operatorPerson(rw http.ResponseWriter, r *http.Request, u Us
 // differences are where the record and the app server disagree. One that is
 // being deployed does so for a moment, and is left out.
 func (p *Publisher) differences(ctx context.Context, there map[string]workerApp) (all []console.Also, lost int, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT name, live, stopped, EXISTS (SELECT 1 FROM versions WHERE app = name AND state NOT IN ('live', 'failed'))
+	rows, err := p.db.QueryContext(ctx, `SELECT name, live, `+isStopped+`, EXISTS (SELECT 1 FROM versions WHERE app = name AND state NOT IN ('live', 'failed'))
 		FROM apps WHERE deleted IS NULL ORDER BY name`)
 	if err != nil {
 		return nil, 0, err
@@ -460,7 +460,7 @@ func (p *Publisher) differences(ctx context.Context, there map[string]workerApp)
 		switch {
 		case busy:
 		case live != 0 && w.Current == 0 && stopped:
-			differs("The app server has lost it. A rebuild skips it until it is released.")
+			differs("The app server has lost it. A rebuild skips it while it is stopped.")
 		case live != 0 && w.Current == 0:
 			lost++
 			differs("The app server has lost it.")
@@ -566,8 +566,8 @@ func rebuildPage(s *rebuildState) *console.OperatorRebuild {
 				say("building", "Its turn now")
 			}
 		case "skipped":
-			say("unknown", "Skipped, as an operator stopped it")
-			row.Why = "After a release, start a rebuild again."
+			say("unknown", "Skipped, as it is stopped")
+			row.Why = "An operator stopped it, or its author is paused. Start a rebuild again when it isn’t."
 		case "there":
 			say("live", "Still there")
 		case "failed":

@@ -632,7 +632,7 @@ func TestWhatNothingAndARebuildDont(t *testing.T) {
 	e.worker.Lock()
 	delete(e.worker.apps, "todo")
 	e.worker.Unlock()
-	if text := e.see("/operator/repairs", "A rebuild skips it until it is released."); strings.Contains(text, "A rebuild brings back") {
+	if text := e.see("/operator/repairs", "A rebuild skips it while it is stopped."); strings.Contains(text, "A rebuild brings back") {
 		t.Error(text)
 	}
 	e.worker.Lock()

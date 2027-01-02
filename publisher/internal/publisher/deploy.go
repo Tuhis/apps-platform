@@ -245,9 +245,10 @@ func (p *Publisher) follow(ctx context.Context, app string, version int) {
 // turn says whether a version may go to the worker, and notes that it does. The
 // worker builds one after another, in the order that they come. So it has at
 // most one of each author, their oldest, and the others get theirs in between.
-// A version of an app that the operator has stopped never gets one.
+// A version of an app that the operator has stopped never gets one, nor one whose
+// author is paused.
 func (p *Publisher) turn(ctx context.Context, app string, version int) (bool, error) {
-	r, err := p.db.ExecContext(ctx, `UPDATE versions AS v SET sent = coalesce(sent, nextval('sendings')) FROM apps WHERE apps.name = v.app AND v.app = $1 AND v.version = $2 AND NOT apps.stopped
+	r, err := p.db.ExecContext(ctx, `UPDATE versions AS v SET sent = coalesce(sent, nextval('sendings')) FROM apps WHERE apps.name = v.app AND v.app = $1 AND v.version = $2 AND NOT `+isStopped+`
 		AND NOT EXISTS (SELECT 1 FROM versions AS o JOIN apps AS a ON a.name = o.app WHERE a.owner = apps.owner AND o.seq < v.seq AND o.state NOT IN ('live', 'failed'))`, app, version)
 	if err != nil {
 		return false, err
@@ -256,7 +257,7 @@ func (p *Publisher) turn(ctx context.Context, app string, version int) (bool, er
 		return n == 1, err
 	}
 	var stopped bool
-	if err := p.db.QueryRowContext(ctx, `SELECT stopped FROM apps WHERE name = $1`, app).Scan(&stopped); err != nil {
+	if err := p.db.QueryRowContext(ctx, `SELECT `+isStopped+` FROM apps WHERE name = $1`, app).Scan(&stopped); err != nil {
 		return false, err
 	}
 	if stopped {

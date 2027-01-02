@@ -33,19 +33,25 @@ func (p *Publisher) FollowLogin(ctx context.Context) {
 	if _, err := p.db.ExecContext(ctx, `UPDATE login_state SET since = $1 WHERE since = 0`, time.Now().Unix()); err != nil && ctx.Err() == nil {
 		p.log.Warn("asking the login about people", "err", err)
 	}
-	for {
-		wait := p.askLoginEvery
-		if err := p.askLogin(ctx); err != nil && ctx.Err() == nil {
-			p.log.Warn("asking the login about people", "err", err)
-			wait = min(wait, askLoginAgain)
+	for next := time.Time{}; ; {
+		if !time.Now().Before(next) {
+			wait := p.askLoginEvery
+			if err := p.askLogin(ctx); err != nil && ctx.Err() == nil {
+				p.log.Warn("asking the login about people", "err", err)
+				wait = min(wait, askLoginAgain)
+			}
+			next = time.Now().Add(wait)
 		}
-		if !pause(ctx, wait) {
+		if err := p.keepPauses(ctx); err != nil && ctx.Err() == nil {
+			p.log.Warn("pausing people as the login says", "err", err)
+		}
+		if !pause(ctx, min(p.accessEvery, p.askLoginEvery)) {
 			return
 		}
 	}
 }
 
-// askLogin asks about everyone with a role, and replaces the copy.
+// askLogin asks about everyone who has something here, and replaces the copy.
 func (p *Publisher) askLogin(ctx context.Context) error {
 	unlock, err := p.tryLock(ctx, "login")
 	if err != nil {
@@ -71,7 +77,8 @@ func (p *Publisher) askLoginLocked(ctx context.Context) error {
 	return p.copyPeople(ctx, all)
 }
 
-// answerAbout returns the login's answer about everyone, or an error.
+// answerAbout returns the login's answer about everyone with a role or an app,
+// and everyone who is paused, or an error.
 func (p *Publisher) answerAbout(ctx context.Context, now *access.Standing) (all []registrar.Person, err error) {
 	either := map[string]bool{}
 	for id := range now.Roles {
@@ -79,6 +86,23 @@ func (p *Publisher) answerAbout(ctx context.Context, now *access.Standing) (all 
 	}
 	for id := range now.Operators {
 		either[id] = true
+	}
+	rows, err := p.db.QueryContext(ctx, `SELECT user_id FROM pauses UNION SELECT owner FROM apps WHERE deleted IS NULL`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		if access.UserID.MatchString(id) { // or the registrar takes no order
+			either[id] = true
+		}
+	}
+	if err := errors.Join(rows.Err(), rows.Close()); err != nil {
+		return nil, err
 	}
 	for ids := range slices.Chunk(slices.Sorted(maps.Keys(either)), registrar.MostPeople) {
 		some, err := p.registrar.People(ctx, ids)
