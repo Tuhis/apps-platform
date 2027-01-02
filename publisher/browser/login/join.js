@@ -115,9 +115,8 @@ test('someone new opens an app, and adds a passkey', async ({ page, context }, i
   await expect(page).toHaveURL(appAddress);
 
   // Nobody is asked twice.
-  const answer = page.waitForResponse((r) => r.url().endsWith('/joining/passkey'));
-  await page.goto('/joining/passkey').catch(() => {}); // the app isn't there
-  expect((await answer).headers().location).toBe(appAddress.slice(0, -1));
+  const answer = await page.request.get('/joining/passkey', { maxRedirects: 0 }); // the app isn't there
+  expect(answer.headers().location).toBe(appAddress.slice(0, -1));
 
   // Both sign in.
   await signOut(page);
