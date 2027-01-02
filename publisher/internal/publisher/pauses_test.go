@@ -81,7 +81,8 @@ func TestWhoeverIsDisabledIsPausedAndComesBack(t *testing.T) {
 	link := e.link("todo")
 	e.give(anna, "3")
 	creators := e.invites(anna)
-	e.limits("", "anna", "memory=700")
+	e.worker.enforced = append(today, "owner_memory", "disk")
+	e.limits("", "anna", "memory=3000")
 	e.worker.apps["todo"].data = []byte("kept")
 	e.hears()
 	e.wantPaused()
@@ -158,7 +159,7 @@ func TestWhoeverIsDisabledIsPausedAndComesBack(t *testing.T) {
 		t.Error("her link for a friend:", status)
 	}
 	e.left(anna, 3)
-	if n := e.count(`SELECT memory_mb FROM users WHERE id = 'id-anna'`); n != 700 {
+	if n := e.count(`SELECT memory_mb FROM users WHERE id = 'id-anna'`); n != 3000 {
 		t.Error(n)
 	}
 	if found := e.compare(); found.count() != 0 {

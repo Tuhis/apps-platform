@@ -145,7 +145,7 @@ func TestAStoppedAppsVersionLosesItsTurn(t *testing.T) {
 		return e.must(anna, "get_deployment", args{"app": "stopped", "version": n})
 	}
 	e.waitFor("the end of it", func() bool { return !strings.Contains(version(1), "waits for its turn") })
-	wantText(t, version(1), "Version 1 of stopped failed", "the operator stopped the app")
+	wantText(t, version(1), "Version 1 of stopped failed", "the app was stopped")
 	// It holds up nothing else of the same author.
 	e.ask(anna, "third")
 	e.built("live")

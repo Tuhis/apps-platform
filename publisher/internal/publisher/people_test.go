@@ -251,6 +251,13 @@ func TestANameThatFitsNobodyAsksOnceMore(t *testing.T) {
 	e.aMinuteLater()
 	e.must(anna, "restrict_app", args{"app": "todo", "person": "Bobby"})
 	e.wantIn("todo", anna, juho)
+
+	// By a username that the publisher hears of only now.
+	e.must(anna, "share_app", args{"app": "todo", "person": "bob"})
+	f.has(as{bob.id, "robert"}, "", "", "")
+	e.aMinuteLater()
+	e.must(anna, "restrict_app", args{"app": "todo", "person": "robert"})
+	e.wantIn("todo", anna, juho)
 }
 
 func TestWithoutAnAnswerPeopleAreFoundAsBefore(t *testing.T) {
