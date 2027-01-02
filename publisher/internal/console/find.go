@@ -41,6 +41,14 @@ func words(find string) (all [][]rune) {
 	return all
 }
 
+// NameWords are the words of a name, as they are compared: without case and accents.
+func NameWords(name string) (all []string) {
+	for _, w := range words(name) {
+		all = append(all, string(w))
+	}
+	return all
+}
+
 // places are where word begins in letters.
 func places(letters, word []rune) (all []int) {
 	for i := 0; i+len(word) <= len(letters); i++ {

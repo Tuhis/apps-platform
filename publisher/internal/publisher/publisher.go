@@ -154,6 +154,7 @@ type userError struct {
 	people   string // the same for someone in the console, if text names an agent's tool
 	nameless string // the same without the names of secrets, if text has some: for the operator's pages (D20)
 	output   string // from the worker: untrusted
+	marked   string // for agents, after the text: what untrusted returned
 	limit    string // which limit it is, if it is one: see noted
 	status   int    // of HTTP, 400 if 0
 	title    string // of the console's page, if it isn't about a failure

@@ -337,7 +337,7 @@ The database has the record of who can open which app, and OpenFGA gets a copy o
 ([`docs/02-app-access.md`](docs/02-app-access.md)), which the access check asks. An app is open
 to everyone with a role, or invite-only: then only its author and the guests on its list get
 in. A new app is invite-only, with no guests. Its author changes that on the app's page in the
-console or through an agent, with `share_app` and `restrict_app`, and the operator with
+console or through an agent, with `share_app` and `restrict_app`, which also [find people by name](#finding-people), and the operator with
 `admin access`. Agents are told to share only what their person asks for, but nothing here
 enforces that. The leading publisher copies what waits every few seconds, and compares everything once a minute. It takes
 away what OpenFGA has too much, and never adds what could come from a restored backup: that
@@ -448,6 +448,13 @@ TEST_LOGIN_BROWSER=1 go test -run TestTheLoginInABrowser -v ./internal/publisher
 
 After Keycloak was started anew, restart `proxy` too: it keeps the keys. `E2E_PICTURES=<folder>`
 keeps a picture of each of the login's pages.
+
+### Finding people
+
+An agent can share an app with "Juho": `share_app` takes a username, or a first, last or full
+name. If it fits one person who can be added, they are added, and the agent is told
+whom it was. If it fits several, nobody is, and it gets their names to ask with
+([`docs/02`](docs/02-app-access.md#what-an-agent-can-do)).
 
 ### Invite links
 
