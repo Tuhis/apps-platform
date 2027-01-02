@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.6.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.5.0...publisher/v1.6.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** each app has a place where it runs, so far always the cloud (R20) ([#142](https://github.com/Tuhis/apps-platform/issues/142)) ([a9ca783](https://github.com/Tuhis/apps-platform/commit/a9ca7835758ad06e5d4b4d80782af2a156a787f8))
+* **publisher:** share an app from Apps or its page, in a click or two (R22) ([#140](https://github.com/Tuhis/apps-platform/issues/140)) ([6acfdaa](https://github.com/Tuhis/apps-platform/commit/6acfdaabaa8e8ca9f84a58a5c15a39457f157a8e))
+
 ## [1.5.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.4.0...publisher/v1.5.0) (2027-01-02)
 
 
