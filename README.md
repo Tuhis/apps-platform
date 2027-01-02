@@ -458,7 +458,7 @@ whom it was. If it fits several, nobody is, and it gets their names to ask with
 
 Without more settings that is who has a role and has been here. With `PEOPLE_FROM_LOGIN=on` the
 leading publisher asks the login, through [the registrar](#the-registrar), every five minutes about
-everyone who has a role, and keeps a copy of their names and email addresses
+everyone who has a role or an app here or is paused, and keeps a copy of their names and email addresses
 ([`docs/21`](docs/21-people-from-the-login.md)). Then people are also found before their first visit, and
 by their address. If nobody fits, it asks once more, at most once a minute. Nobody is shown an address. Any
 counts, also one that the login hasn't checked, unless `CHECKED_EMAILS_ONLY=on`. One metric needs an
