@@ -54,7 +54,7 @@ func (e *env) in(cfg access.Config, app string, who ...as) {
 	e.t.Helper()
 	other := (&accesstest.Server{Config: cfg}).Other(e.t)
 	c := access.New(other.Config, slog.New(slog.DiscardHandler))
-	for _, u := range []as{anna, bob, carl, dave, erin} {
+	for _, u := range []as{anna, bob, carl, dave, erin, juho} {
 		if _, ok, err := c.MayOpen(e.t.Context(), u.id, app); err != nil || ok != slices.Contains(who, u) {
 			e.t.Fatalf("%s gets into %s: %v %v", u.name, app, ok, err)
 		}
