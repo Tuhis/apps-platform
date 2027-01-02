@@ -139,11 +139,12 @@ func (p *Publisher) useCode(ctx context.Context, rw http.ResponseWriter, r *http
 			return err
 		}
 		var named, known bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM computers WHERE owner = $1 AND name = $2 AND cut_off IS NULL),
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM computers WHERE owner = $1 AND name = $2 AND cut_off IS NULL)
+				OR EXISTS (SELECT 1 FROM computer_codes WHERE owner = $1 AND name = $2 AND until > unixepoch()),
 			EXISTS (SELECT 1 FROM computers WHERE identity = $3) OR EXISTS (SELECT 1 FROM computer_codes WHERE identity = $3)`, owner, c.Name, identity).Scan(&named, &known); err != nil {
 			return err
 		} else if named {
-			return refuse("you already have a computer called %s. Choose another name", c.Name)
+			return refuse("you already have a computer called %s, or one that waits to be confirmed. Choose another name, or look in the console", c.Name)
 		} else if known {
 			return refuse("these keys were used before. Each connection needs new ones")
 		}

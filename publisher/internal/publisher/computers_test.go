@@ -415,3 +415,30 @@ func TestComputersByRole(t *testing.T) {
 		t.Error(n, "or the computer is gone")
 	}
 }
+
+func TestTwoNewComputersOfOneName(t *testing.T) {
+	r := withRelay(setup(t))
+	r.allow(anna, "2")
+	r.allow(bob, "1")
+	first, second := newMachine(t, "attic"), newMachine(t, "attic")
+	if err := r.join(first, r.code(anna)); err != nil {
+		t.Fatal(err)
+	}
+	code := r.code(anna)
+	if err := r.join(second, code); err == nil || !strings.Contains(err.Error(), "called attic") {
+		t.Error("the second could never be confirmed: ", err)
+	}
+	// Somebody else's may have the name, and the code still works.
+	if err := r.join(newMachine(t, "attic"), r.code(bob)); err != nil {
+		t.Error(err)
+	}
+	second.about.Name = "cellar"
+	if err := r.join(second, code); err != nil {
+		t.Fatal(err)
+	}
+	for _, m := range []*machine{first, second} {
+		if status, _, text := r.send(anna, computersPage+"/"+m.ID+"/confirm", nil, nil); status != 303 {
+			t.Error(status, text)
+		}
+	}
+}
