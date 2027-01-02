@@ -19,10 +19,16 @@
   "packageRules": [
     {
       "description": "What goes into the home worker's releases is a fix too (docs/20, D18).",
-      "matchFileNames": ["internal/homeworker/**"],
+      "matchFileNames": ["internal/homeworker/**", "cmd/home-worker/**", "plugin/templates/go/**"],
       "semanticCommitType": "fix",
       "semanticCommitScope": "home-worker",
       "additionalBranchPrefix": "home-worker-"
+    },
+    {
+      "description": "release.sh wants the Go template and the home worker's releases to have the same Go.",
+      "matchFileNames": ["cmd/home-worker/Dockerfile", "plugin/templates/go/Dockerfile"],
+      "matchPackageNames": ["golang"],
+      "groupName": "the home worker's Go"
     },
     {
       "description": "What goes into the publisher's image is a fix, so that release-please releases it: a chore would wait for the next release. On its own branch, so that the same update elsewhere can't decide the type.",

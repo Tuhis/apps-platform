@@ -38,6 +38,8 @@ type claims struct {
 	Problem  string         `json:"problem,omitempty"`   // why it runs no apps
 	Each     Limits         `json:"each"`                // of one app
 	MemoryMB int64          `json:"memory_mb,omitempty"` // for all of them together
+	Waiting  string         `json:"waiting,omitempty"`   // a newer version, as its owner turned updates off
+	Failed   string         `json:"failed,omitempty"`    // why the last update wasn't taken
 	Opened   map[string]int `json:"opened,omitempty"`    // by app: devices and ports that its owner lets it reach
 }
 

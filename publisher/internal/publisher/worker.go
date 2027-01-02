@@ -251,6 +251,7 @@ func (c *workerClient) state(ctx context.Context) (*workerState, error) {
 		Problem  string
 		Limits   Limits // of each app
 		MemoryMB int64  `json:"memory_mb"`
+		Update   struct{ Waiting, Problem string }
 	}
 	if err := c.do(ctx, 10*time.Second, http.MethodGet, "", nil, &a); err != nil {
 		return nil, err
@@ -282,7 +283,8 @@ func (c *workerClient) state(ctx context.Context) (*workerState, error) {
 	if c.home == nil {
 		return s, nil
 	}
-	s.said = claims{Version: tail(strings.ReplaceAll(clean(cut(a.Version, 40)), "\n", " "), 40), Open: a.Firewall != nil && !*a.Firewall,
+	short := func(s string) string { return tail(strings.ReplaceAll(clean(cut(s, 40)), "\n", " "), 40) }
+	s.said = claims{Version: short(a.Version), Open: a.Firewall != nil && !*a.Firewall, Waiting: short(a.Update.Waiting), Failed: tail(strings.TrimSpace(clean(a.Update.Problem)), 1000),
 		Problem: tail(strings.TrimSpace(clean(a.Problem)), 1000), Opened: map[string]int{}}
 	if a.Limits.possible() {
 		s.said.Each = a.Limits

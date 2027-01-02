@@ -19,7 +19,9 @@
 {{else}}<li><span>No apps</span></li>
 {{end}}{{if .Heard}}{{if not .Open}}<li><span>Firewall rule<small>On. Apps reach only the internet{{range .Apps}}{{if .Opened}}, except as above{{break}}{{end}}{{end}}</small></span></li>{{end}}
 {{with .Limits}}<li><span>Limits<small>{{.}}</small></span></li>{{end}}
-<li><span>Program<small>Version {{template "name" .Version}}</small></span></li>{{end}}</ul>
+<li><span>Program<small>Version {{template "name" .Version}}{{with .Waiting}}. Version {{template "name" .}} is waiting, as updates are turned off there{{end}}</small></span></li>{{end}}</ul>
+{{if .Waiting}}<p class="help">Until you run <code>sudo apps-home update</code> on it, your apps there are built with older tools, and flaws that were mended since stay.</p>{{end}}
+{{if .Failed.Text}}<p class="notice wait">The last update of the program wasn’t taken, so the version before runs.</p>{{template "words" .Failed}}{{end}}
 <p class="help"><a class="link" href="/computers/{{.ID}}/cut-off" aria-label="Cut off {{.Name}}">Cut off</a></p></section>{{end}}
 {{if .Room}}<form class="section" method="post" action="/computers/code"><button class="button{{if or .New .Computers}} quiet{{end}}">Connect a computer</button></form>
 <ul class="facts"><li>It needs Linux and Docker, and has to stay on. Nothing has to be opened in your router.</li></ul>{{end}}
@@ -28,11 +30,12 @@
 
 {{define "computer-code"}}{{template "top" .}}
 <div class="ask">
-<section class="say"><h1>Run this on the computer.</h1><p>The command works once, for 10 minutes. It isn’t shown again.</p></section>
-<section class="card">{{template "copy" .Command}}
-<p>When it has run, the computer shows up under your computers, and you confirm it there.</p>
+<section class="say"><h1>Run these on the computer.</h1><p>It needs Linux, as on a Raspberry Pi, and Docker.</p></section>
+<section class="card"><ol class="steps"><li>Install the platform’s program:{{template "copy" .Install}}</li>
+<li>Connect the computer. This works once, for 10 minutes, and isn’t shown again:{{template "copy" .Command}}</li>
+<li>Confirm it under your computers, where it shows up then.</li></ol>
 <a class="button" href="/computers">Your computers</a></section>
-<ul class="facts"><li class="mind">Don’t send the command to anyone. Whoever runs it offers you their computer as yours.</li></ul>
+<ul class="facts"><li class="mind">Don’t send the second command to anyone. Whoever runs it offers you their computer as yours.</li></ul>
 </div>
 {{template "bottom" .}}{{end}}
 
@@ -62,7 +65,7 @@
 <section class="say"><h1>Cut off {{template "name" .Name}}?</h1><p>{{if .Apps}}Nobody can visit the {{if eq .Apps 1}}app{{else}}{{.Apps}} apps{{end}} on it any more, and your agent can’t change {{if eq .Apps 1}}it{{else}}them{{end}}.{{else}}No app runs on it.{{end}} It can’t be undone.</p></section>
 <form class="card" method="post" action="/computers/{{.ID}}/cut-off"><button class="button delete">Cut it off</button></form>
 <p class="cancel"><a class="link" href="/computers">Keep it</a></p>
-<ul class="facts"><li>What is on the computer stays there. Its apps run on until you remove them on the computer.</li>
+<ul class="facts"><li>What is on the computer stays there. Its apps run on until you remove them there, with <code>sudo apps-home disconnect</code>. <code>sudo apps-home uninstall</code> then removes the program too.</li>
 {{if .Default}}<li>New apps run on it now. They will run in the cloud again.</li>{{end}}
 <li>You can connect it again, as a new computer without apps.</li></ul>
 </div>

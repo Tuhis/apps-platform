@@ -1,0 +1,34 @@
+# Sets the hashes in nixos/packages.nix that Renovate can't compute, if they are old: of
+# what publisher/go.sum and the home worker name. Those already say what it must be, so an
+# old hash is a warning here and not a failure. Only tests use it, never the VM.
+name: nix-hashes
+description: Hashes of what Renovate has updated
+inputs:
+  check:
+    description: The test that they are for
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: The hash of the publisher's modules
+      shell: bash
+      working-directory: nixos
+      run: |
+        nix build -L --no-link --no-update-lock-file .#publisher.goModules 2>&1 | tee /tmp/modules && exit
+        hash=$(sed -nE 's/^ *got: *(sha256-[A-Za-z0-9+/=]+)$/\1/p' /tmp/modules)
+        [ -n "$hash" ]
+        sed -i -E "s|^( *vendorHash = )\"sha256-.*\";|\1\"$hash\";|" packages.nix
+        nix build -L --no-link --no-update-lock-file .#publisher.goModules
+        echo "::warning file=nixos/packages.nix::The publisher's Go modules have changed. Set its vendorHash to $hash"
+    # BuildKit's image, whose digest Renovate updates in the home worker.
+    - name: The hash of the home worker's builder
+      if: startsWith(inputs.check, 'home-')
+      shell: bash
+      working-directory: nixos
+      run: |
+        nix build -L --no-link --no-update-lock-file .#homeBuilder 2>&1 | tee /tmp/image && exit
+        hash=$(sed -nE 's/^ *got: *(sha256-[A-Za-z0-9+/=]+)$/\1/p' /tmp/image)
+        [ -n "$hash" ]
+        sed -i -E "s|^( *hash = )\"sha256-.*\"; # of BuildKit's image|\1\"$hash\"; # of BuildKit's image|" packages.nix
+        nix build -L --no-link --no-update-lock-file .#homeBuilder
+        echo "::warning file=nixos/packages.nix::The home worker's builder has changed. Set its hash to $hash"

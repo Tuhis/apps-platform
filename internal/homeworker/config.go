@@ -24,6 +24,8 @@ type Config struct {
 
 	Firewall bool // false: apps reach all that the computer does. Builds never do
 	Allow    []Allow
+
+	Updates bool // false: a newer version of this program is only told of
 }
 
 // Allow lets one app reach one port of one device.
@@ -42,6 +44,9 @@ processors = 0       # the same. 0: all but one
 disk_gb = 0          # apps, their data and the builds' cache. 0: a quarter of the disk
 app_memory_mb = 512  # for one app
 app_data_mb = 1024   # for the data of one app
+
+[updates]
+enabled = true       # false: install them yourself, with: apps-home update
 
 [firewall]
 enabled = true       # false: apps reach all that this computer does, such as your home network
@@ -81,7 +86,7 @@ func ReadConfig(path string) (*Config, error) {
 // number, a yes or no, or a text in double quotes. Anything else is a mistake, as
 // is a name that it doesn't know: a line that does nothing could look as if it did.
 func ParseConfig(text string) (*Config, error) {
-	c := &Config{AppMemoryMB: 512, AppDataMB: 1024, Firewall: true}
+	c := &Config{AppMemoryMB: 512, AppDataMB: 1024, Firewall: true, Updates: true}
 	var diskGB int64
 	table, seen := "", map[string]bool{}
 	type missing struct{ app, to bool }
@@ -99,7 +104,7 @@ func ParseConfig(text string) (*Config, error) {
 			c.Allow, allow = append(c.Allow, Allow{}), append(allow, missing{true, true})
 			seen[table+"app"], seen[table+"to"] = false, false
 			continue
-		case line == "[limits]" || line == "[firewall]":
+		case line == "[limits]" || line == "[firewall]" || line == "[updates]":
 			if seen[line] {
 				return nil, wrong("%s is there twice", line)
 			}
@@ -144,11 +149,15 @@ func ParseConfig(text string) (*Config, error) {
 				err = wrong("processors must be a number, such as 2 or 1.5")
 			}
 			c.Processors = n
-		case "[firewall]enabled":
+		case "[firewall]enabled", "[updates]enabled":
 			if value != "true" && value != "false" {
 				err = wrong("enabled must be true or false")
 			}
-			c.Firewall = value == "true"
+			if table == "[updates]" {
+				c.Updates = value == "true"
+			} else {
+				c.Firewall = value == "true"
+			}
 		case "[[firewall.allow]]app", "[[firewall.allow]]to":
 			s, bad := strconv.Unquote(value)
 			if bad != nil || value[0] != '"' {

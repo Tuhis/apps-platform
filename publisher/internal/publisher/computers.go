@@ -330,6 +330,10 @@ func (p *Publisher) KeepRelay(ctx context.Context) {
 
 // The console.
 
+// installHome puts the newest release of the home worker on a computer. What it runs is
+// cmd/home-worker/install.sh in this repo.
+const installHome = "curl -fsSL https://raw.githubusercontent.com/Tuhis/apps-platform/main/cmd/home-worker/install.sh | sudo sh"
+
 func (p *Publisher) computerPages(handle func(pattern string, f func(rw http.ResponseWriter, r *http.Request, u User) error)) {
 	handle("GET "+computersPage, p.showComputers)
 	handle("POST "+computersPage+"/code", func(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -342,7 +346,7 @@ func (p *Publisher) computerPages(handle func(pattern string, f func(rw http.Res
 			return err
 		}
 		// Shown this once, and nowhere kept.
-		p.show(rw, http.StatusOK, &console.ComputerCode{Frame: f, Command: "sudo apps-home connect " + p.cfg.PublicURL + " " + code})
+		p.show(rw, http.StatusOK, &console.ComputerCode{Frame: f, Install: installHome, Command: "sudo apps-home connect " + p.cfg.PublicURL + " " + code})
 		return nil
 	})
 	ask := func(page func(f console.Frame, r *http.Request, u User, id string) (console.Page, error), title string) func(rw http.ResponseWriter, r *http.Request, u User) error {
@@ -480,9 +484,12 @@ func (p *Publisher) showComputers(rw http.ResponseWriter, r *http.Request, u Use
 // shown is a computer as its owner sees it.
 func (h *homeState) shown(apps []string) console.Computer {
 	c := h.home
-	shown := console.Computer{ID: c.id, Name: c.name, Here: h.err == nil, Seen: c.seen, Version: c.said.Version, Heard: c.said.Version != "", Open: c.said.Open}
+	shown := console.Computer{ID: c.id, Name: c.name, Here: h.err == nil, Seen: c.seen, Version: c.said.Version, Heard: c.said.Version != "", Open: c.said.Open, Waiting: c.said.Waiting}
 	if c.said.Problem != "" {
 		shown.Problem = console.Words{From: "The computer says", Text: c.said.Problem}
+	}
+	if c.said.Failed != "" {
+		shown.Failed = console.Words{From: "The computer says", Text: c.said.Failed}
 	}
 	if each := c.said.Each; each.MemoryMB > 0 && each.MilliCPU > 0 && each.DataMB > 0 {
 		shown.Limits = fmt.Sprintf("%d MB of memory, %s and %d MB of data for each app", each.MemoryMB, cores(each.MilliCPU), each.DataMB)

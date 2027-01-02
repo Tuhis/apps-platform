@@ -31,8 +31,10 @@ type Computer struct {
 	Heard    bool      // the rest is known
 	Version  string    // of the platform's program there
 	Limits   string
-	Open     bool  // its firewall rule is off for apps
-	Problem  Words // why it runs none
+	Open     bool   // its firewall rule is off for apps
+	Problem  Words  // why it runs none
+	Waiting  string // a newer version of the program, as its owner turned updates off
+	Failed   Words  // why the last update wasn't taken
 	Apps     []ComputerApp
 }
 
@@ -48,9 +50,10 @@ type NewComputer struct {
 	System   string // what it says that it is, or empty
 }
 
-// ComputerCode has the command for a computer, once.
+// ComputerCode has the commands for a computer. That with the code is shown once.
 type ComputerCode struct {
 	Frame
+	Install string
 	Command string
 }
 

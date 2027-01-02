@@ -301,12 +301,16 @@ func TestWhatAComputerSaysOfItself(t *testing.T) {
 	look("there", "")
 	attic.Lock()
 	attic.about["firewall"] = false
+	attic.about["update"] = args{"waiting": "1.3.0\n" + strings.Repeat("x", 100), "problem": "1.2.9 was taken back: it can't build\x1b[31m"}
 	attic.Unlock()
 	e.tend("attic")
 	look("cam", all)
 	look("todo", all)
 	look("there", "")
-	wantText(t, computers(), "Open:true")
+	wantText(t, computers(), "Open:true", "Waiting:1.3.0 xx", "Text:1.2.9 was taken back: it can't build")
+	if text := computers(); strings.Contains(text, strings.Repeat("x", 50)) || strings.Contains(text, "\x1b") {
+		t.Errorf("as it came: %q", text)
+	}
 
 	// Away, it stands as it was, and since when.
 	e.exec(`UPDATE computers SET seen = seen - 7200`)

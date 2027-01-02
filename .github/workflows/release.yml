@@ -10,7 +10,8 @@
 #
 # To hold a release back, make its pull request a draft, and later merge it by hand.
 #
-# Only the publisher has releases. The VM and the plugin are read from main.
+# The home worker has releases of its own: release-home.yml. The VM and the plugin are
+# read from main.
 #
 # GitHub's own runners, never self-hosted ones: this repo is public.
 name: release

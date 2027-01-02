@@ -1,0 +1,22 @@
+# Installs a newer version of the home worker, if there is one (docs/20-home-apps.md,
+# "Signed releases"). The version that has shown that it works decides about the new one.
+[Unit]
+Description=Updates apps-home
+Documentation=https://github.com/Tuhis/apps-platform
+After=docker.service network-online.target apps-home.service
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/usr/local/lib/apps-home/proven/apps-home update --automatic
+# What it writes: programs, systemd's units and what it remembers.
+ProtectSystem=strict
+ReadWritePaths=/usr/local /etc/systemd/system -/var/lib/apps-home
+ProtectHome=yes
+PrivateTmp=yes
+ProtectKernelModules=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+Nice=10

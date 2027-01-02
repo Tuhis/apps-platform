@@ -238,6 +238,8 @@ func TestConnectingAComputer(t *testing.T) {
 		t.Error("the operator wasn't told")
 	}
 	wantText(t, r.admin("GET", "/computers"), "anna", "id-anna", attic.ID, "attic")
+	wantText(t, r.admin("POST", "/computers/anna/2"), "may connect 2, was 1.")
+	wantText(t, r.admin("POST", "/computers/anna/1"), "may connect 1, was 2.")
 
 	// One, and not two.
 	if status, text := r.browse(anna, "POST", computersPage+"/code", nil, nil); status != 400 || !strings.Contains(text, "An operator decides") {

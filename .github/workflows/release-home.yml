@@ -1,0 +1,163 @@
+# Releases the home worker (cmd/home-worker), which runs on creators' own computers and
+# updates itself there (docs/20-home-apps.md, "Signed releases").
+#
+# A push to main that changed it, with a title that says so (next-version.sh), makes a
+# release once its tests have passed: the programs and Go's image, for x86 and ARM, and a
+# list with their sums that GitHub signs for this workflow. Installed programs accept
+# nothing else: not from another file than this one, nor from a branch or a tag. So its
+# NAME CAN'T CHANGE, or no computer gets an update any more
+# (cmd/home-worker/verify/main.go).
+#
+# It has no other trigger, and none may be added that runs what isn't merged.
+#
+# GitHub's own runners, never self-hosted ones: this repo is public, and the signature
+# says that it was one of these.
+name: release-home
+
+on:
+  push:
+    branches: [main]
+    paths: [cmd/home-worker/**, internal/**, go.mod, plugin/templates/go/**, .github/workflows/release-home.yml]
+
+permissions:
+  contents: read
+
+# A later push waits, and then has the commits of this one that weren't released.
+concurrency:
+  group: release-home
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.next.outputs.version }}
+      previous: ${{ steps.next.outputs.previous }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # with the tags
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - id: next
+        run: cmd/home-worker/next-version.sh | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: version
+    if: needs.version.outputs.version != ''
+    uses: ./.github/workflows/home.yml
+
+  test-vm:
+    needs: version
+    if: needs.version.outputs.version != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [home-apps, home-network, home-updates]
+    env:
+      CHECK: ${{ matrix.check }}
+      GC_INITIAL_HEAP_SIZE: 4G
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/nix
+      - uses: ./.github/actions/nix-hashes
+        with:
+          check: ${{ matrix.check }}
+      - working-directory: nixos
+        run: nix build -L --no-link --no-update-lock-file ".#checks.x86_64-linux.$CHECK"
+
+  build:
+    needs: version
+    if: needs.version.outputs.version != ''
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, arch: amd64 }
+          - { runner: ubuntu-24.04-arm, arch: arm64 }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      PREVIOUS: ${{ needs.version.outputs.previous }}
+      ARCH: ${{ matrix.arch }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      # If nothing in Go's image changed, it is the same file again, and no computer has
+      # to download it. What was signed then is checked, as it is signed once more.
+      - name: The image of the release before
+        if: env.PREVIOUS != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --quiet "home-worker/v$PREVIOUS" HEAD -- cmd/home-worker/Dockerfile cmd/home-worker/release.sh plugin/templates/go || exit 0
+          mkdir before
+          gh release download "home-worker/v$PREVIOUS" --dir before --pattern 'release*.json' --pattern "go-$ARCH.tar"
+          gh attestation verify before/release.json --bundle before/release.sigstore.json --repo "$GITHUB_REPOSITORY" \
+            --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/release-home.yml" --source-ref refs/heads/main --deny-self-hosted-runners
+          jq -r --arg f "go-$ARCH.tar" '.files[$f].sha256 + "  before/" + $f' before/release.json | sha256sum -c
+          mkdir out && mv "before/go-$ARCH.tar" out/
+      - name: Build
+        run: cmd/home-worker/release.sh build "$VERSION" out
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.arch }}
+          path: out
+          compression-level: 0
+          retention-days: 3
+
+  # Apart from the others, as only this one may sign and publish. It builds nothing.
+  publish:
+    needs: [version, test, test-vm, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write # the release and its tag
+      id-token: write # GitHub's word for who signs
+      attestations: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: out
+          merge-multiple: true
+      - name: List
+        run: |
+          cmd/home-worker/release.sh list "$VERSION" out
+          cat out/release.json
+          jq -e '.files | keys == ["apps-home-amd64.tar.gz", "apps-home-arm64.tar.gz", "go-amd64.tar", "go-arm64.tar"]' out/release.json
+      - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        id: sign
+        with:
+          subject-path: out/release.json
+      # With the program that will do it on people's computers: one that refuses its own
+      # release would refuse all later ones too.
+      - name: Check the signature
+        env:
+          BUNDLE: ${{ steps.sign.outputs.bundle-path }}
+        run: |
+          cp "$BUNDLE" out/release.sigstore.json
+          mkdir "$RUNNER_TEMP/programs"
+          tar -xzf out/apps-home-amd64.tar.gz -C "$RUNNER_TEMP/programs"
+          "$RUNNER_TEMP/programs/apps-home-verify" out/release.json out/release.sigstore.json
+      # gh uploads all files before it publishes the release and so makes the tag, by
+      # which computers see it. The publisher's stays the one that GitHub shows as the latest.
+      - name: Publish
+        run: |
+          gh release create "home-worker/v$VERSION" --target "$GITHUB_SHA" --latest=false --title "home-worker $VERSION" --generate-notes=false \
+            --notes "Computers that run \`apps-home\` install this by themselves. See [docs/20](https://github.com/$GITHUB_REPOSITORY/blob/main/docs/20-home-apps.md#signed-releases)." out/*

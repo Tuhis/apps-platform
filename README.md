@@ -689,25 +689,26 @@ say `run_on` in `create_app`, and those of others don't hear of it.
 | `apps-home status`, `apps-home check` | Says how it is, or tries again what connecting tried |
 | `apps-home reload` | Takes the owner's file, or says what is wrong in it and changes nothing |
 | `apps-home cache clear` | Removes what builds keep for the next ones |
-| `apps-home prepared <tar>` | Takes an image that builds begin with, which `cmd/home-worker/prepare-go.sh` makes |
 | `apps-home disconnect` | Removes all apps, and the computer's keys. Apps' data stays for two weeks |
+| `apps-home update` | Installs the newest release, also if updates are turned off in the file |
+| `apps-home uninstall [--data]` | Removes all of it. Apps' data stays, unless `--data` is given |
 
-**Installing it by hand**, until there are releases: on a computer with the same kind of processor, with Docker and
-`nftables` installed,
+**Installing it**, on Linux with Docker and `nftables`, which the console shows too:
 
 ```sh
-CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o apps-home ./cmd/home-worker
-sudo install apps-home /usr/local/bin/
-sudo install -m 0644 cmd/home-worker/apps-home.service /etc/systemd/system/
-sudo systemctl daemon-reload && sudo systemctl enable --now apps-home
+curl -fsSL https://raw.githubusercontent.com/Tuhis/apps-platform/main/cmd/home-worker/install.sh | sudo sh
 ```
+
+It then updates itself from this repo's [releases](#releases), and takes a version back that doesn't work
+(`internal/homeworker/release`). `cmd/home-worker/verify`, a Go module of its own, checks that GitHub signed
+them for `release-home.yml`. To install what isn't released, build it with `release.sh` and see how `try.sh` offers it.
 
 On a Raspberry Pi the kernel doesn't limit memory until `cgroup_enable=memory` is in `/boot/firmware/cmdline.txt`.
 `apps-home connect` says so.
 
-Its tests are in three places: `go test ./internal/homeworker` with a fake Docker, `nixos/tests/home.nix` for what
-apps and builds can't reach, and `cmd/home-worker/try.sh` with the plugin's templates, which the `home`
-workflow runs on Ubuntu. That one is also for trying a new kind of computer by hand.
+Its tests are in three places: `go test ./internal/homeworker/...` with a fake Docker and a fake GitHub, `nixos/tests/home.nix` for what
+apps and builds can't reach and for updates, and `cmd/home-worker/try.sh`, which installs, updates and removes it and builds
+the plugin's templates. The `home` workflow runs that on Ubuntu. That one is also for trying a new kind of computer by hand.
 
 ### The registrar
 
@@ -771,6 +772,10 @@ merged: `fix:` is a patch, `feat:` a minor and `!` a major version. The `release
 merges it by itself once all its checks have passed, tags `publisher/vX.Y.Z`, tests that
 commit and pushes `ghcr.io/tuhis/apps-publisher:X.Y.Z`. The private repo then deploys it
 by itself. To hold a release back, make its pull request a draft, and later merge it by hand.
+
+The home worker has releases of its own, `home-worker/vX.Y.Z`, without a pull request: the `release-home` workflow makes one when
+something merged with `fix`, `feat` or `!` changed what is in it (`cmd/home-worker/next-version.sh`), and computers install it within
+hours. To take one back, merge a `fix` that reverts it: a computer never installs a lower version.
 
 The VM and the plugin have no releases, and are ahead of the publisher until then. So
 the worker must keep working with the publisher's last release, and the plugin's skill

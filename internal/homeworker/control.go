@@ -172,17 +172,9 @@ func (h *Member) Control(ctx context.Context) http.Handler {
 		return nil
 	})
 	handle("check", func(r context.Context, say func(string), _ map[string]string) error { return h.check(r, say) })
-	// The body is the image. The command line has read the file, which the home worker
-	// may be kept from seeing.
-	mux.HandleFunc("POST /prepared", func(rw http.ResponseWriter, r *http.Request) {
-		ref, err := h.w.Prepare(r.Body)
-		answer(rw, err)
-		if err == nil {
-			fmt.Fprintf(rw, "Builds begin with this one when a Dockerfile says FROM %s.\n", ref)
-		}
-	})
 	// It has nothing to wait for.
 	mux.HandleFunc("POST /status", func(rw http.ResponseWriter, r *http.Request) { h.status(rw) })
+	mux.HandleFunc("POST /about", func(rw http.ResponseWriter, r *http.Request) { json.NewEncoder(rw).Encode(h.about()) })
 	return mux
 }
 
@@ -272,6 +264,25 @@ func (h *Member) forgetKeys() error {
 	return errors.Join(os.RemoveAll(h.w.path("identity")), os.RemoveAll(h.w.path("keys")))
 }
 
+// About is what an update asks of the home worker that runs, and of the one after it. The
+// two are of different versions, so what is here must keep its meaning.
+type About struct {
+	Version   string `json:"version"`
+	Connected bool   `json:"connected"` // to the platform, for orders and visits
+	Busy      bool   `json:"busy"`      // it builds or starts an app
+}
+
+func (h *Member) about() *About {
+	a := &About{Version: h.w.set.Version, Busy: h.w.busy()}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	a.Connected = len(h.link) > 0
+	for _, err := range h.link {
+		a.Connected = a.Connected && err == nil
+	}
+	return a
+}
+
 func (h *Member) status(out io.Writer) {
 	w := h.w
 	j, err := h.joined()
@@ -310,6 +321,17 @@ func (h *Member) status(out io.Writer) {
 	}
 	fmt.Fprintf(out, "Version: %s\nFirewall: %s\nFor all apps together: %d MB of memory, %.3g processors, %s of disk\nCache of builds: %s of %s\n",
 		s.Version, firewall, memory>>20, processors, gigabytes(w.diskLimit()), gigabytes(cache), gigabytes(w.cacheLimit()))
+	updates := "by itself"
+	if !c.Updates {
+		updates = "turned off in " + w.set.File + ". `apps-home update` installs one"
+	}
+	if s.Update != nil && s.Update.Waiting != "" {
+		updates += ". " + s.Update.Waiting + " is waiting"
+	}
+	if s.Update != nil && s.Update.Problem != "" {
+		updates += ". The last one failed: " + s.Update.Problem
+	}
+	fmt.Fprintln(out, "Updates:", updates)
 	for _, a := range s.Apps {
 		open := ""
 		if a.Exceptions > 0 {
@@ -339,22 +361,19 @@ func (h *Member) Serve(ctx context.Context, socket string) error {
 	return nil
 }
 
-// Command sends one to the home worker that runs, and prints what it says. args are
-// what it takes: a map, or a file.
-func Command(ctx context.Context, socket, name string, args any, out io.Writer) error {
+// Command sends one to the home worker that runs, and prints what it says.
+func Command(ctx context.Context, socket, name string, args map[string]string, out io.Writer) error {
 	client := &http.Client{Transport: &http.Transport{DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 	}}}
-	body, ok := args.(*os.File)
-	var in io.Reader = body
-	if !ok {
-		b, err := json.Marshal(args)
-		if err != nil {
-			return err
-		}
-		in = bytes.NewReader(b)
+	if args == nil {
+		args = map[string]string{}
 	}
-	req, err := http.NewRequestWithContext(ctx, "POST", "http://home/"+name, in)
+	in, err := json.Marshal(args)
+	if err != nil {
+		return err
+	}
+	req, err := http.NewRequestWithContext(ctx, "POST", "http://home/"+name, bytes.NewReader(in))
 	if err != nil {
 		return err
 	}
