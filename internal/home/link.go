@@ -118,6 +118,9 @@ type Link struct {
 	Orders http.Handler // gets only what the publisher sent
 	Visits http.Handler // the host says for which app
 	Log    *slog.Logger
+	// State, if it is set, hears of each change: "orders" or "visits", and nil once
+	// that is connected.
+	State func(kind string, err error)
 }
 
 // errRefused is the relay's answer to a computer that it doesn't know: it isn't
@@ -164,6 +167,7 @@ func (l *Link) keep(ctx context.Context, kind string, to *streams) {
 			return
 		}
 		l.Log.Warn("not connected to the relay", "for", kind, "err", err)
+		l.state(kind, err)
 		switch {
 		case time.Since(began) > time.Minute:
 			wait = time.Second
@@ -178,6 +182,12 @@ func (l *Link) keep(ctx context.Context, kind string, to *streams) {
 		// Not all at the same moment, after the relay was away.
 		case <-time.After(wait/2 + mathrand.N(wait)):
 		}
+	}
+}
+
+func (l *Link) state(kind string, err error) {
+	if l.State != nil {
+		l.State(kind, err)
 	}
 }
 
@@ -212,6 +222,7 @@ func (l *Link) connect(ctx context.Context, kind string, h http.Handler) error {
 	defer conn.Close()
 	defer context.AfterFunc(ctx, func() { conn.Close() })()
 	l.Log.Info("connected to the relay", "for", kind)
+	l.state(kind, nil)
 
 	// From here on the relay asks and this computer answers, in HTTP/2.
 	s := l.server(h)

@@ -14,9 +14,14 @@ let
       root = ../.;
       fileset = lib.fileset.unions [
         ../go.mod
-        ../cmd
         # Not what runs on creators' computers, or a change there would restart this.
-        (lib.fileset.difference ../internal ../internal/home)
+        (lib.fileset.difference ../cmd ../cmd/home-worker)
+        (lib.fileset.difference ../internal (
+          lib.fileset.unions [
+            ../internal/home
+            ../internal/homeworker
+          ]
+        ))
       ];
     };
     inherit doCheck;
@@ -45,7 +50,56 @@ let
     env.CGO_ENABLED = 0;
   };
 
-  # For tests/secrets.nix only: what runs is the image that publisher/Dockerfile
+  # For tests/home.nix only: it runs on creators' own computers, which don't get it from
+  # here.
+  homeWorker = pkgs.buildGoModule {
+    pname = "apps-home";
+    version = "0";
+    src = lib.fileset.toSource {
+      root = ../.;
+      fileset = lib.fileset.unions [
+        ../go.mod
+        ../cmd/home-worker
+        (lib.fileset.fileFilter (f: !lib.hasSuffix "_test.go" f.name) ../internal)
+      ];
+    };
+    vendorHash = null; # the standard library only
+    subPackages = [ "cmd/home-worker" ];
+    env.CGO_ENABLED = 0; # one file without libraries: see internal/homeworker/probe.go
+    ldflags = [ "-X main.version=test" ];
+    doCheck = false; # CI runs all Go tests beside this
+    postInstall = ''
+      mv $out/bin/home-worker $out/bin/apps-home
+      install -D -m 0444 cmd/home-worker/apps-home.service $out/lib/systemd/system/apps-home.service
+      substituteInPlace $out/lib/systemd/system/apps-home.service --replace-fail /usr/local/bin $out/bin
+    '';
+  };
+
+  # What it builds with: BuildKit's image, as it is published. For tests/home.nix only.
+  homeBuilder =
+    let
+      found = builtins.match ".*const Builder = \"([^:\"]+):([^@\"]+)@(sha256:[0-9a-f]+)\".*" (
+        builtins.readFile ../internal/homeworker/builder.go
+      );
+    in
+    pkgs.dockerTools.pullImage {
+      imageName = lib.elemAt found 0;
+      finalImageTag = lib.elemAt found 1;
+      imageDigest = lib.elemAt found 2;
+      # Renovate can't compute it. CI says what it must be: see vm.yml.
+      hash = "sha256-j/OfWQtmbIrmrEMzp94mqEOiIe4O/y9EOtiQUbw6DFM="; # of BuildKit's image
+    };
+
+  # Stands for the publisher in tests/home.nix.
+  homeDriver = publisher.overrideAttrs (old: {
+    pname = "home-driver";
+    subPackages = [ "internal/relay/drive" ];
+    postPatch = ''
+      install -D -m 0644 ${./tests/testdata/home-driver.go} internal/relay/drive/main.go
+    '';
+  });
+
+  # For tests/secrets.nix and tests/home.nix only: what runs is the image that publisher/Dockerfile
   # makes. Its own tests need a database, and the publisher workflow runs them.
   publisher = pkgs.buildGoModule {
     pname = "apps-publisher";
@@ -56,9 +110,9 @@ let
         ../publisher/go.mod
         ../publisher/go.sum
         ../publisher/main.go
-        (lib.fileset.difference
-          (lib.fileset.fileFilter (f: !lib.hasSuffix "_test.go" f.name) ../publisher/internal)
-          ../publisher/internal/home # for its tests only: a link to ../internal/home
+        (lib.fileset.difference (lib.fileset.fileFilter (
+          f: !lib.hasSuffix "_test.go" f.name
+        ) ../publisher/internal) ../publisher/internal/home # for its tests only: a link to ../internal/home
         )
       ];
     };
@@ -284,6 +338,9 @@ in
 {
   inherit
     worker
+    homeWorker
+    homeDriver
+    homeBuilder
     publisher
     builderImage
     toolchain

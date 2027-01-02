@@ -84,7 +84,7 @@
 
       packages.${system} = {
         inherit diskImage;
-        inherit (import ./packages.nix { inherit pkgs; }) publisher; # for a test, not for the VM
+        inherit (import ./packages.nix { inherit pkgs; }) publisher homeBuilder; # for tests, not for the VM
         # As checks.system, without the Go tests. For CI, which runs those beside it.
         quickSystem =
           (apps.extendModules {
@@ -110,6 +110,7 @@
       // tests ./tests/secrets.nix
       // tests ./tests/worker.nix
       // tests ./tests/limits.nix
-      // tests ./tests/network-limits.nix;
+      // tests ./tests/network-limits.nix
+      // tests ./tests/home.nix;
     };
 }

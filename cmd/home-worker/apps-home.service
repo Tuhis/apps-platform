@@ -1,0 +1,29 @@
+# Runs a creator's apps on their own computer (docs/20-home-apps.md).
+[Unit]
+Description=Apps of your own on this computer
+Documentation=https://github.com/Tuhis/apps-platform
+# It waits for Docker by itself, and starts again what Docker lost.
+After=docker.service network-online.target
+Wants=network-online.target
+
+[Service]
+ExecStart=/usr/local/bin/apps-home run
+Restart=always
+RestartSec=5
+# It is root, as Docker, the firewall and the limits need that. What it doesn't need:
+ProtectHome=yes
+PrivateTmp=yes
+ProtectSystem=strict
+StateDirectory=apps-home
+StateDirectoryMode=0700
+RuntimeDirectory=apps-home
+RuntimeDirectoryMode=0700
+ProtectKernelModules=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictRealtime=yes
+LockPersonality=yes
+OOMScoreAdjust=-500
+
+[Install]
+WantedBy=multi-user.target

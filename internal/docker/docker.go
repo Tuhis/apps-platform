@@ -2,6 +2,7 @@
 package docker
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/binary"
@@ -19,13 +20,13 @@ import (
 // Client talks to Docker. Not through the CLI: it would take an app's secrets from its own environment, where a secret named
 // DOCKER_HOST or LD_PRELOAD changes what the CLI does.
 type Client struct {
-	http *http.Client
-	base string
+	http         *http.Client
+	base, socket string
 }
 
 // New takes the version of the API to speak, such as "v1.51".
 func New(socket, api string) *Client {
-	return &Client{base: "http://docker/" + api, http: &http.Client{Transport: &http.Transport{
+	return &Client{base: "http://docker/" + api, socket: socket, http: &http.Client{Transport: &http.Transport{
 		DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 			return (&net.Dialer{}).DialContext(ctx, "unix", socket)
 		},
@@ -102,6 +103,7 @@ type Container struct {
 	State        struct {
 		Running, Paused, Restarting, OOMKilled bool
 		ExitCode                               int
+		StartedAt                              string
 	}
 	Config struct {
 		Labels map[string]string
@@ -253,19 +255,74 @@ func (d *Client) Logs(ctx context.Context, name string, lines int, max int64) (s
 	}
 	defer res.Body.Close()
 	t := &Tail{Max: int(max)}
+	err = split(res.Body, t, t)
+	return t.String(), err
+}
+
+// split takes apart what a container wrote to its two outputs.
+func split(r io.Reader, stdout, stderr io.Writer) error {
 	// Each chunk has a header of 8 bytes: the stream, three zeros, the length.
 	var header [8]byte
 	for {
-		if _, err := io.ReadFull(res.Body, header[:]); err == io.EOF {
-			return t.String(), nil
+		if _, err := io.ReadFull(r, header[:]); err == io.EOF {
+			return nil
 		} else if err != nil {
-			return t.String(), err
+			return err
 		}
-		if _, err := io.CopyN(t, res.Body, int64(binary.BigEndian.Uint32(header[4:]))); err != nil {
-			return t.String(), err
+		to := stdout
+		if header[0] == 2 {
+			to = stderr
+		}
+		if _, err := io.CopyN(to, r, int64(binary.BigEndian.Uint32(header[4:]))); err != nil {
+			return err
 		}
 	}
 }
+
+// Attached is a container's input and both outputs.
+type Attached struct {
+	conn net.Conn
+	r    *bufio.Reader
+}
+
+// Attach connects to a container that hasn't been started yet, and so misses nothing.
+func (d *Client) Attach(ctx context.Context, name string) (*Attached, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", d.socket)
+	if err != nil {
+		return nil, err
+	}
+	stop := context.AfterFunc(ctx, func() { conn.Close() })
+	defer stop()
+	req, err := http.NewRequest("POST", d.base+"/containers/"+name+"/attach?stream=1&stdin=1&stdout=1&stderr=1", nil)
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	req.Header = http.Header{"Connection": {"Upgrade"}, "Upgrade": {"tcp"}}
+	r := bufio.NewReader(conn)
+	if err = req.Write(conn); err == nil {
+		var res *http.Response
+		if res, err = http.ReadResponse(r, req); err == nil && res.StatusCode != http.StatusSwitchingProtocols {
+			err = &Error{res.StatusCode, "attaching: " + res.Status}
+		}
+	}
+	if err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return &Attached{conn, r}, nil
+}
+
+// Send writes the container's input, and ends it.
+func (a *Attached) Send(in io.Reader) error {
+	_, err := io.Copy(a.conn, in)
+	return errors.Join(err, a.conn.(*net.UnixConn).CloseWrite())
+}
+
+// Receive returns when the container has ended.
+func (a *Attached) Receive(stdout, stderr io.Writer) error { return split(a.r, stdout, stderr) }
+
+func (a *Attached) Close() error { return a.conn.Close() }
 
 // Ignore drops a refusal with this status.
 func Ignore(err error, status int) error {

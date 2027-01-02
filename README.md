@@ -6,7 +6,9 @@ agents, each behind a shared login, without trusting the code they publish.
 | Directory | What it is | State |
 |---|---|---|
 | `nixos/` | The VM that runs friends' containers under gVisor | In use |
-| `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps. What it will share with the one for creators' computers ([`docs/20`](docs/20-home-apps.md)) is in `internal/docker`, `internal/files`, `internal/image` and `internal/sealed` | In use |
+| `cmd/worker`, `internal/worker` | The part in the VM that builds and runs apps | In use |
+| `cmd/home-worker`, `internal/homeworker`, `internal/home` | [The same for creators' own computers](#the-home-worker), and their connection | Built, and not in use yet |
+| `internal/docker`, `internal/files`, `internal/image`, `internal/sealed` | What both of them need. A change here also restarts the worker in the VM | In use |
 | `cmd/runsc-output` | Starts gVisor for Docker, and limits what a container prints | In use |
 | `publisher/` | The part outside it that decides who may do what | In use |
 | `canary/` | An app that tells the publisher's `canary-probe` what reached it | In use |
@@ -634,6 +636,43 @@ The publisher uses it with these settings. Without `RELAY_URL`, nobody can conne
 | `ORDERS_KEY_FILE` | 32 random characters or more, which make the key that computers take orders from. The relay must not have it. **If it is lost or changed, every computer has to be connected again** |
 
 The computer's side is in `internal/home`, in the root module. `publisher/internal/home` is a link to it, for the tests.
+
+### The home worker
+
+`apps-home` (`cmd/home-worker`) runs on a creator's own computer, beside whatever else is there, with the computer's
+ordinary Docker. [`docs/20`](docs/20-home-apps.md) says why it is as it is, and what an app there is *not* kept from.
+It isn't in use yet: nothing can place an app at home.
+
+It takes the part of the worker's API that makes sense there (`internal/homeworker/api.go`) from the publisher, through
+the relay. It decides by itself how a container is confined (`start` in `container.go`, `readyBuild` in `builder.go`).
+What the computer's owner wrote in `/etc/apps-home/config.toml` goes before any order: limits, and what
+the firewall rule (`firewall.go`) leaves open. No order can change that or read it.
+
+| Command | Does |
+|---|---|
+| `apps-home connect <console> <code>` | Tries whether this computer can confine apps and builds, then connects it |
+| `apps-home status`, `apps-home check` | Says how it is, or tries again what connecting tried |
+| `apps-home reload` | Takes the owner's file, or says what is wrong in it and changes nothing |
+| `apps-home cache clear` | Removes what builds keep for the next ones |
+| `apps-home prepared <tar>` | Takes an image that builds begin with, which `cmd/home-worker/prepare-go.sh` makes |
+| `apps-home disconnect` | Removes all apps, and the computer's keys. Apps' data stays for two weeks |
+
+**Installing it by hand**, until there are releases: on a computer with the same kind of processor, with Docker and
+`nftables` installed,
+
+```sh
+CGO_ENABLED=0 go build -trimpath -ldflags "-s -w" -o apps-home ./cmd/home-worker
+sudo install apps-home /usr/local/bin/
+sudo install -m 0644 cmd/home-worker/apps-home.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now apps-home
+```
+
+On a Raspberry Pi the kernel doesn't limit memory until `cgroup_enable=memory` is in `/boot/firmware/cmdline.txt`.
+`apps-home connect` says so.
+
+Its tests are in three places: `go test ./internal/homeworker` with a fake Docker, `nixos/tests/home.nix` for what
+apps and builds can't reach, and `cmd/home-worker/try.sh` with the plugin's templates, which the `home`
+workflow runs on Ubuntu. That one is also for trying a new kind of computer by hand.
 
 ### The registrar
 
