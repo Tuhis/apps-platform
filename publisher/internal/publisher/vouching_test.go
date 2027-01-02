@@ -701,15 +701,18 @@ func TestPlacesOfWhoDidNotComeBack(t *testing.T) {
 	}
 	e.wantStates("zoe lost", "yuri lost", "yuri done")
 
-	// The name is somebody's who is here. The login refused it to this one.
-	n = e.newcomer(f)
-	n.begins(link, "wim")
-	n.chooses()
-	e.exec(`INSERT INTO users (id, name, first_seen) VALUES ('id-wim', 'wim', 1)`)
-	e.expire()
-	e.keep()
-	if e.told("wim %") != 0 {
-		t.Fatal(e.news())
+	// The name is somebody's who is here: the login refused it to this one. But not
+	// if they were here before: then the login had it free, as their account is gone.
+	for name, c := range map[string]struct{ seen, told int }{"wim": {0, 0}, "vera": {3600, 1}} {
+		n = e.newcomer(f)
+		n.begins(link, name)
+		n.chooses()
+		e.exec(`INSERT INTO users (id, name, first_seen) VALUES ('id-' || $1, $1, unixepoch() - $2)`, name, c.seen)
+		e.expire()
+		e.keep()
+		if e.told(name+" began to join todo%") != c.told {
+			t.Fatal(name, e.news())
+		}
 	}
 
 	// Nobody knows after a restart.

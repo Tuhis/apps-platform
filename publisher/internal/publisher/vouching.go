@@ -143,8 +143,9 @@ func (p *Publisher) loseVouched(ctx context.Context, key inviteKey, j openJoin) 
 	if maybe {
 		// Somebody who is here may have the name: then the login refused it to this one,
 		// or they came back. Nobody must delete them because of this.
+		// Who was here before this began is gone from the login, which had the name free.
 		var here bool
-		if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE name = $1 AND removed IS NULL)`, j.name).Scan(&here); err != nil {
+		if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM users WHERE name = $1 AND removed IS NULL AND first_seen >= $2)`, j.name, j.taken).Scan(&here); err != nil {
 			return err
 		}
 		maybe = !here
