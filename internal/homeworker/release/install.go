@@ -106,7 +106,9 @@ func (u *Updater) Uninstall(ctx context.Context, data bool, clean func(context.C
 			err = errors.Join(err, os.RemoveAll(filepath.Join(u.Units, name)))
 		}
 	}
-	err = errors.Join(err, u.systemctl(ctx, "daemon-reload"), os.RemoveAll(u.Bin))
+	// Without that link it counts as not installed. If this is cut off without the command,
+	// it can be installed again.
+	err = errors.Join(err, u.systemctl(ctx, "daemon-reload"), os.RemoveAll(filepath.Join(u.Lib, proven)), os.RemoveAll(u.Bin))
 	// It would go on listing one that failed.
 	u.systemctl(ctx, "reset-failed", "apps-home.service", "apps-home-update.service")
 	if b, _ := os.ReadFile(u.Config); string(b) == homeworker.Example || data {

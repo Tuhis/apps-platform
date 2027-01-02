@@ -44,6 +44,8 @@ type Updater struct {
 	command   func(ctx context.Context, name string, out io.Writer) error
 	wait      time.Duration // between two looks
 	idle      time.Duration // it waits for builds to end
+	program   string        // this one's file
+	become    func(program string) error
 }
 
 // For those that the program has as they are.
@@ -61,6 +63,8 @@ const (
 
 func New(u Updater) *Updater {
 	u.wait, u.idle = 2*time.Second, time.Hour
+	u.program = "/proc/self/exe"
+	u.become = func(program string) error { return syscall.Exec(program, os.Args, os.Environ()) }
 	u.systemctl = func(ctx context.Context, args ...string) error {
 		if out, err := exec.CommandContext(ctx, "systemctl", args...).CombinedOutput(); err != nil {
 			return fmt.Errorf("systemctl %s: %w: %.500s", strings.Join(args, " "), err, out)
@@ -136,7 +140,22 @@ func (u *Updater) Update(ctx context.Context, automatic bool) error {
 		k = &kept{}
 	}
 	if on := u.link(current); on != own {
+		// The command of that name is then the one on trial, which doesn't judge itself.
+		judge := filepath.Join(u.Lib, own, "apps-home")
+		this, err := os.Stat(u.program)
+		if err != nil {
+			return err
+		}
+		if its, err := os.Stat(judge); err != nil {
+			return err
+		} else if !os.SameFile(this, its) {
+			return u.become(judge)
+		}
 		u.Say("Version " + on + " was on trial when this computer was stopped. It goes on.")
+		// It may have worked for hours by now.
+		if err := u.untilIdle(ctx); err != nil {
+			return err
+		}
 		return u.trial(ctx, k, on)
 	}
 	// If the power was cut while a version was taken back, it may still run.

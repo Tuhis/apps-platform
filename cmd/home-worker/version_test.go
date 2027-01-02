@@ -76,3 +76,29 @@ func TestNextVersion(t *testing.T) {
 		t.Errorf("an older commit would be released as %q", got)
 	}
 }
+
+// Otherwise it would look as if no release were due.
+func TestNextVersionFails(t *testing.T) {
+	for name, fails := range map[string]string{"go": "-deps", "git": "log"} {
+		t.Run(name, func(t *testing.T) {
+			real, err := exec.LookPath(name)
+			if err != nil {
+				t.Fatal(err)
+			}
+			run := func(fails string) (string, error) {
+				dir := t.TempDir()
+				os.WriteFile(filepath.Join(dir, name), []byte("#!/bin/sh\ncase \" $* \" in *\" "+fails+" \"*) exit 1;; esac\nexec "+real+" \"$@\"\n"), 0o755)
+				cmd := exec.Command("bash", "next-version.sh")
+				cmd.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+				out, err := cmd.CombinedOutput()
+				return string(out), err
+			}
+			if out, err := run("nothing"); err != nil {
+				t.Fatal(err, out)
+			}
+			if out, err := run(fails); err == nil {
+				t.Errorf("%s failed, and it said %q", name, out)
+			}
+		})
+	}
+}

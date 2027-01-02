@@ -74,6 +74,9 @@ func setup(t *testing.T) *computer {
 	c.Updater = New(Updater{Lib: in("lib"), Bin: in("bin/apps-home"), Units: in("units"), Dir: in("state"), Config: in("etc/config.toml"),
 		Tags: s.URL + "/tags", Files: s.URL + "/v", Arch: "amd64", Say: func(s string) { c.said = append(c.said, s) }})
 	c.wait, c.Within, c.idle = time.Millisecond, 50*time.Millisecond, 50*time.Millisecond
+	// As the timer does it.
+	c.program = filepath.Join(c.Lib, proven, "apps-home")
+	c.become = func(program string) error { return errors.New("it would become " + program) }
 	c.systemctl = func(ctx context.Context, args ...string) error {
 		if args[0] == "restart" {
 			unit, err := os.ReadFile(filepath.Join(c.Units, "apps-home.service"))
@@ -482,6 +485,81 @@ func TestOldOneIsStarted(t *testing.T) {
 	if err := c.Update(t.Context(), true); err != nil {
 		t.Error(err)
 	}
+	c.wantRuns("1.1.0")
+}
+
+// The command of that name is the one on trial, which mustn't decide about itself.
+func TestTheProvenOneDecides(t *testing.T) {
+	c := setup(t)
+	c.installed("1.1.0", image("go 1"))
+	c.publish("1.2.0", image("go 2"))
+	ctx, cut := context.WithCancel(t.Context())
+	c.onCall = func(string) {
+		if c.runs == "1.2.0" {
+			cut()
+		}
+	}
+	c.Update(ctx, true)
+	c.onCall = nil
+	became := ""
+	c.become = func(program string) error { became = program; return errors.New("it goes on there") }
+	c.program = filepath.Join(c.Lib, "1.2.0", "apps-home")
+	if err := c.Update(t.Context(), false); err == nil || became != filepath.Join(c.Lib, "1.1.0", "apps-home") || c.proven() != "1.1.0" {
+		t.Errorf("%v, it became %q, and %s is proven", err, became, c.proven())
+	}
+	c.program = became
+	if err := c.Update(t.Context(), false); err != nil {
+		t.Error(err)
+	}
+	c.wantRuns("1.2.0")
+}
+
+// One on trial may have worked for hours before it is judged.
+func TestTrialThatGoesOnWaitsForBuilds(t *testing.T) {
+	c := setup(t)
+	c.installed("1.1.0", image("go 1"))
+	c.publish("1.2.0", image("go 2"))
+	ctx, cut := context.WithCancel(t.Context())
+	c.onCall = func(string) {
+		if c.runs == "1.2.0" {
+			cut()
+		}
+	}
+	c.Update(ctx, true)
+	c.onCall = nil
+	c.does["1.2.0"] = homeworker.About{Connected: true, Busy: true}
+	n := len(c.starts)
+	if err := c.Update(t.Context(), true); err == nil || len(c.starts) != n {
+		t.Errorf("a build was cut off: %v, %q", err, c.starts)
+	}
+	c.does["1.2.0"] = homeworker.About{Connected: true}
+	if err := c.Update(t.Context(), true); err != nil {
+		t.Error(err)
+	}
+	c.wantRuns("1.2.0")
+}
+
+// The power is cut when the command is gone already: it can be installed again.
+func TestUninstallCutOff(t *testing.T) {
+	c := setup(t)
+	c.installed("1.1.0", image("go 1"))
+	systemctl := c.systemctl
+	c.systemctl = func(ctx context.Context, args ...string) error {
+		if _, err := os.Lstat(c.Bin); err != nil {
+			panic("cut off")
+		}
+		return systemctl(ctx, args...)
+	}
+	func() {
+		defer func() {
+			if recover() == nil {
+				t.Error("it wasn't cut off")
+			}
+		}()
+		c.Uninstall(t.Context(), false, func(context.Context) error { return nil })
+	}()
+	c.systemctl, c.tags = systemctl, nil
+	c.installed("1.1.0", image("go 1"))
 	c.wantRuns("1.1.0")
 }
 

@@ -12,7 +12,9 @@ if [ -n "${PATHS:-}" ]; then # the test's
   read -ra paths <<< "$PATHS"
 else
   module=$(go list -m)
-  mapfile -t paths < <(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./cmd/home-worker | sed "s|^$module/||" | grep -v '^cmd/')
+  # In a variable first: in <(…) a failure would be lost.
+  packages=$(go list -deps -f '{{if not .Standard}}{{.ImportPath}}{{end}}' ./cmd/home-worker | sed "s|^$module/||" | grep -v '^cmd/')
+  mapfile -t paths <<< "$packages"
   paths+=(go.mod plugin/templates/go cmd/home-worker/{main.go,Dockerfile,release.sh,verify} cmd/home-worker/apps-home{.service,-update.service,-update.timer})
   for p in "${paths[@]}"; do [ -e "$p" ] || { echo "There is no $p" >&2; exit 1; }; done
 fi
@@ -23,6 +25,10 @@ if [ -n "$previous" ]; then
   git merge-base --is-ancestor "home-worker/v$previous" HEAD || exit 0
   since=home-worker/v$previous..
 fi
+# Its zero bytes don't fit in a variable.
+log=$(mktemp)
+trap 'rm -f "$log"' EXIT
+git log -z --format=%B "${since}HEAD" -- "${paths[@]}" ':(exclude)*_test.go' ':(exclude)*/testdata/*' > "$log"
 step=0
 while IFS= read -r -d '' message; do
   title=${message%%$'\n'*}
@@ -33,7 +39,7 @@ while IFS= read -r -d '' message; do
   elif [[ $title =~ ^fix(\([^\)]*\))?: ]]; then
     step=$((step > 1 ? step : 1))
   fi
-done < <(git log -z --format=%B "${since}HEAD" -- "${paths[@]}" ':(exclude)*_test.go' ':(exclude)*/testdata/*')
+done < "$log"
 [ $step != 0 ] || exit 0
 IFS=. read -r major minor patch <<< "${previous:-0.0.0}"
 [ -n "$previous" ] || step=3 # the first is 1.0.0

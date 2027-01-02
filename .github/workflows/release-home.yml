@@ -26,6 +26,10 @@ permissions:
 concurrency:
   group: release-home
 
+defaults:
+  run:
+    shell: bash # with pipefail: a failure mustn't look like "no release is due"
+
 jobs:
   version:
     runs-on: ubuntu-24.04
