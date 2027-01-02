@@ -188,10 +188,34 @@ func withTheirApps(ctx context.Context, q querier, id string) (string, error) {
 	return ", with these apps and their data: " + apps, err
 }
 
+// errCalledOff is when an operator holds a deletion that has begun, or the login
+// knows the person again. What is deleted already stays so.
+var errCalledOff = errors.New("the deletion was called off")
+
+// stillToDelete returns errCalledOff unless someone is gone, by the last answer
+// too, and nobody holds it. In a transaction neither can change until it ends.
+func stillToDelete(ctx context.Context, q querier, id string) error {
+	var yes bool
+	err := q.QueryRowContext(ctx, `SELECT why = $2 AND (at_once OR NOT held) AND missing > 0 FROM pauses JOIN login_people USING (user_id) WHERE user_id = $1 FOR UPDATE`, id, whyGone).Scan(&yes)
+	if errors.Is(err, sql.ErrNoRows) || err == nil && !yes {
+		return errCalledOff
+	}
+	return err
+}
+
 // deletePerson deletes someone who is gone, with all that they have. It can be cut
 // off anywhere, and is then done again. Their ID stays, and so do the names of
 // their apps, which nobody else gets.
 func (p *Publisher) deletePerson(ctx context.Context, id string) error {
+	err := p.deleteAllOf(ctx, id)
+	if errors.Is(err, errCalledOff) {
+		p.log.Info("the deletion of someone was called off when it had begun", "user", id)
+		return nil
+	}
+	return err
+}
+
+func (p *Publisher) deleteAllOf(ctx context.Context, id string) error {
 	names, err := p.names(ctx)
 	if err != nil {
 		return err
@@ -217,6 +241,9 @@ func (p *Publisher) deletePerson(ctx context.Context, id string) error {
 	}
 	for _, app := range places {
 		if err := p.changeSharing(ctx, theLogin, app, func(tx *sql.Tx, s *sharing, _ int64) (string, error) {
+			if err := stillToDelete(ctx, tx, id); err != nil {
+				return "", err
+			}
 			return removeGuest(ctx, tx, s, id)
 		}); err != nil && !errors.Is(err, errNotCopied) {
 			return fmt.Errorf("removing them from %s: %w", app, err)
@@ -227,14 +254,26 @@ func (p *Publisher) deletePerson(ctx context.Context, id string) error {
 		return err
 	}
 	defer unlock()
-	one, err := pauseOf(ctx, p.db, id)
-	if err != nil || one == nil || one.why != whyGone || one.held && !one.atOnce {
-		return err // it was called off at the last moment
+	if err := stillToDelete(ctx, p.db, id); err != nil {
+		return err
+	}
+	// Also of apps that were deleted before, if that was cut off.
+	apps, err = p.appNames(ctx, `SELECT name FROM apps WHERE owner = $1 ORDER BY name`, id)
+	if err != nil {
+		return err
+	}
+	for _, app := range apps {
+		if err := p.prune(ctx, app); err != nil {
+			return fmt.Errorf("deleting the sources of %s: %w", app, err)
+		}
 	}
 	if err := p.access.SetStanding(ctx, id, access.None, false); err != nil {
 		return err
 	}
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
+		if err := stillToDelete(ctx, tx, id); err != nil {
+			return err
+		}
 		var left int
 		if err := tx.QueryRowContext(ctx, `SELECT (SELECT count(*) FROM apps WHERE owner = $1 AND deleted IS NULL) + (SELECT count(*) FROM guests JOIN apps ON apps.name = app WHERE user_id = $1 AND deleted IS NULL)`, id).Scan(&left); err != nil {
 			return err
@@ -281,10 +320,8 @@ func (p *Publisher) deleteAppOfGone(ctx context.Context, id, app string) error {
 		return fmt.Errorf("version %d is still being deployed", n)
 	}
 	// Only if it is still so: the apps before may have taken a while.
-	if one, err := pauseOf(ctx, p.db, id); err != nil {
+	if err := stillToDelete(ctx, p.db, id); err != nil {
 		return err
-	} else if one == nil || one.why != whyGone || one.held && !one.atOnce {
-		return errors.New("it was called off")
 	}
 	return p.remove(ctx, theLogin, app, "", false)
 }

@@ -48,7 +48,7 @@ type pausedPerson struct {
 	reminded time.Time // zero for not yet
 	held     bool
 	atOnce   bool
-	unsure   bool        // only set by pausedOrUnsure, and then nobody is paused
+	unsure   bool        // only set by pausedOrUnsure, and then since is zero if they aren't paused
 	role     access.Role // none for none
 	operator bool
 }
@@ -103,8 +103,10 @@ func (p *Publisher) pausedOrUnsure(ctx context.Context) (map[string]*pausedPerso
 		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		if all[id] == nil {
+		if one := all[id]; one == nil {
 			all[id] = &pausedPerson{unsure: true}
+		} else if one.why != whyGone {
+			one.unsure = true
 		}
 	}
 	return all, rows.Err()

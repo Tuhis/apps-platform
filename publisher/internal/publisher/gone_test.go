@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -285,6 +286,23 @@ func TestManyAtOnceAreTheOperatorsToDecide(t *testing.T) {
 		t.Fatal(text)
 	}
 
+	// Also about who was paused already.
+	f.has(juho, "", "", "")
+	f.enables(juho, false)
+	e.hears()
+	e.wantPaused(juho)
+	f.loses(juho)
+	e.hearsThrice()
+	e.see("/operator/people/"+juho.id, "Is the account gone?", "Paused since")
+	wantText(t, e.see("/operator/people"), "Gone from the login?")
+	if text := e.see("/operator/people"); strings.Contains(text, "Paused.") {
+		t.Fatal(text)
+	}
+	f.has(juho, "", "", "")
+	e.hears()
+	f.loses(juho)
+	e.hearsThrice()
+
 	// Only those of whom it is said.
 	if status, to, text := e.send(olga, "/operator/people/id-anna/gone", nil, nil); status != 303 {
 		t.Fatal(status, to, text)
@@ -463,6 +481,84 @@ func TestWhoeverIsBackIsntDeletedEvenAtOnce(t *testing.T) {
 	}
 	e.wantPaused()
 	e.runs("todo", true)
+}
+
+// Each thing is deleted only if it still has to be.
+func TestADeletionStopsInTheMiddle(t *testing.T) {
+	for name, stop := range map[string]func(e *env, f *fakeLogin) error{
+		"held": func(e *env, _ *fakeLogin) error {
+			return e.p.decideGone(e.t.Context(), operator, holdGone, anna.id, "anna")
+		},
+		"back": func(e *env, f *fakeLogin) error {
+			f.has(anna, "", "", "")
+			return e.p.askLogin(e.t.Context())
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			e, _, f := knowing(t)
+			e.publish(anna, "zoo")
+			e.publish(erin, "poll")
+			e.admin("POST", "/access/poll/add/"+anna.id)
+			e.admin("POST", "/access/poll/add/"+bob.id)
+			link := e.linkOf(erin, "poll")
+			e.hears()
+			f.loses(anna, bob)
+			e.hearsThrice()
+			e.admin("POST", "/delete-person/id-anna")
+			e.worker.Lock()
+			e.worker.before = func(r *http.Request) {
+				if r.Method == "DELETE" && strings.Contains(r.URL.Path, "todo") {
+					if err := stop(e, f); err != nil {
+						t.Error(err)
+					}
+				}
+			}
+			e.worker.Unlock()
+			if err := e.p.keepPauses(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			e.wantPaused(anna, bob) // in this round
+			e.wantThere(false, "todo")
+			e.wantThere(true, "zoo", "poll")
+
+			// Of someone without apps too: here bob, who was held just before.
+			if err := e.p.decideGone(t.Context(), operator, holdGone, bob.id, "bob"); err != nil {
+				t.Fatal(err)
+			}
+			if err := e.p.deletePerson(t.Context(), bob.id); err != nil {
+				t.Fatal(err)
+			}
+			if n := e.count(`SELECT count(*) FROM guests WHERE app = 'poll'`); n != 2 {
+				t.Fatal(n)
+			}
+			if status, _ := e.browse(as{}, "GET", link, nil, nil); status != 200 {
+				t.Fatal("the link ended", status)
+			}
+			if n := e.count(`SELECT count(*) FROM users WHERE name IN ('anna', 'bob')`); n != 2 {
+				t.Fatal(n)
+			}
+		})
+	}
+}
+
+// An app's record may be gone and its source not yet.
+func TestADeletionFindsTheSourcesThatWereLeft(t *testing.T) {
+	e, _, f := knowing(t)
+	e.hears()
+	f.loses(anna)
+	e.hearsThrice()
+	if files, err := filepath.Glob(filepath.Join(e.cfg.DataDir, "sources", "todo", "*")); err != nil || len(files) == 0 {
+		t.Fatal(files, err)
+	}
+	if _, err := e.p.db.Exec(`UPDATE apps SET deleted = 1, live = 0 WHERE name = 'todo'`); err != nil {
+		t.Fatal(err)
+	}
+	e.admin("POST", "/delete-person/id-anna")
+	e.hears()
+	e.wantPaused()
+	if files, err := filepath.Glob(filepath.Join(e.cfg.DataDir, "sources", "todo", "*")); err != nil || len(files) != 0 {
+		t.Fatal(files, err)
+	}
 }
 
 func TestANewAccountWithTheOldNameGetsNothing(t *testing.T) {
