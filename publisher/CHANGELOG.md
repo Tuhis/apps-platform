@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.7.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.6.0...publisher/v1.7.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** people are found before their first visit, and by email ([#145](https://github.com/Tuhis/apps-platform/issues/145)) ([11084cd](https://github.com/Tuhis/apps-platform/commit/11084cd65a0297ef057790f4373ce4153d94c28c))
+
 ## [1.6.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.5.0...publisher/v1.6.0) (2027-01-02)
 
 
