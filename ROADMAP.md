@@ -37,7 +37,7 @@ change on the private side".
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
 | R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` and `HC2` are built 2027-01-02, which nobody notices yet. Next: `HC3` |
-| R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` to `PL4` are built, and their checks in production are left |
+| R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | ✅ done 2027-01-02, from [`docs/21`](docs/21-people-from-the-login.md) |
 | R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | ✅ done 2027-01-02, from [`docs/22`](docs/22-share-panel.md) |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
@@ -541,11 +541,12 @@ keeps a copy. A pause keeps roles and guest lists. Before a deletion the operato
 
 **Acceptance**: [PL1 to PL4](docs/21-people-from-the-login.md#chunks).
 
-**Status**: 🔧 Designed 2027-01-02, and the owner answered OD1 to OD6 the same day. `PL1` is built and
-its tests pass. Left of it: the credential on the private side, and the check that the VM can't reach
-it. `PL2` is built and its tests pass. Left of it: the setting, and adding someone in production before
-their first visit. `PL3` and `PL4` are built and their tests pass. Left of them: trying each in production with a test
-account, and an app for `PL4`. For later: once the login can send email, only checked addresses count (D7).
+**Status**: ✅ Done 2027-01-02, `PL1` to `PL4`, designed and answered (OD1 to OD6) the same day. Checked in production with
+two test accounts and an app: one was added by address before their first visit and got in; the app's author was disabled, refused,
+and had the app and its data back when enabled again; both accounts were removed from the login, paused after three
+answers, and deleted with the app at once by command. The VM can't reach the registrar. The reminder on
+day 6 and the deletion after day 7 were only tested with a clock that the tests move. For later: once the login can send email, only checked addresses
+count (D7).
 
 ## R22 — Sharing within a click or two
 
