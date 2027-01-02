@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.11.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.10.0...publisher/v1.11.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** a guide to one's first app (R23) ([#155](https://github.com/Tuhis/apps-platform/issues/155)) ([d1b2b80](https://github.com/Tuhis/apps-platform/commit/d1b2b809231d1fb4cce98cfdbd1beccd28b346db))
+
 ## [1.10.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.9.0...publisher/v1.10.0) (2027-01-02)
 
 
