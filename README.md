@@ -412,7 +412,7 @@ live, `list_apps` and `create_app` also tell the agent that it is one.
 
 Every page works without its script, `internal/console/scripts/console.js`. The pages where one
 types a secret don't load it, and neither do refusals and those of an invite link, except
-`/joining`.
+those below `/joining`, which need the login.
 
 ```bash
 cd publisher/browser
@@ -451,13 +451,14 @@ stylesheet and texts, no templates. After a change there, count up the `v=` in i
 `theme.properties`, and copy it to the private side. `messages_en.properties` names the shortest
 password that the login takes, so it changes with that rule.
 
-One test goes the whole way in a browser, through the proxy to the real login and back. With the
+Two tests go the whole way in a browser, through the proxy to the real login and back: this one, and
+somebody new [from an invite link](#joining-without-a-one-time-password). With the
 servers and variables [of the other tests](#the-publisher) and the browser tests' `npm ci`:
 
 ```bash
 cd publisher
 docker compose -f compose.test.yaml --profile proxy up -d --wait
-TEST_LOGIN_BROWSER=1 go test -run TestTheLoginInABrowser -v ./internal/publisher
+TEST_LOGIN_BROWSER=1 go test -run 'TestTheLoginInABrowser|TestJoiningInABrowser' -v ./internal/publisher
 ```
 
 After Keycloak was started anew, restart `proxy` too: it keeps the keys. `E2E_PICTURES=<folder>`
@@ -513,7 +514,8 @@ an answer of the login in the last 20 minutes nobody is deleted, except by `dele
 
 An app's author can make a link in the console or through an agent (`invite_link`). Whoever
 opens it can join the app: they become a viewer and its guest, and someone new gets an account
-with a one-time password on the way ([`docs/03`](docs/03-invite-links.md)). Links work with
+on the way ([`docs/03`](docs/03-invite-links.md)), with a one-time password unless
+[vouching](#joining-without-a-one-time-password) is switched on. Links work with
 `INVITE_KEY_FILE`, a random key of at least 32 characters, and new accounts also with
 `REGISTRAR_URL` and `REGISTRAR_KEY_FILE`. Without the key nobody can join and nothing that is
 unfinished goes on. A new key ends all links.
@@ -522,7 +524,7 @@ unfinished goes on. A new key ends all links.
 |---|---|
 | `/join/…` | The link's pages. The proxy must let them through without a login, limit them for each address, and **keep their addresses out of its logs**: whoever has the address can join |
 | `/console.css` | The only thing that those pages load: the console's styles without its fonts. Without a login too |
-| `/joining` | For people who have an account. Needs the login, like the rest of the console, but no role |
+| `/joining…` | For people who have an account, or just got one. Needs the login, like the rest of the console, but no role. What follows a `?` belongs in no log either |
 
 A link ends when its author ends it, when anyone removes a guest of the app, when the role of
 a guest is set to `none`, and when the app is deleted. It lets nobody in while its author can't
@@ -547,12 +549,39 @@ creator loses their invites and open links, and whom they invited stays a creato
   left alone can get the viewer role through a link.
 - Disable accounts in the login, don't delete them: a deleted one's name can be had again.
 - Someone who lost their one-time password gets a new one in the login.
-- Before an account that came through a link becomes a creator or an operator, take it out of
+- With vouching, a notification names whoever began to join and didn't finish, if the login may have made
+  their account. If it is there, and has no password and no role, delete it there, or nobody can have that name or
+  email address.
+- Before an account with a one-time password that came through a link becomes a creator or an operator, take it out of
   the group of such accounts in the login. The commands and the operator's pages say so too.
   Who came through a link for creators is one already: do it when the notification comes.
 - **After a restore of the database**: take the key away *before* the publisher starts, set
   `none` again where the collected logs say so, then put in a new key. Whoever had joined without
   getting their role yet is reported, and `admin access-compare` lists them.
+
+### Joining without a one-time password
+
+With vouching ([`docs/24`](docs/24-joining-without-a-one-time-password.md)), someone new fills in one page, and
+chooses a password at the login, which makes the account because the registrar vouches for them. Then the publisher asks
+once whether they want a passkey. People who were here before find the same question in a row under Apps.
+
+| Publisher's setting | |
+|---|---|
+| `JOIN_CLIENT_ID` | Switches it on. The login's client for the way there and back: like [the one for `ACCOUNT_CLIENT_ID`](#your-account), but it returns to `<PUBLIC_URL>/joining/new` |
+| `JOIN_PROVIDER` | The alias of the identity provider in the login that is the registrar |
+
+| Registrar's setting | |
+|---|---|
+| `VOUCH_KEY_FILE` | Switches it on there. Private RSA keys in PEM, of at least 2048 bits. The first one signs. To replace it, put the new one behind it for an hour first, then in front, and take the old one away an hour later |
+| `VOUCH_SECRET_FILE` | The client secret with which the login redeems codes |
+| `KEYCLOAK_PEOPLE_CLIENT_ID`, with its secret | As for [the registrar](#the-registrar). Needed here, to tell people at once that a username or an address is in use |
+| `VOUCH_LISTEN` | An address for the login alone: `/token` and `/certs`. Nothing else may reach it |
+| `PUBLIC_URL` | The issuer in the login's provider |
+
+**The login's provider and its flows hold the locks** that keep a vouch from opening an account that exists.
+`publisher/internal/registrar/keycloaktest/vouching.go` sets up all of it, and `vouch_test.go` beside that folder
+tries each lock. Set up the same, with `<PUBLIC_URL>/join/vouch` as the authorization URL, and switch the required
+action `idp_link` off. Do that, and the registrar's settings, before the publisher's.
 
 ### Agents' notes
 
@@ -689,7 +718,8 @@ It is apart from the publisher because of its credentials. The one that makes ac
 over those in one group and over no others: a test for each of them is in
 `internal/registrar/login_test.go`.
 
-It takes three orders from whoever has its key. `POST /keys` lists somebody's own passkeys, without that
+It takes these orders from whoever has its key. Those below `/vouches` are for [joining without a one-time
+password](#joining-without-a-one-time-password), with `VOUCH_KEY_FILE` only. `POST /keys` lists somebody's own passkeys, without that
 credential: see [Your account](#your-account). `POST /accounts` takes a `username` and a one-time
 `password`. The answer's `result` is `made`, with the account's `id`, or `in use`,
 `refused` or `failed`, after which nothing was made, or `unknown`: the login's answer was
@@ -710,7 +740,7 @@ At `METRICS_LISTEN` are `/ready`, which waits until the login gives it a token, 
 
 | Metric | Is |
 |---|---|
-| `apps_registrar_orders_total` | Its orders by `result`: `made`, `refused` (also if the name is in use), `failed` or `unknown` |
+| `apps_registrar_orders_total` | Its orders by `result`: `made` (also a vouch), `refused` (also if the name is in use), `failed` or `unknown` |
 | `apps_registrar_login_up` | 1 if the login gave a token when last asked, which is each minute |
 
 ### The canary

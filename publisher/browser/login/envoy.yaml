@@ -26,6 +26,10 @@ static_resources:
                         authorization_endpoint: http://localhost:8183/realms/test/protocol/openid-connect/auth
                         end_session_endpoint: http://localhost:8183/realms/test/protocol/openid-connect/logout
                         redirect_uri: http://localhost:8199/oauth2/callback
+                        # Invite links work without a login.
+                        pass_through_matcher:
+                          - {name: ":path", string_match: {prefix: /join/}}
+                          - {name: ":path", string_match: {exact: /console.css}}
                         redirect_path_matcher: {path: {exact: /oauth2/callback}}
                         signout_path: {path: {exact: /oauth2/logout}}
                         auth_scopes: [openid]
@@ -47,7 +51,12 @@ static_resources:
                           claim_to_headers:
                             - {claim_name: sub, header_name: X-Apps-User-Id}
                             - {claim_name: preferred_username, header_name: X-Apps-User}
-                      rules: [{match: {prefix: /}, requires: {provider_name: login}}]
+                            - {claim_name: given_name, header_name: X-Apps-First-Name}
+                            - {claim_name: family_name, header_name: X-Apps-Last-Name}
+                      rules:
+                        - match: {prefix: /join/}
+                        - match: {path: /console.css}
+                        - {match: {prefix: /}, requires: {provider_name: login}}
                   - name: router
                     typed_config: {"@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router}
   clusters:

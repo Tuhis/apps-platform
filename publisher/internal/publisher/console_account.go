@@ -46,6 +46,9 @@ func (p *Publisher) accountPages(needs func(q access.Question, pattern string, f
 	if p.listsKeys() {
 		p.keysPages(needs)
 	}
+	if p.asksForPasskeys() {
+		p.passkeyRow(needs)
+	}
 }
 
 func (p *Publisher) leaveFor(rw http.ResponseWriter, r *http.Request, u User, what, action string) {
@@ -87,11 +90,20 @@ func (p *Publisher) accountDone(rw http.ResponseWriter, r *http.Request, u User)
 	if c, err := r.Cookie(accountCookie); err == nil {
 		state, what, _ = strings.Cut(c.Value, ".")
 	}
-	if state == "" || q.Get("state") != state || accountActions[what] == "" && what != removal {
+	if state == "" || q.Get("state") != state || accountActions[what] == "" && what != removal && what != firstPasskey {
 		http.Redirect(rw, r, "/account", http.StatusSeeOther)
 		return nil
 	}
 	page := &console.AccountDone{What: what, Lists: p.listsKeys()}
+	if what == firstPasskey {
+		page.What = "passkey"
+		// From our own cookie, so it is what they joined.
+		if c, err := r.Cookie(joinCookie); err == nil {
+			if app, _, ok := strings.Cut(c.Value, "/"); ok && joinedLink(app) {
+				page.App, page.Next, page.Again = joinApp(app), p.joinLeads(app), firstPasskeyPath+"/add"
+			}
+		}
+	}
 	title := "That didn’t work"
 	switch status := q.Get("kc_action_status"); {
 	case q.Has("error"):
@@ -102,6 +114,11 @@ func (p *Publisher) accountDone(rw http.ResponseWriter, r *http.Request, u User)
 		page.Cancelled, title = true, "Nothing was changed"
 	default:
 		p.log.Warn("the login failed at an account", "user", u.ID, "what", what, "status", clean(cut(status, 100)))
+	}
+	if what == firstPasskey || page.Done && page.What == "passkey" {
+		if err := p.asked(r.Context(), u); err != nil {
+			return err
+		}
 	}
 	var err error
 	if page.Frame, err = p.frame(r.Context(), u, title, ""); err != nil {

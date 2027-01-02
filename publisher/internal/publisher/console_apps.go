@@ -69,6 +69,9 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 		}
 	}
 	pg := &console.Apps{Frame: f, More: more, Shared: p.section(shared, len(apps) == 0), Invites: invites}
+	if pg.Passkey, err = p.wantsAsking(r.Context(), u); err != nil {
+		return err
+	}
 	if f.Viewer {
 		pg.Facts = []string{mayAsk, p.isSeen()}
 	}

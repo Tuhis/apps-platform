@@ -17,6 +17,10 @@ type AccountDone struct {
 	What            string // "passkey", "password" or "removal"
 	Done, Cancelled bool   // or it failed
 	Lists           bool   // there is a page with one's passkeys
+
+	// After joining, where one was going, as in Joined, and how to try again.
+	// Otherwise empty.
+	App, Next, Again string
 }
 
 func (*AccountDone) template() string { return "account-done" }

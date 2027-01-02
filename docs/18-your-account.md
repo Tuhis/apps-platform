@@ -214,5 +214,5 @@ Neither the publisher's nor the registrar's log has a code or a token.
 - **Changing one's name, email or username.**
 - **Getting back in after losing everything.** The login sends no email. The operator sets a new
   password, as today.
-- **Asking people to add a passkey**, such as after joining through a link. To be thought about once
-  the page is in use.
+- **Asking people to add a passkey**, such as after joining through a link. *Revised 2027-01-02:*
+  [R24](24-joining-without-a-one-time-password.md#passkeys) does.

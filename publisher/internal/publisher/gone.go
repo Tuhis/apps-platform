@@ -291,7 +291,7 @@ func (p *Publisher) deleteAllOf(ctx context.Context, id string) error {
 			`DELETE FROM pauses WHERE user_id = $1`,
 			`DELETE FROM login_people WHERE user_id = $1`,
 			`DELETE FROM guests WHERE user_id = $1`, // of deleted apps
-			`UPDATE users SET removed = unixepoch(), name = '', full_name = '', memory_mb = NULL, disk_mb = NULL, invites = 0, agent_since = NULL, default_computer = NULL WHERE id = $1`,
+			`UPDATE users SET removed = unixepoch(), name = '', full_name = '', memory_mb = NULL, disk_mb = NULL, invites = 0, agent_since = NULL, default_computer = NULL, passkey_asked = NULL WHERE id = $1`,
 			`UPDATE joins SET name = '' WHERE user_id = $1`,
 			`UPDATE creator_joins SET name = '' WHERE user_id = $1`,
 			`UPDATE computers SET cut_off = unixepoch() WHERE owner = $1 AND cut_off IS NULL`,

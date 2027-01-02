@@ -307,3 +307,12 @@ for (const name of ['secret', 'refused', 'no-access']) {
     expect(answer.headers()['content-security-policy']).not.toMatch(/script-src|connect-src/);
   });
 }
+
+for (const [what, can] of Object.entries({ 'on this device': async () => false, 'at all': undefined, 'and fails when asked': async () => { throw new Error('no'); } })) {
+  test(`nobody is asked for a passkey whose browser can have none ${what}`, async ({ page }) => {
+    await page.route('https://plant-diary.apps.example.com/**', (r) => r.fulfill({ contentType: 'text/html', body: 'The app' }));
+    await page.addInitScript(`window.PublicKeyCredential = ${can && `{ isUserVerifyingPlatformAuthenticatorAvailable: ${can} }`}`);
+    await page.goto('/gallery/first-passkey').catch(() => {}); // it may have left before it was there
+    await expect(page).toHaveURL('https://plant-diary.apps.example.com/');
+  });
+}

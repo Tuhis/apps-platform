@@ -192,7 +192,13 @@ func (p *Publisher) becomeCreator(ctx context.Context, l *creatorLink, u User, s
 	}
 	how := "with the account they had"
 	if place != 0 {
-		how, byRegistrar = "with a new account", true
+		how = "with a new account"
+		// Recording that may have failed: makeAccount.
+		var vouched bool
+		if err := p.db.QueryRowContext(ctx, `SELECT coalesce((SELECT vouched FROM creator_joins WHERE id = $1), false)`, place).Scan(&vouched); err != nil {
+			return cantNow(err)
+		}
+		byRegistrar = byRegistrar || !vouched
 	}
 	message := fmt.Sprintf("%s became a creator through %s's link, %s. ID %s", u.Name, l.maker.Name, how, u.ID)
 	group := ""
@@ -265,16 +271,21 @@ func (p *Publisher) becomeCreator(ctx context.Context, l *creatorLink, u User, s
 
 // creatorAs lets someone become a creator who has an account. Repeating it does
 // no harm.
-func (p *Publisher) creatorAs(ctx context.Context, u User, secret string) error {
+func (p *Publisher) creatorAs(ctx context.Context, u User, secret string, place int64) error {
 	_, l, err := p.findCreatorLink(ctx, secret)
 	if err != nil {
 		return err
 	}
 	s, err := p.mayBecomeCreator(ctx, u.ID)
-	if err != nil || s == nil {
+	if err != nil {
 		return err
+	} else if s == nil {
+		if place != 0 {
+			p.giveBack(ctx, creatorJoins, place)
+		}
+		return nil
 	}
-	return p.becomeCreator(ctx, l, u, s, 0)
+	return p.becomeCreator(ctx, l, u, s, place)
 }
 
 // creatorNew makes an account for someone and makes them a creator. JoinNew has
@@ -294,32 +305,9 @@ func (p *Publisher) creatorNew(ctx context.Context, secret, form, name string) (
 		return "", false, errNewOnly
 	}
 	ctx = context.WithoutCancel(ctx) // a place is taken, and an account made
-	var place int64
-	err = inTx(ctx, p.db, func(tx *sql.Tx) error {
-		var sent bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM creator_joins WHERE form = $1)`, hash).Scan(&sent); err != nil {
-			return err
-		} else if sent {
-			return errAlmost // the same form, at the same time. It may have taken the last place
-		}
-		if err := l.still(ctx, tx, true); err != nil {
-			return err
-		}
-		if err := maxJoined.allow(ctx, tx, l.maker); err != nil {
-			return err
-		}
-		if err := tx.QueryRowContext(ctx, `INSERT INTO creator_joins (link, key, name, form, taken, state) VALUES ($1, $2, $3, $4, $5, 'ordered')
-			RETURNING id`, l.id, l.key, name, hash, time.Now().Unix()).Scan(&place); err != nil {
-			return err
-		}
-		return p.audit(ctx, tx, l.maker, "", inviteTried, name, "")
-	})
-	var told *userError
-	if errors.As(err, &told) && told.limit != "" {
-		p.noted(ctx, l.maker, "", err)
-		return "", false, errNewOnly
-	} else if err != nil {
-		return "", false, joinError(err)
+	place, err := p.holdCreator(ctx, l, name, hash, false)
+	if err != nil {
+		return "", false, err
 	}
 	password = key.oneTime(where, form, name)
 	id, err := p.makeAccount(ctx, creatorJoins, place, name, password)
@@ -333,6 +321,30 @@ func (p *Publisher) creatorNew(ctx context.Context, secret, form, name string) (
 		return "", false, err
 	}
 	return password, err != nil, nil
+}
+
+// holdCreator is holdGuest for a link for creators.
+func (p *Publisher) holdCreator(ctx context.Context, l *creatorLink, name, hash string, vouched bool) (place int64, err error) {
+	err = p.notHeld(ctx, l.maker, "", inTx(ctx, p.db, func(tx *sql.Tx) error {
+		var sent bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM creator_joins WHERE form = $1)`, hash).Scan(&sent); err != nil {
+			return err
+		} else if sent {
+			return errAlmost // the same form, at the same time. It may have taken the last place
+		}
+		if err := l.still(ctx, tx, true); err != nil {
+			return err
+		}
+		if err := maxJoined.allow(ctx, tx, l.maker); err != nil {
+			return err
+		}
+		if err := tx.QueryRowContext(ctx, `INSERT INTO creator_joins (link, key, name, form, taken, state, vouched) VALUES ($1, $2, $3, $4, $5, 'ordered', $6)
+			RETURNING id`, l.id, l.key, name, hash, time.Now().Unix(), vouched).Scan(&place); err != nil {
+			return err
+		}
+		return p.audit(ctx, tx, l.maker, "", inviteTried, name, "")
+	}))
+	return place, err
 }
 
 // makeCreatorLink makes one for so many accounts.
@@ -512,8 +524,8 @@ func (p *Publisher) inviter(ctx context.Context, app, secret string, room bool) 
 }
 
 // invited is inviter for someone who has an account, and refuses them if they
-// can't join.
-func (p *Publisher) invited(ctx context.Context, u User, app, secret string) (from string, err error) {
+// can't join. room says that they need a place.
+func (p *Publisher) invited(ctx context.Context, u User, app, secret string, room bool) (from string, err error) {
 	var in bool
 	if app == creatorPart {
 		if from, err = p.inviter(ctx, app, secret, false); err != nil {
@@ -539,7 +551,7 @@ func (p *Publisher) invited(ctx context.Context, u User, app, secret string) (fr
 		from = l.From
 	}
 	if !in {
-		return p.inviter(ctx, app, secret, true)
+		return p.inviter(ctx, app, secret, room)
 	}
 	return from, nil
 }

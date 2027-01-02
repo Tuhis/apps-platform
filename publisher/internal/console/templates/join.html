@@ -36,7 +36,8 @@
 {{define "join"}}{{template "join-top" .}}
 {{template "join-heading" .}}
 <div class="card">
-{{if .New}}<a class="button" href="{{.New}}">I’m new here</a>
+{{if .GoOn}}<a class="button" href="{{.GoOn}}"><span>Go on as {{template "name" .Name}}</span></a>{{end}}
+{{if .New}}<a class="button{{if .GoOn}} quiet{{end}}" href="{{.New}}">{{if .GoOn}}Begin anew{{else}}I’m new here{{end}}</a>
 {{else}}<p>New accounts can’t be made right now.</p>{{end}}
 <a class="button{{if .New}} quiet{{end}}" href="/joining">I have an account</a>
 </div>
@@ -82,6 +83,47 @@
 {{if .Soon}}<li>If {{if .App}}the app doesn’t let you in{{else}}you can’t go on{{end}} at first, try again in a minute.</li>{{end}}
 <li>If you lose the password before you have signed in, ask the operator for a new one.</li>
 </ul>
+{{template "join-bottom" .}}{{end}}
+
+{{define "join-person"}}{{template "join-top" .}}
+<section class="say"><h1>Make your account</h1><p>You choose a password next.</p></section>
+<form class="card person" method="post" action="{{.To}}">
+<input type="hidden" name="form" value="{{.Form}}">
+{{range .Fields}}<div class="field"><label for="{{.Name}}">{{.Label}}</label>
+{{if .Wrong}}<p class="wrong" id="{{.Name}}-wrong" role="alert">{{.Wrong}}</p>{{end}}
+{{if and $.GoOn (eq .Name "username")}}<p><a class="link" href="{{$.GoOn}}"><span>Go on as {{template "name" .Value}}</span></a></p>{{end}}
+<input id="{{.Name}}" name="{{.Name}}" type="{{.Type}}" value="{{.Value}}" required maxlength="{{.Longest}}" autocomplete="{{.Complete}}"{{if .Plain}} autocapitalize="none" autocorrect="off" spellcheck="false"{{end}}{{if .Focus}} autofocus{{end}}{{if or .Wrong .Help}} aria-describedby="{{if .Wrong}}{{.Name}}-wrong{{end}}{{if and .Wrong .Help}} {{end}}{{if .Help}}{{.Name}}-help{{end}}"{{end}}{{if .Wrong}} aria-invalid="true"{{end}}>
+{{with .Help}}<p class="help" id="username-help">{{.}}</p>{{end}}</div>
+{{end}}<button class="button">Go on</button>
+</form>
+<ul class="facts"><li>People here can see your username, and whoever publishes apps here can see your name too.</li>
+<li>The apps that you open get both. Your email address is only for the operator.</li></ul>
+{{template "join-bottom" .}}{{end}}
+
+{{define "join-on"}}{{template "join-top" .}}
+<section class="say"><h1>Choose a password</h1><p>The login asks you for it now.</p></section>
+<a class="button" href="{{.To}}">Go on</a>
+{{template "join-bottom" .}}{{end}}
+
+{{define "join-other"}}{{template "join-top" .}}
+<section class="say"><h1>You are signed in as {{template "name" .User}}</h1><p>You filled in the form for {{template "name" .Name}}.</p></section>
+<form class="card" method="post" action="/joining"><input type="hidden" name="app" value="{{.For}}">
+<button class="button"><span>Join as {{template "name" .User}}</span></button>
+<a class="button quiet" href="/oauth2/logout">Sign out</a>
+<p class="takes">To go on as {{template "name" .Name}}, sign out, then open the link again.</p>
+</form>
+{{template "join-bottom" .}}{{end}}
+
+{{define "first-passkey"}}{{template "join-top" .}}
+<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>
+<section class="say"><h1>{{if .App}}You can open {{template "name" .App}}{{else}}You can publish apps{{end}}</h1></section>
+<div data-passkey="no">{{template "join-open" .}}</div>
+<form class="card" method="post" action="/joining/passkey" data-passkey="yes" hidden>
+<h2>Next time, sign in with your face, fingerprint or PIN</h2>
+<p>That is a passkey. This device keeps it, and nobody can guess or steal it like a password. Your password still works.</p>
+<a class="button" href="/joining/passkey/add">Add a passkey</a>
+<p class="cancel"><button class="link">Not now</button></p>
+</form>
 {{template "join-bottom" .}}{{end}}
 
 {{define "join-failed"}}{{template "join-top" .}}

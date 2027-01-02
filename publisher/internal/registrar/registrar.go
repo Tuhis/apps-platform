@@ -39,6 +39,10 @@ type Config struct {
 	// The login's client for looking at people's accounts, and its secret. Without
 	// them nobody is told about those.
 	PeopleClient, PeopleSecretFile string
+
+	// For vouching (vouch.go): the keys that sign, what the login shows, and our
+	// name in its settings. Without them nobody is vouched for.
+	VouchKeyFile, VouchSecretFile, VouchIssuer string
 }
 
 const (
@@ -96,17 +100,20 @@ type Registrar struct {
 	// and those are kept in its database.
 	mu     sync.Mutex
 	recent []time.Time
+	// By ticket.
+	vouches map[string]*vouch
 
 	made, refused, failed, unknown atomic.Int64
 }
 
 func New(cfg Config, log *slog.Logger) *Registrar {
-	return &Registrar{cfg: cfg, log: log, http: oneShot(), now: time.Now, tokenIn: tokenIn, createIn: createIn, keysIn: keysIn, peopleIn: peopleIn,
+	return &Registrar{cfg: cfg, vouches: map[string]*vouch{}, log: log, http: oneShot(), now: time.Now, tokenIn: tokenIn, createIn: createIn, keysIn: keysIn, peopleIn: peopleIn,
 		peopleHTTP: &http.Client{Transport: &http.Transport{MaxIdleConnsPerHost: atOnce, IdleConnTimeout: 30 * time.Second, MaxResponseHeaderBytes: 64 << 10},
 			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// Handler takes three orders, POST /accounts, /keys and /people. It isn't a ServeMux,
+// Handler takes the orders POST /accounts, /keys, /people and the three of
+// vouch.go. It isn't a ServeMux,
 // which would answer some requests before the key is looked at.
 func (g *Registrar) Handler() http.Handler {
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
@@ -117,6 +124,10 @@ func (g *Registrar) Handler() http.Handler {
 		}
 		if status == 0 && r.RequestURI == peoplePath && g.cfg.PeopleClient != "" {
 			g.servePeople(rw, r)
+			return
+		}
+		if status == 0 && g.cfg.VouchKeyFile != "" && (r.RequestURI == vouchPath || r.RequestURI == codePath || r.RequestURI == redeemedPath) {
+			g.serveVouches(rw, r)
 			return
 		}
 		if status == 0 {

@@ -21,13 +21,15 @@
 {{if .Done}}<svg class="tick" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="12"/><path d="m7.5 12.5 3 3 6-6.5"/></svg>
 <section class="say"><h1>{{if eq .What "passkey"}}Your passkey is ready.{{else if eq .What "removal"}}Your passkey is removed.{{else}}Your password is changed.{{end}}</h1>
 <p>{{if eq .What "passkey"}}Next time, choose “Sign in with Passkey” at the login.{{else if eq .What "removal"}}It can’t sign in any more. Your phone or password manager may still offer it: delete it there too.{{else}}Use the new one the next time you sign in.{{end}}</p></section>
-{{if eq .What "removal"}}<a class="button" href="/account/passkeys">Your passkeys</a>{{else}}<a class="button" href="/">Back to your apps</a>{{end}}
+{{if .Next}}{{template "account-next" .}}{{else if eq .What "removal"}}<a class="button" href="/account/passkeys">Your passkeys</a>{{else}}<a class="button" href="/">Back to your apps</a>{{end}}
 {{else}}<section class="say"><h1>{{if .Cancelled}}Nothing was changed.{{else}}That didn’t work.{{end}}</h1>
-<p>{{if .Cancelled}}You cancelled at the login.{{else if eq .What "removal"}}The login didn’t say why. Maybe the passkey was gone already: look at the list again.{{else}}The login didn’t say why. Try again, and tell the operator if it happens again.{{end}}</p></section>
-{{if eq .What "removal"}}<a class="button" href="/account/passkeys">Your passkeys</a>{{else}}<a class="button" href="/account/{{.What}}">Try again</a>{{end}}{{end}}
-<p class="cancel">{{if and .Done .Lists (eq .What "passkey")}}<a class="link" href="/account/passkeys">Your passkeys</a>{{else}}<a class="link" href="/account">Your account</a>{{end}}</p>
+<p>{{if .Next}}You have no passkey yet. You can go on without one, and sign in with your password.{{else if .Cancelled}}You cancelled at the login.{{else if eq .What "removal"}}The login didn’t say why. Maybe the passkey was gone already: look at the list again.{{else}}The login didn’t say why. Try again, and tell the operator if it happens again.{{end}}</p></section>
+{{if .Next}}{{template "account-next" .}}{{else if eq .What "removal"}}<a class="button" href="/account/passkeys">Your passkeys</a>{{else}}<a class="button" href="/account/{{.What}}">Try again</a>{{end}}{{end}}
+<p class="cancel">{{if and .Next (not .Done)}}<a class="link" href="{{.Again}}">Try again</a>{{else if and .Done .Lists (eq .What "passkey")}}<a class="link" href="/account/passkeys">Your passkeys</a>{{else}}<a class="link" href="/account">Your account</a>{{end}}</p>
 </div>
 {{template "bottom" .}}{{end}}
+
+{{define "account-next"}}<a class="button" href="{{.Next}}"><span>{{if .App}}Open {{template "name" .App}}{{else}}Make your first app{{end}}</span></a>{{end}}
 
 {{define "passkeys"}}{{template "top" .}}
 <div class="ask">

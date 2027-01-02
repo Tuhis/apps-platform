@@ -41,10 +41,8 @@ The owner watched somebody join, and it was painful. They got stuck at the one-t
 | OD1 | What replaces the one-time password? | **Vouching**: the login takes our word for who somebody new is, and lets them choose a password | **Vouching**, 2027-01-02, and only for making an account, never for getting into one that exists (D1, D3) |
 | OD2 | What if somebody leaves before they have chosen a password? | **They can go on for 10 minutes, in the same browser.** Strictly once would cost them their username and email address, or need the operator | **As recommended**, 2027-01-02 (D4) |
 | OD3 | Do we ask people to add a passkey? | – | **Yes, in addition to the password**, 2027-01-02 (D8) |
-| OD4 | How strongly? | **A page of its own after joining, where the passkey is the big button and "Not now" the small one.** Making it a must would lock out whoever has a browser that can't, such as some that are built into chat programs | Open |
-| OD5 | Are people who are here already asked, too? | **Yes, with one row on the Apps page** that goes away for good with "Not now" or once they have one. Viewers who never open the console don't see it | Open |
-
-`VF1` and `VF2` don't depend on the open ones.
+| OD4 | How strongly? | **A page of its own after joining, where the passkey is the big button and "Not now" the small one.** Making it a must would lock out whoever has a browser that can't, such as some that are built into chat programs | **As recommended**, 2027-01-02 (D8) |
+| OD5 | Are people who are here already asked, too? | **Yes, with one row on the Apps page** that goes away for good with "Not now" or once they have one. Viewers who never open the console don't see it | **As recommended**, 2027-01-02 |
 
 ## Decisions
 
@@ -59,7 +57,7 @@ The owner watched somebody join, and it was painful. They got stuck at the one-t
 | D7 | **A name that can't be had comes back with one that can**, such as `juho-aalto` for "Jüho Aalto", and a reserved one with why. | The field is then right already, without a script. |
 | D8 | **After joining, one page asks for a passkey**: "Next time, sign in with your face, fingerprint or PIN", and that the password still works. Adding it or "Not now" leads on to the app, or to the guide for creators. Without a browser that can, the page isn't shown. | OD3. They have signed in just now, so the login asks for nothing else. Nobody is asked before they are in: a passkey is no reason to give up. |
 | D9 | **Joining ends the same way for everybody.** Someone new comes back signed in, and then joins like one who had an account, with the same checks, in the place that was held for them. | One way to become a guest and get the role. Someone whom the operator set to `none` is refused as before. |
-| D10 | **If the login was signed in as someone else, we say so**: "You are signed in as *ben*", with "Join as ben" and "Sign out and go on as *robin*". Nothing is joined until they choose. | The login goes on as *ben* without a word. Tried. |
+| D10 | **If the login was signed in as someone else, we say so**: "You are signed in as *ben*", with "Join as ben" and "Sign out". To go on as *robin* they then open the link again, as the page says. Nothing is joined until they choose. *Revised 2027-01-02:* it was to be "Sign out and go on as *robin*", but the proxy's sign-out always ends at the console. | The login goes on as *ben* without a word. Tried. |
 | D11 | **Email addresses aren't written down on the way.** The registrar forgets them after 10 minutes, and no log has them. | The publisher gets those of people with a role from the login anyway. |
 | D12 | **The new way is switched on by a setting**, and without it all is as today. `VF4` takes the old one away. | A release must work before the login is ready, and there is a way back. |
 | D13 | **In the end, the registrar loses the credential that makes accounts.** The login makes them. | It is what could reset the password of everybody who joined through a link. Taking such accounts out of their group is no longer needed either. |
@@ -110,6 +108,11 @@ The owner watched somebody join, and it was painful. They got stuck at the one-t
 | "You can open *garden-diary*" | Ours | They have joined. It asks for the passkey (D8), or leads on |
 | The app, or the guide | | Without signing in again |
 
+*Added 2027-01-02:* **one browser holds one place per link.** Who goes back and mends something, or takes "Begin
+anew" or "I have an account" after all, gives up the place from before. Otherwise a link for one person would be
+closed to them for 10 minutes by their own typing error. If the login had made the account already, the operator
+hears of it. Only the address can't be mended then: the page offers to go on with the username that is made.
+
 Opening the link again within 10 minutes, in the same browser, offers "Go on as *robin*". Later,
 or after the registrar was started anew, the username and the address are taken if the account was
 made. The page says so, and that the operator can help.
@@ -150,7 +153,10 @@ login can't give orders, and the publisher can't redeem. Tickets are in memory o
 
 **The key it signs with is in a file** and stays the same after a restart. The login remembers the public one:
 in the trial it refused everybody for a while after the key had changed. Replacing it on purpose takes both in
-the list of public keys for an hour.
+the list of public keys for an hour: the file can have several keys, and the first one signs.
+
+*Found while building, 2027-01-02:* the login keeps its connections to us. After a restart of ours it sent the next code
+into a dead one, and refused whoever came with it. So each answer at this port ends its connection.
 
 ### The login's settings
 
@@ -178,7 +184,9 @@ could take it away.
 The page after joining uses [R18's](18-your-account.md#design) `/account/passkey`, which then leads on to where the
 person was going instead of to the account page. The address is one of ours or the app's that they joined, and is kept
 in the cookie, never in the link. The console's script, which `/joining` loads already, finds out whether the browser can
-have a passkey. If it can't, or there is no script, the page just leads on.
+have a passkey. If it can't, the page leads on. Without the script it has
+only the button that does. Going to the login from there counts as an answer, also if one cancels: that page has "Try again",
+and nobody is asked twice.
 
 For OD5 the publisher keeps one more thing for each person: that they needn't be asked. It is set by "Not now", by adding
 a passkey from the console, and when their list of passkeys isn't empty. Whoever added one at the login itself may so be

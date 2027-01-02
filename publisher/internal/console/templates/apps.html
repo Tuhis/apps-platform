@@ -9,6 +9,7 @@
 {{end}}{{if .More}}<li><a class="more" href="/connect"><span class="ghost" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></span><b>One more</b><span>Ask your agent</span></a></li>{{end}}
 </ul>{{end}}
 {{with .Invites}}{{template "invites-row" .}}{{end}}
+{{if .Passkey}}<section class="section" id="passkey"><div class="card"><ul class="rows"><li><span>Sign in faster<small>With your face, fingerprint or PIN. Your password still works.</small></span><div class="links"><a class="link" href="/account/passkey">Add a passkey</a><form method="post" action="/account/passkey/not-now"><button class="link" aria-label="Not now, don’t ask about a passkey again">Not now</button></form></div></li></ul></div></section>{{end}}
 {{with .Shared}}{{template "shared-with-you" .}}{{end}}
 {{if .Together}}<section class="section" id="together"><h2>All your apps together</h2>
 <div class="cards">{{range .Together}}{{template "shared" .}}{{end}}</div></section>{{end}}

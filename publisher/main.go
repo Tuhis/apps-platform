@@ -324,6 +324,13 @@ func makeAccounts(log *slog.Logger) error {
 	if cfg.PeopleClient = os.Getenv("KEYCLOAK_PEOPLE_CLIENT_ID"); cfg.PeopleClient != "" { // optional
 		cfg.PeopleSecretFile = env("KEYCLOAK_PEOPLE_CLIENT_SECRET_FILE")
 	}
+	// Optional. The login has an address of its own here, so that it can give no
+	// orders, and the publisher can't redeem what it was given.
+	login := ""
+	if cfg.VouchKeyFile = os.Getenv("VOUCH_KEY_FILE"); cfg.VouchKeyFile != "" {
+		env("KEYCLOAK_PEOPLE_CLIENT_ID") // it looks first whether a name is in use
+		cfg.VouchSecretFile, cfg.VouchIssuer, login = env("VOUCH_SECRET_FILE"), env("PUBLIC_URL"), env("VOUCH_LISTEN")
+	}
 	listen, status := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
@@ -333,7 +340,10 @@ func makeAccounts(log *slog.Logger) error {
 	g := registrar.New(cfg, log)
 	go g.Run(ctx)
 	s := registrar.Server(listen, g.Handler())
-	failed := make(chan error, 2)
+	failed := make(chan error, 3)
+	if login != "" {
+		go func() { failed <- registrar.Server(login, g.LoginHandler()).ListenAndServe() }()
+	}
 	go func() { failed <- s.ListenAndServe() }()
 	go func() { failed <- publisher.Server(status, g.Status()).ListenAndServe() }()
 	log.Info("answering", "version", version, "listen", listen)
@@ -390,6 +400,9 @@ func run(log *slog.Logger) error {
 	cfg.InviteKeyFile = os.Getenv("INVITE_KEY_FILE") // optional, as are the next
 	if cfg.RegistrarURL = strings.TrimSuffix(os.Getenv("REGISTRAR_URL"), "/"); cfg.RegistrarURL != "" {
 		cfg.RegistrarKeyFile = env("REGISTRAR_KEY_FILE")
+	}
+	if cfg.JoinClient = os.Getenv("JOIN_CLIENT_ID"); cfg.JoinClient != "" {
+		cfg.JoinProvider = env("JOIN_PROVIDER")
 	}
 	var err error
 	if cfg.PeopleFromLogin, err = onOrOff("PEOPLE_FROM_LOGIN"); err != nil { // needs the registrar

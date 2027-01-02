@@ -38,7 +38,7 @@ func CheckName(name string) error {
 	parts := strings.FieldsFunc(letters, func(r rune) bool { return r == '-' || r == '_' })
 	for _, p := range append(parts, strings.Join(parts, "")) {
 		if reserved[p] {
-			return errors.New("this username is reserved")
+			return errors.New("this username is reserved, as it could be taken for someone who speaks for the platform")
 		}
 	}
 	return nil
