@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.4.0...publisher/v1.5.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** the registrar tells about people's accounts ([#141](https://github.com/Tuhis/apps-platform/issues/141)) ([b037912](https://github.com/Tuhis/apps-platform/commit/b037912f544b8addd1c7ef31e570f5038278788c))
+
 ## [1.4.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.3.0...publisher/v1.4.0) (2027-01-02)
 
 
