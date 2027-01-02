@@ -40,6 +40,7 @@ change on the private side".
 | R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | ✅ done 2027-01-02, from [`docs/21`](docs/21-people-from-the-login.md) |
 | R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | ✅ done 2027-01-02, from [`docs/22`](docs/22-share-panel.md) |
 | R23 | [The first app](#r23--the-first-app) | 🔧 built 2027-01-02, from [`docs/23`](docs/23-first-app.md). Left: following each agent's steps by hand, and someone new |
+| R24 | [Joining without a one-time password](#r24--joining-without-a-one-time-password) | 🔧 designed 2027-01-02, in [`docs/24`](docs/24-joining-without-a-one-time-password.md), and tried with the login. Open: OD4 and OD5. Next: `VF1` |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -48,13 +49,13 @@ keep their row, section and number.
 <!--
 A new item takes the next free number and this shape:
 
-## R24 — Title
+## R25 — Title
 
 **Goal**: what will be possible that isn't now, in a sentence or two.
 
 **Why**: what made it worth doing.
 
-**Design**: a link to docs/24-short-slug.md and its outline, or "not designed yet".
+**Design**: a link to docs/25-short-slug.md and its outline, or "not designed yet".
 
 **Order**: which items it needs, and whether the private side has to change.
 
@@ -585,3 +586,28 @@ agents are told that it is the person's first app.
 from each of the three ideas, and shared none. Left: following the steps by hand up to a live app, with Claude Code,
 with Claude in the browser on a free account and with opencode, and someone who has never been
 here, with the guide alone.
+
+## R24 — Joining without a one-time password
+
+**Goal**: someone new fills in one page, chooses a password, and is in. Then they are asked to add a
+passkey as well.
+
+**Why**: the owner watched somebody join, who got stuck at the one-time password. Today it takes
+six pages and eight fields.
+
+**Design**: [`docs/24-joining-without-a-one-time-password.md`](docs/24-joining-without-a-one-time-password.md).
+The registrar vouches for somebody new, and the login makes the account. A vouch never opens an account
+that is finished. In the end, no program of ours can change an account any more.
+
+- **VF1**: the registrar vouches, and tests of the login's locks.
+- **VF2**: the form, and the way to the login and back.
+- **VF3**: asking for a passkey, and switching it on.
+- **VF4**: the one-time password goes, and the registrar's credential with it.
+
+**Order**: Needs R3, R18 and R21. The private side has to change before `VF3`.
+
+**Acceptance**: [VF1 to VF4](docs/24-joining-without-a-one-time-password.md#chunks).
+
+**Status**: 🔧 designed 2027-01-02, and OD1 to OD3 are answered. The login's part was tried the same day with the version
+in use, and works. Open: how strongly to ask for a passkey (OD4), and whether to ask people who are here already (OD5).
+Neither holds up `VF1`, which is next.
