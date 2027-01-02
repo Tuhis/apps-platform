@@ -285,23 +285,25 @@ know that a file came from this repo's release workflow, wherever it was downloa
 confirms which repo, workflow, and commit built a file. There is no key of ours that could leak or
 be lost. The home worker is compiled with what it accepts: this repo, and the release workflow's file on
 `main`. Not a tag: releases run from `main`, and a tag could point to a commit that was never merged. The
-version is in the signed list.
+version and the release's number are in the signed list.
 
 **A release** goes as the publisher's. A `feat` or `fix` in the home worker makes one after the merge, when its
 tests have passed, `home.nix` included. **One is also made every week**, so that the builder's image has the newest
-Go and base images. For that, a schedule starts the same workflow on `main`, which raises the last number of the
-version without a commit. The workflow:
+Go and base images. For that, a schedule starts the same workflow on `main`. It builds the last release's commit with new base
+images, never changes that aren't released yet, and passes the same tests first. It keeps the version, and its tag is
+one that release-please never makes. **What decides which release is newer is a number of its own**, the
+workflow's run number, which rises with both kinds. The workflow:
 
 1. builds the program and the builder's image, both for x86 and ARM,
-2. writes a list with the version and the SHA-256 of each program, each image and the firewall rule,
+2. writes a list with the version, the release's number, and the SHA-256 of each program, each image and the firewall rule,
 3. has GitHub sign the list, and publishes the release.
 
 **An update:**
 
-1. The home worker asks the platform a few times a day which version is the newest. It downloads the list
+1. The home worker asks the platform a few times a day which release is the newest. It downloads the list
    and its signature, and then what it needs of the rest for its kind of processor.
-2. It checks the signature and who it names, then each file against the list. It refuses a version
-   that isn't higher than its own, so an old release with a known flaw can't be put back.
+2. It checks the signature and who it names, then each file against the list. It refuses a release
+   whose number isn't higher than its own, so an old release with a known flaw can't be put back.
 3. It starts the new version and keeps the old program, image and rule. If the new one isn't connected
    within five minutes, all three return. Otherwise they are deleted, the old image only once the new one
    has passed its trial. Apps are Docker's, and keep running meanwhile.
@@ -337,7 +339,7 @@ Nobody but the owner can connect a computer before M2.
 | **HC2** | The relay, and connecting a computer | Tests: a computer that refuses every connection is connected with a code and takes orders and visits, WebSockets too. A used or old code is refused. A computer that was cut off is refused at once and after a restart of the relay. The relay can't give an order of its own. A computer gets no visit for an app that is elsewhere. Limits hold for one computer while another isn't slowed. Visitors get a page when it is away |
 | **HC3** | The home worker, for x86 and ARM | In a booted VM with ordinary Docker, `nixos/tests/home.nix`: all templates are published, rolled back, stopped and deleted, and a version that doesn't start gives back the old one with its data. **Each of these is refused while an ordinary container does it**: reaching a device at home, the computer by each of its addresses, and another app, from an app and from a build step. Apps wait for the rule after a reboot, and stop if it is taken away. A build adds to, changes and deletes what was prepared. The next one, of the same app and of another, finds the original and nothing more, the image's files have the same hashes as before, and no scratch directory is left. An image that doesn't work or is too old isn't used, and the build works without it. With it, the Go template is built from its sources within 15 s, [R17's goal](17-faster-builds.md#what-done-means), measured by hand on x86 with 4 cores. A builder that can't be rootless stops the installation. An order with a field too many is refused. **The file (D15)**: an exception lets that app reach that device and port, and not another app, another port or a build step. With the rule off apps reach the device and build steps don't. A mistake in the file changes nothing, and no order changes the rule. The user's other containers keep running and keep their network. The builder is also tried on GitHub's Ubuntu runner, which has the restriction on namespaces |
 | **HC4** | The default, `run_on` and the console | Tests: without a computer, agents see nothing new. With one as default, `create_app` places the app there and says so. `run_on` overrides it, and another person's computer is refused as if it didn't exist. An agent can't change the default. Removing the computer makes the default the cloud. Nobody connects more computers than an operator set. The console shows away and since when, and an open rule also beside sharing. **M1**: on a real Raspberry Pi 5, HC3's refusals hold, and the owner publishes an app that a friend opens |
-| **HC5** | Signed releases, the installer and updates | Tests: each of these is refused while the same file, rightly signed, is installed: no signature, one from another repo, from another workflow or branch of this one, a changed file, and an older version. A new version that doesn't connect is replaced by the old one, with its image and rule, and with apps running all the time. A changed builder's image is refused too, and one that fails its trial isn't used. The weekly release is made without a change in the repo, and somebody is told if it stops: GitHub turns schedules off in a repo that is quiet for 60 days. With updates off nothing is installed. Installing and removing leave the rest of the computer as it was |
+| **HC5** | Signed releases, the installer and updates | Tests: each of these is refused while the same file, rightly signed, is installed: no signature, one from another repo, from another workflow or branch of this one, a changed file, and a release with a lower number. A new version that doesn't connect is replaced by the old one, with its image and rule, and with apps running all the time. A changed builder's image is refused too, and one that fails its trial isn't used. The weekly release is made without a change in the repo and has none that isn't released, a `fix` after it is installed, and somebody is told if it stops: GitHub turns schedules off in a repo that is quiet for 60 days. With updates off nothing is installed. Installing and removing leave the rest of the computer as it was |
 | **HC6** | Small computers, and a friend | On the owner's older Raspberry Pi: HC3's refusals, the times and memory of each template's build, `go` with the builder's image, and `python` and `node` with and without being prepared too, and a week in use. The smallest computer is settled (OD7), and the installer refuses smaller ones. **M2**: a creator connects a computer from the page alone |
 
 HC1 comes first and is useful by itself. HC2 and HC3 can be built side by side after it.
