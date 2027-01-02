@@ -41,6 +41,20 @@ decisions only in the design doc.
   can open a pull request that changes what runs. Pin third-party actions to a
   commit SHA, with the version in a comment.
 
+## Testing in production
+
+- **Use the canary probe's accounts** rather than making new ones, if the test
+  leaves them as they were. Signing in, opening apps, and being added to a test
+  app and removed again are fine. Never change their roles, passwords or whether
+  they are enabled, delete them, or change the canary app or who can open it:
+  the probe checks the real login with them every five minutes, and would raise
+  a false alarm or miss a real one.
+- **Make a temporary account only if that isn't enough**, such as for testing
+  roles, pauses or deletion. Give it a name that says it is a test.
+- **Clean up before you finish, also if the test failed**: delete the test's
+  apps, set the account's role to `none`, and delete it in the login. If you
+  can't do one of these, tell the owner exactly what is left.
+
 ## Planned work
 
 - **A roadmap item gets a design doc before code**, in the shape that
