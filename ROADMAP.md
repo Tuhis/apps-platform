@@ -38,7 +38,7 @@ change on the private side".
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
 | R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` is built 2027-01-02, which nobody notices yet. Next: `HC2` |
 | R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` to `PL4` are built, and their checks in production are left |
-| R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | 🔧 built 2027-01-02, from [`docs/22`](docs/22-share-panel.md). Left: trying it in production |
+| R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | ✅ done 2027-01-02, from [`docs/22`](docs/22-share-panel.md) |
 
 Statuses: 💡 proposed, 🔧 designed or being built (say which, and what is open),
 ✅ done, ❌ dropped (say why). Give the date with each. Done and dropped items
@@ -558,4 +558,4 @@ link. It suggests guests of one's other apps. It replaces the page that this had
 
 **Acceptance**: [SP1](docs/22-share-panel.md#chunks).
 
-**Status**: 🔧 `SP1` is built and its tests pass, 2027-01-02. Left: the check in production.
+**Status**: ✅ done 2027-01-02. In use, and the owner has tried it in production.
