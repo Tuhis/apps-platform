@@ -133,7 +133,7 @@ func (noGuests) MayOpen(_ context.Context, user, _ string) (apps, this bool, err
 }
 
 func setup(t *testing.T, w *world) (*Probe, *bytes.Buffer) {
-	w.refuse = check.Handler(noGuests{}, "apps.example.com", "https://console.example.com", slog.New(slog.DiscardHandler))
+	w.refuse = check.Handler(noGuests{}, nil, "apps.example.com", "https://console.example.com", slog.New(slog.DiscardHandler))
 	s := httptest.NewTLSServer(w)
 	t.Cleanup(s.Close)
 	dir := t.TempDir()

@@ -23,6 +23,7 @@ import (
 
 	"github.com/Tuhis/apps-platform/publisher/internal/access"
 	"github.com/Tuhis/apps-platform/publisher/internal/registrar"
+	"github.com/Tuhis/apps-platform/publisher/internal/relay"
 )
 
 type Config struct {
@@ -61,9 +62,14 @@ type Config struct {
 	WorkerURL                       string
 	WorkerCert, WorkerKey, WorkerCA string // files
 
-	// Reach is the way to a creator's computer, by its ID, or nil if that isn't
-	// connected. Without it, none is.
-	Reach func(computer string) http.RoundTripper
+	// The relay, which creators' computers connect to: where it takes what we tell it,
+	// and the address that computers are given. Without it, nobody can connect one.
+	// What is in the last file makes the key that they take orders from.
+	RelayURL, RelayKeyFile, RelayAddress, OrdersKeyFile string
+
+	// Reach is the way to a creator's computer, by its ID and its identity, or nil
+	// if that isn't connected. New sets it if there is a relay.
+	Reach func(computer, identity string) http.RoundTripper
 }
 
 // User comes from headers that the proxy sets after checking the login.
@@ -80,6 +86,7 @@ type Publisher struct {
 	sealer *sealer        // or nil: see secrets.go
 
 	registrar *registrar.Client // or nil
+	relay     *relay.Client     // or nil
 
 	mu        sync.Mutex
 	receiving map[string]int // uploads to this copy at the same time, by user
@@ -105,8 +112,9 @@ type Publisher struct {
 	secretsDiffer atomic.Int64      // what SendSecrets last found, -1 for unknown
 	adoptSaid     map[string]string // by app, what SendSecrets has warned of
 
-	poll      time.Duration
-	tendEvery time.Duration // see TendHomes
+	poll       time.Duration
+	tendEvery  time.Duration // see TendHomes
+	relayEvery time.Duration // see KeepRelay
 	// How often to look for a notification to send. Failures slow it down.
 	notifyEvery time.Duration
 	wait        time.Duration // how long the deploy tool waits
@@ -147,11 +155,15 @@ func New(cfg Config, log *slog.Logger) (*Publisher, error) {
 		return nil, err
 	}
 	p := &Publisher{cfg: cfg, log: log, access: access.New(cfg.Access, log), db: db, locks: locks, inner: inner, worker: newWorkerClient(&cfg), sealer: seals, adoptSaid: map[string]string{},
-		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, tendEvery: 30 * time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 6 * time.Second}
+		receiving: map[string]int{}, corrections: map[string]correction{}, peaks: map[string]int64{}, logBudgets: map[[2]string]logBudget{}, poll: time.Second, tendEvery: 30 * time.Second, relayEvery: 10 * time.Second, notifyEvery: 5 * time.Second, wait: 55 * time.Second, leadEvery: 2 * time.Second, accessEvery: 5 * time.Second, accessWait: 6 * time.Second}
 	p.alarmRetry = 5 * time.Second
 	p.askLoginEvery = askLoginEvery
 	if cfg.RegistrarURL != "" {
 		p.registrar = registrar.NewClient(cfg.RegistrarURL, cfg.RegistrarKeyFile)
+	}
+	if cfg.RelayURL != "" {
+		p.relay = relay.NewClient(cfg.RelayURL, cfg.RelayKeyFile, cfg.OrdersKeyFile)
+		p.cfg.Reach = p.throughRelay
 	}
 	p.workerUp.Store(-1)
 	p.accessDiffers.Store(-1)
@@ -668,7 +680,9 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string, alw
 	// Then on the worker: if the record can't be written after that, deleting
 	// again works. A computer that is away is told when it is back.
 	away := (*awayError)(nil)
-	if err := p.at(ctx, app).delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) && !errors.As(err, &away) {
+	pl := p.at(ctx, app)
+	atHome := pl.home != nil
+	if err := pl.delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) && !errors.As(err, &away) {
 		return told(err)
 	}
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
@@ -696,6 +710,9 @@ func (p *Publisher) remove(ctx context.Context, u User, app, message string, alw
 		return p.audit(ctx, tx, u, app, "app.deleted", "", message)
 	}); err != nil {
 		return err
+	}
+	if atHome {
+		p.tellRelayNow(ctx)
 	}
 	if _, _, err := p.copyAccess(ctx, app); err != nil {
 		p.log.Warn("a deleted app's access waits to be removed", "err", err)

@@ -461,6 +461,9 @@ func (p *Publisher) tidy(ctx context.Context) error {
 	if _, err := p.db.ExecContext(ctx, `DELETE FROM uploads WHERE expires < unixepoch() - 3600`); err != nil {
 		return err
 	}
+	if _, err := p.db.ExecContext(ctx, `DELETE FROM computer_codes WHERE until < unixepoch()`); err != nil {
+		return err
+	}
 	if _, err := p.db.ExecContext(ctx, `DELETE FROM downloads WHERE expires < unixepoch()`); err != nil {
 		return err
 	}

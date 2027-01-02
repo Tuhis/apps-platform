@@ -120,7 +120,11 @@ func (p *Publisher) AdminStop(ctx context.Context, by User, app string) error {
 	if err := p.setStopped(ctx, by, app, true); err != nil {
 		return err
 	}
-	if err := p.at(ctx, app).stop(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
+	pl := p.at(ctx, app)
+	if pl.home != nil { // visits end at once, also if the computer is away
+		p.tellRelayNow(ctx)
+	}
+	if err := pl.stop(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
 		return &halfDone{text: "the author can't change " + app + " any more, but it may still run. This is tried again every half a minute", err: err}
 	}
 	return nil
@@ -130,13 +134,17 @@ func (p *Publisher) AdminRelease(ctx context.Context, by User, app string) error
 	if err := p.setStopped(ctx, by, app, false); err != nil {
 		return err
 	}
+	pl := p.at(ctx, app)
+	if pl.home != nil {
+		p.tellRelayNow(ctx)
+	}
 	// It starts when its author's pause ends.
 	if r, err := p.db.ExecContext(ctx, `UPDATE apps SET paused_ran = true WHERE name = $1 AND live <> 0 AND `+ownerPaused, app); err != nil {
 		return err
 	} else if n, _ := r.RowsAffected(); n == 1 {
 		return nil
 	}
-	if err := p.at(ctx, app).start(ctx, app); err != nil {
+	if err := pl.start(ctx, app); err != nil {
 		return &halfDone{text: "the author can change " + app + " again, but it didn't start", err: err}
 	}
 	return nil

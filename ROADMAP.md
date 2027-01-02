@@ -36,7 +36,7 @@ change on the private side".
 | R17 | [Faster builds](#r17--faster-builds) | ✅ done 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md) |
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
-| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` is built 2027-01-02, which nobody notices yet. Next: `HC2` |
+| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` and `HC2` are built 2027-01-02, which nobody notices yet. Next: `HC3` |
 | R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | 🔧 designed 2027-01-02: [`docs/21`](docs/21-people-from-the-login.md). `PL1` to `PL4` are built, and their checks in production are left |
 | R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | ✅ done 2027-01-02, from [`docs/22`](docs/22-share-panel.md) |
 
@@ -519,7 +519,10 @@ tried on Debian and Ubuntu and works.
 
 - `HC1` is built, 2027-01-02. Its tests pass, and so do those of the release before on the new tables. Nothing can
   place an app at home yet. Left: a look at production after its release.
-- Next: `HC2`.
+- `HC2` is built, 2027-01-02, and its tests pass with the relay, the publisher and the computer's side of the
+  connection together. Left: to run it. That needs an address for the relay, its two keys, and a proxy that goes by
+  `X-Apps-Place`, all on the private side ([README](README.md#the-relay)). Until then nothing changes for anybody.
+- Next: `HC3`.
 
 ## R21 — People as the login knows them
 

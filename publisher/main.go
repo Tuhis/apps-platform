@@ -21,6 +21,7 @@ import (
 	"github.com/Tuhis/apps-platform/publisher/internal/check"
 	"github.com/Tuhis/apps-platform/publisher/internal/publisher"
 	"github.com/Tuhis/apps-platform/publisher/internal/registrar"
+	"github.com/Tuhis/apps-platform/publisher/internal/relay"
 )
 
 // The release, which the image's build sets.
@@ -46,6 +47,13 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "registrar" {
 		if err := makeAccounts(slog.New(slog.NewJSONHandler(os.Stdout, nil))); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "relay" {
+		if err := relayHomes(slog.New(slog.NewJSONHandler(os.Stdout, nil))); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)
 		}
@@ -146,6 +154,12 @@ func command(args []string) (method, path string) {
 		path = "/creator-link-end/" + url.PathEscape(args[2])
 	case len(args) == 2 && args[0] == "admin" && args[1] == "creator-invites":
 		method, path = http.MethodGet, "/creator-invites"
+	case len(args) == 2 && args[0] == "admin" && args[1] == "computers":
+		method, path = http.MethodGet, "/computers"
+	case len(args) == 4 && args[0] == "admin" && args[1] == "computers":
+		path = "/computers/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
+	case len(args) == 3 && args[0] == "admin" && args[1] == "computer-cut-off":
+		path = "/computer-cut-off/" + url.PathEscape(args[2])
 	case len(args) == 4 && args[0] == "admin" && args[1] == "creator-invites":
 		path = "/creator-invites/" + url.PathEscape(args[2]) + "/" + url.PathEscape(args[3])
 	case len(args) == 3 && args[0] == "admin" && args[1] == "access":
@@ -171,6 +185,7 @@ func admin(args []string) error {
 			"  access <app> [everyone | invited | add <who> | remove <who>] | access-compare [give <app> [<who>] | drop <app> [<who>]] | access-ask-all | access-close-all |\n" +
 			"  invites | invite-end <app> | creator-links | creator-link-end <link> |\n" +
 			"  creator-invites [<username or ID> <number>] |\n" +
+			"  computers [<username or ID> <number>] | computer-cut-off <computer> |\n" +
 			"  alarms | alarm-ack <alarm> | alarm-test |\n" +
 			"  limits <app> [default | memory=<MB> cpu=<thousandths of a core> data=<MB>] |\n" +
 			"  limits --user <username or ID> [default | memory=<MB> disk=<MB>]")
@@ -239,7 +254,9 @@ func accessCheck(log *slog.Logger) error {
 	defer stop()
 	c := access.New(cfg, log)
 	go c.Run(ctx)
-	s := check.Server(listen, check.Handler(c, domain, console, log))
+	places := check.NewPlaces(strings.TrimSuffix(os.Getenv("RELAY_STATUS_URL"), "/"), log) // optional
+	go places.Run(ctx)
+	s := check.Server(listen, check.Handler(c, places, domain, console, log))
 	failed := make(chan error, 2)
 	go func() { failed <- s.ListenAndServe() }()
 	go func() { failed <- publisher.Server(status, check.Status(c)).ListenAndServe() }()
@@ -252,6 +269,44 @@ func accessCheck(log *slog.Logger) error {
 	end, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 	return s.Shutdown(end)
+}
+
+// relayHomes is a program of its own too: creators' computers connect to it from
+// anywhere, so it has none of the publisher's access.
+func relayHomes(log *slog.Logger) error {
+	env, missing := settings()
+	cfg := relay.Config{Domain: env("APPS_DOMAIN"), KeyFile: env("RELAY_KEY_FILE")}
+	// Each has an address of its own, so that what may reach one can't reach the
+	// others.
+	computers, orders, visits, status := env("LISTEN"), env("ORDERS_LISTEN"), env("VISITS_LISTEN"), env("METRICS_LISTEN")
+	if err := missing(); err != nil {
+		return err
+	}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	g := relay.New(cfg, log)
+	defer g.Close()
+	failed := make(chan error, 4)
+	serve := func(addr string, h http.Handler) *http.Server {
+		s := relay.Server(addr, h)
+		go func() { failed <- s.ListenAndServe() }()
+		return s
+	}
+	serve(computers, g.Computers())
+	serve(orders, g.Publisher())
+	v := serve(visits, g.Visits())
+	serve(status, g.Status())
+	log.Info("relaying", "version", version, "listen", computers)
+	select {
+	case err := <-failed:
+		return err
+	case <-ctx.Done():
+	}
+	// Short, as WebSockets wouldn't end, and computers should find the next copy.
+	end, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	v.Shutdown(end)
+	return nil
 }
 
 // makeAccounts is a program of its own because of its credential for the login,
@@ -344,6 +399,10 @@ func run(log *slog.Logger) error {
 	cfg.SecretsPublicKey = os.Getenv("SECRETS_PUBLIC_KEY")       // optional
 	cfg.AccountClient = os.Getenv("ACCOUNT_CLIENT_ID")           // optional
 	cfg.KeysClient = os.Getenv("ACCOUNT_KEYS_CLIENT_ID")         // optional, and needs the registrar
+	// Optional, and without it nobody can connect a computer.
+	if cfg.RelayURL = strings.TrimSuffix(os.Getenv("RELAY_URL"), "/"); cfg.RelayURL != "" {
+		cfg.RelayKeyFile, cfg.RelayAddress, cfg.OrdersKeyFile = env("RELAY_KEY_FILE"), env("RELAY_ADDRESS"), env("ORDERS_KEY_FILE")
+	}
 	listen, metrics := env("LISTEN"), env("METRICS_LISTEN")
 	if err := missing(); err != nil {
 		return err
@@ -359,7 +418,7 @@ func run(log *slog.Logger) error {
 	led := make(chan struct{})
 	go func() {
 		defer close(led)
-		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill, p.KeepJoins, p.TendHomes, p.FollowLogin)
+		p.Lead(ctx, p.Follow, p.Housekeep, p.Notify, p.Watch, p.SendSecrets, p.CollectLogs, p.Measure, p.KeepAccess, p.WatchAlarms, p.Drill, p.KeepJoins, p.TendHomes, p.FollowLogin, p.KeepRelay)
 	}()
 
 	s := publisher.Server(listen, p.Handler())

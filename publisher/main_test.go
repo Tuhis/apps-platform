@@ -47,6 +47,12 @@ func TestAdminCommands(t *testing.T) {
 		"admin creator-invites anna 3": "POST /creator-invites/anna/3",
 		"admin creator-invites anna":   "",
 
+		"admin computers":          "GET /computers",
+		"admin computers anna 2":   "POST /computers/anna/2",
+		"admin computers anna":     "",
+		"admin computer-cut-off 7": "POST /computer-cut-off/7",
+		"admin computer-cut-off":   "",
+
 		"admin access":              "",
 		"admin access-compare give": "",
 		"admin access todo add a b": "",
