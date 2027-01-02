@@ -155,7 +155,7 @@ type invitee struct {
 // invitedBy are those whom someone brought, the newest first. If own is set, only
 // with an invite and not as an operator.
 func (p *Publisher) invitedBy(ctx context.Context, user string, own bool) (all []invitee, err error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT users.id, users.name, at FROM creator_joins j JOIN creator_links l ON l.id = j.link JOIN users ON users.id = j.user_id
+	rows, err := p.db.QueryContext(ctx, `SELECT users.id, `+userName+`, at FROM creator_joins j JOIN creator_links l ON l.id = j.link JOIN users ON users.id = j.user_id
 		WHERE maker = $1 AND (by_invite OR NOT $2) AND state IN ('recorded', 'done') ORDER BY at DESC, j.id DESC`, user, own)
 	if err != nil {
 		return nil, err
@@ -176,7 +176,7 @@ func (p *Publisher) invitedBy(ctx context.Context, user string, own bool) (all [
 // inviterOf is whose link made someone a creator, or nil.
 func (p *Publisher) inviterOf(ctx context.Context, user string) (inviter *User, byInvite bool, err error) {
 	inviter = &User{}
-	err = p.db.QueryRowContext(ctx, `SELECT users.id, users.name, by_invite FROM creator_joins j JOIN creator_links l ON l.id = j.link JOIN users ON users.id = maker
+	err = p.db.QueryRowContext(ctx, `SELECT users.id, `+userName+`, by_invite FROM creator_joins j JOIN creator_links l ON l.id = j.link JOIN users ON users.id = maker
 		WHERE user_id = $1 AND state IN ('recorded', 'done') ORDER BY j.id DESC LIMIT 1`, user).Scan(&inviter.ID, &inviter.Name, &byInvite)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, false, nil

@@ -59,11 +59,12 @@ func (p *Publisher) askLogin(ctx context.Context) error {
 		return err
 	}
 	defer unlock()
-	return p.askLoginLocked(ctx)
+	return p.askLoginLocked(ctx, true)
 }
 
-// askLoginLocked needs the lock, so that an answer never replaces a newer one.
-func (p *Publisher) askLoginLocked(ctx context.Context) error {
+// askLoginLocked needs the lock, so that an answer never replaces a newer one. Who
+// is missing only counts in the answers that come at their time.
+func (p *Publisher) askLoginLocked(ctx context.Context, counts bool) error {
 	if _, err := p.db.ExecContext(ctx, `UPDATE login_state SET tried = $1`, time.Now().Unix()); err != nil {
 		return err
 	}
@@ -75,7 +76,10 @@ func (p *Publisher) askLoginLocked(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	return p.copyPeople(ctx, all)
+	if len(all) > 0 && !slices.ContainsFunc(all, func(a registrar.Person) bool { return a.There }) {
+		return fmt.Errorf("the login says that it has none of %d people, which counts for nothing", len(all))
+	}
+	return p.copyPeople(ctx, all, counts)
 }
 
 // answerAbout returns the login's answer about everyone with a role or an app,
@@ -117,17 +121,26 @@ func (p *Publisher) answerAbout(ctx context.Context, now *access.Standing) (all 
 
 // copyPeople replaces the copy by a whole answer. Of someone whom the login
 // doesn't know, what it said before stays.
-func (p *Publisher) copyPeople(ctx context.Context, all []registrar.Person) error {
+func (p *Publisher) copyPeople(ctx context.Context, all []registrar.Person, counts bool) error {
 	return inTx(ctx, p.db, func(tx *sql.Tx) error {
 		ids := make([]string, 0, len(all))
 		for _, a := range all {
 			ids = append(ids, a.ID)
 			if !a.There {
+				if !counts {
+					continue
+				}
+				now := time.Now().Unix()
+				if _, err := tx.ExecContext(ctx, `INSERT INTO login_people (user_id, name, full_name, email, checked, enabled, missing, missing_since) VALUES ($1, '', '', '', false, true, 1, $2::bigint)
+					ON CONFLICT (user_id) DO UPDATE SET missing = login_people.missing + 1, missing_since = CASE WHEN login_people.missing = 0 THEN $2 ELSE login_people.missing_since END`, a.ID, now); err != nil {
+					return err
+				}
 				continue
 			}
 			name, full := loginNames(a)
 			if _, err := tx.ExecContext(ctx, `INSERT INTO login_people (user_id, name, full_name, email, checked, enabled) VALUES ($1, $2, $3, $4, $5, $6)
-				ON CONFLICT (user_id) DO UPDATE SET name = excluded.name, full_name = excluded.full_name, email = excluded.email, checked = excluded.checked, enabled = excluded.enabled`,
+				ON CONFLICT (user_id) DO UPDATE SET name = excluded.name, full_name = excluded.full_name, email = excluded.email, checked = excluded.checked, enabled = excluded.enabled,
+					missing = 0, missing_since = 0, asked = false, confirmed = false`,
 				a.ID, name, full, address(a.Email), a.Checked, a.Enabled); err != nil {
 				return err
 			}
@@ -184,7 +197,7 @@ func (p *Publisher) lookAgain(ctx context.Context) bool {
 			if time.Since(time.Unix(tried, 0)) < askLoginAgain {
 				return false
 			}
-			err = p.askLoginLocked(ctx)
+			err = p.askLoginLocked(ctx, false)
 		}
 	}
 	if err != nil {
@@ -199,7 +212,7 @@ func (p *Publisher) known(ctx context.Context) ([]person, error) {
 	if err != nil || !p.cfg.PeopleFromLogin {
 		return all, err
 	}
-	rows, err := p.db.QueryContext(ctx, `SELECT user_id, name, full_name, CASE WHEN checked OR NOT $1 THEN email ELSE '' END FROM login_people ORDER BY name, user_id`, p.cfg.CheckedEmailsOnly)
+	rows, err := p.db.QueryContext(ctx, `SELECT user_id, name, full_name, CASE WHEN checked OR NOT $1 THEN email ELSE '' END FROM login_people WHERE name <> '' ORDER BY name, user_id`, p.cfg.CheckedEmailsOnly)
 	if err != nil {
 		return nil, err
 	}

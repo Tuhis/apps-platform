@@ -75,6 +75,11 @@ type OperatorWho struct {
 	Operator  bool
 	First     Time // zero for never
 	Paused    Time // since when, or zero
+	Gone      bool // there is no account any more, which is why
+	Deletion  Time // when they are deleted then, unless it is held
+	Held      bool
+	AtOnce    bool // they are being deleted
+	Unsure    bool // the login says they are gone, and an operator has to say whether that is so
 	Apps      string
 	Invites   int    // how many people they may still invite
 	InvitedBy string // the name of whose link made them a creator, or empty

@@ -72,6 +72,14 @@ func init() {
 	paused := robin
 	paused.Paused = morning
 	add("operator-person-paused", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: paused, Limits: together, Apps: []console.OperatorApp{{Name: "pizza-poll", State: console.State{Kind: "stopped", Text: "Stopped while its author is paused"}, By: ""}}})
+	gone := paused
+	gone.Gone, gone.Deletion = true, morning.Add(7*24*time.Hour)
+	add("operator-person-gone", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: gone, Limits: together})
+	gone.Held = true
+	add("operator-person-held", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: gone, Limits: together})
+	unsure := robin
+	unsure.Unsure = true
+	add("operator-person-unsure", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: unsure, Limits: together})
 	add("operator-person-invites", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: inviter, Limits: together, By: &alex,
 		Invites: &console.OperatorInvites{Left: 3, Open: "1 link is open", Change: true, Came: []console.Phrase{{Name: "toni", Link: "/operator/people/toni"}, {Name: Awful, Link: "/operator/people/mika"}}}})
 	invited := toni

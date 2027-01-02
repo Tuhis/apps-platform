@@ -475,6 +475,26 @@ pause. The console and `admin users` show who is paused. Someone who has apps bu
 If the setting is switched off, those who are paused stay so: `admin resume <username or ID>` ends
 it. With the setting, only the login does.
 
+### People who are gone from the login
+
+With the same setting, whoever has no account in the login any more is paused too, and **deleted here after
+7 days, with their apps and the data**. It counts once three answers in a row say so, over ten minutes.
+The operator is notified then, again a day before the deletion, and when it is done. What is deleted: role, places on
+guest lists, links, apps with their versions, data and secrets, limits, and the name and address. What stays: the ID, the audit log, and
+the names of the apps, which nobody else gets. The VM keeps the data [14 days longer](#the-worker), as of any deleted app. If the login knows the ID again before that, the pause ends and all is as before.
+
+On the person's page in the console, or with a command, an operator can change that:
+
+| `admin …` | |
+|---|---|
+| `hold <username or ID>` | They stay paused and aren't deleted |
+| `unhold <username or ID>` | They are after all, at least a day after another notification |
+| `delete-person <username or ID>` | They are deleted now |
+| `gone <username or ID>` | The login is right that they are gone. Asked for if more than three would be within a day, as that may be a fault of the login: until then nothing happens to them |
+
+`apps_publisher_people_waiting` is how many wait for the last one, and needs an alert if it isn't 0. Without
+an answer of the login in the last 20 minutes nobody is deleted, except by `delete-person`.
+
 ### Invite links
 
 An app's author can make a link in the console or through an agent (`invite_link`). Whoever

@@ -290,11 +290,15 @@ func whyNoNumbers(use *usage) console.Words {
 var roleTexts = map[access.Role]string{access.Creator: "Creator", access.Viewer: "Viewer", "": "No role"}
 
 func whoIs(u person, now *access.Standing, paused map[string]*pausedPerson) console.OperatorWho {
-	var since time.Time
-	if one := paused[u.id]; one != nil {
-		since = one.since
+	one := paused[u.id]
+	if one == nil {
+		one = &pausedPerson{}
 	}
-	return console.OperatorWho{Paused: since, Name: u.name, ID: u.id, Role: roleTexts[now.Roles[u.id]], Operator: now.Operators[u.id], First: u.firstSeen,
+	var deletion time.Time
+	if one.why == whyGone {
+		deletion = one.deletion()
+	}
+	return console.OperatorWho{Paused: one.since, Gone: one.why == whyGone, Deletion: deletion, Held: one.held, AtOnce: one.atOnce, Unsure: one.unsure, Name: u.name, ID: u.id, Role: roleTexts[now.Roles[u.id]], Operator: now.Operators[u.id], First: u.firstSeen,
 		Apps: capital(counted(u.apps, "app", "apps")) + ".", Invites: u.invites, InvitedBy: u.invitedBy}
 }
 
@@ -316,7 +320,7 @@ func (p *Publisher) operatorPeople(rw http.ResponseWriter, r *http.Request, u Us
 		p.log.Error("asking for the roles", "err", err)
 		return errCantAsk
 	}
-	paused, err := pauses(r.Context(), p.db)
+	paused, err := p.pausedOrUnsure(r.Context())
 	if err != nil {
 		return err
 	}
@@ -366,7 +370,7 @@ func (p *Publisher) personPage(ctx context.Context, id string) (*console.Operato
 		p.log.Error("asking for the roles", "err", err)
 		return nil, errCantAsk
 	}
-	paused, err := pauses(ctx, p.db)
+	paused, err := p.pausedOrUnsure(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -759,7 +763,7 @@ func (p *Publisher) asksAboutPerson(ctx context.Context, r *http.Request) (*cons
 		page.Facts = []console.OperatorFact{mind(phrase("Nobody with this ID has been here yet. Check that it is right."))}
 	}
 	if !who.Paused.IsZero() {
-		page.Facts = append(page.Facts, mind(phrase("They are paused, as their account is disabled in the login. What you choose here counts when that ends.")))
+		page.Facts = append(page.Facts, mind(phrase("They are paused, which their account in the login decides. What you choose here counts when that ends.")))
 	}
 	return page, nil
 }
@@ -823,6 +827,46 @@ func (p *Publisher) mindMadeByLink(ctx context.Context, page *console.OperatorCh
 		page.Facts = append(page.Facts, mind(phrase("This account was made through an invite link. "+before+", take it out of the group for such accounts in the login’s administration. Until then, the registrar’s credential can take it over.")))
 	}
 	return err
+}
+
+// askGone is for decideGone.
+func (p *Publisher) askGone(what string) func(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
+	return func(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
+		page, err := p.asksAboutPerson(ctx, r)
+		if err != nil {
+			return nil, err
+		}
+		who, name := page.Who, console.Phrase{Name: page.Who.Shown()}
+		with, err := withTheirApps(ctx, p.db, who.ID)
+		if err != nil {
+			return nil, err
+		}
+		goes := phrase("Deleted are their role, their places on guest lists, their links, and the name that is known here" + with + ".")
+		if with == "" {
+			goes = phrase("Deleted are their role, their places on guest lists, their links, and the name that is known here. They have no apps.")
+		}
+		page.Facts = []console.OperatorFact{notified}
+		switch what {
+		case holdGone:
+			page.Heading = []console.Phrase{phrase("Keep"), {Name: name.Name, Text: " here?"}}
+			page.Lines = [][]console.Phrase{{phrase("They stay paused, and nothing of theirs is deleted until you say so. Use it to fetch their data, or to bring the account back in the login.")}}
+			page.Button = []console.Phrase{phrase("Don’t delete them")}
+		case unholdGone:
+			page.Heading = []console.Phrase{phrase("Let"), {Name: name.Name, Text: " be deleted?"}}
+			page.Lines = [][]console.Phrase{{phrase("It happens seven days after the account was gone, and at least a day after another notification.")}, {goes}}
+			page.Button = []console.Phrase{phrase("Let it happen")}
+		case confirmGone:
+			page.Heading = []console.Phrase{phrase("Is the account of"), {Name: name.Name, Text: " really gone?"}}
+			page.Lines = [][]console.Phrase{{phrase("The login says so about many people at once, which can also be a fault there, or an old backup. Look in the login’s administration first. If you agree, they are paused now and deleted after seven days.")}, {goes}}
+			page.Button, page.Danger = []console.Phrase{phrase("Yes, it is gone")}, true
+		case deleteGone:
+			page.Heading = []console.Phrase{phrase("Delete"), {Name: name.Name, Text: " now?"}}
+			page.Lines = [][]console.Phrase{{phrase("This doesn’t wait for the seven days.")}, {goes}}
+			page.Type = "Type their name, or their ID, to delete them"
+			page.Button, page.Danger = []console.Phrase{phrase("Delete them")}, true
+		}
+		return page, nil
+	}
 }
 
 func (p *Publisher) askOperator(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {

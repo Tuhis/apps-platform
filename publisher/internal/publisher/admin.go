@@ -282,7 +282,7 @@ func (p *Publisher) MetricsHandler() http.Handler {
 	mux.HandleFunc("GET /metrics", func(rw http.ResponseWriter, r *http.Request) {
 		var users, apps, unsent, oldest, live, failed int64
 		err := p.db.QueryRowContext(r.Context(), `SELECT
-			(SELECT count(*) FROM users),
+			(SELECT count(*) FROM users WHERE removed IS NULL),
 			(SELECT count(*) FROM apps WHERE deleted IS NULL),
 			(SELECT count(*) FROM outbox WHERE sent IS NULL),
 			(SELECT coalesce(unixepoch() - min(time), 0) FROM outbox WHERE sent IS NULL),
@@ -326,7 +326,8 @@ func (p *Publisher) MetricsHandler() http.Handler {
 				if age, err := p.sinceAnswer(r.Context()); err != nil {
 					p.log.Error("metrics", "err", err)
 				} else {
-					all = append(all, metric{"login_answer_age_seconds", "gauge", "Time since the login last told about everyone with a role.", age})
+					all = append(all, metric{"login_answer_age_seconds", "gauge", "Time since the login last told about everyone with a role.", age},
+						metric{"people_waiting", "gauge", "People who are gone from the login, and the operator has to say whether that is so, as they are many at once: publisher admin gone.", p.goneWaiting.Load()})
 				}
 			}
 			if p.cfg.LogsURL != "" {

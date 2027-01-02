@@ -39,6 +39,9 @@ func (p *Publisher) roleRoutes(mux *http.ServeMux) {
 	handle("GET /users", p.adminUsers)
 	handle("POST /role/{user}/{role}", p.adminRole)
 	handle("POST /resume/{user}", p.adminResume)
+	for _, what := range []string{holdGone, unholdGone, deleteGone, confirmGone} {
+		handle("POST /"+what+"/{user}", p.adminGone(what))
+	}
 	p.sharingRoutes(handle)
 	handle("POST /operator/{user}/{on}", p.adminOperator)
 	p.inviteRoutes(handle)
@@ -345,7 +348,7 @@ func (p *Publisher) people(ctx context.Context) ([]person, error) {
 	rows, err := p.db.QueryContext(ctx, `SELECT id, users.name, full_name, first_seen, count(apps.name) FILTER (WHERE deleted IS NULL), invites,
 			coalesce((SELECT m.name FROM creator_joins j JOIN creator_links l ON l.id = j.link JOIN users m ON m.id = maker
 				WHERE user_id = users.id AND state IN ('recorded', 'done') ORDER BY j.id DESC LIMIT 1), '')
-		FROM users LEFT JOIN apps ON owner = id GROUP BY id ORDER BY users.name, id`)
+		FROM users LEFT JOIN apps ON owner = id WHERE users.removed IS NULL GROUP BY id ORDER BY users.name, id`)
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +393,7 @@ func (p *Publisher) adminUsers(ctx context.Context, rw http.ResponseWriter, _ *h
 			role, operates = "unknown", "unknown"
 		}
 		if paused[id] != nil {
-			role += " (paused)"
+			role += access.Role(" (paused, " + paused[id].why + ")")
 		}
 		fmt.Fprintf(w, "%s\t%.70s\t%s\t%s\t%d\t%s\n", name, id, role, visit, apps, operates)
 	}
