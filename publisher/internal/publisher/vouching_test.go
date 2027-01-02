@@ -532,9 +532,11 @@ func TestWhenNobodyVouches(t *testing.T) {
 		t.Fatal(resp.StatusCode, text)
 	}
 	n.send(as{}, "GET", link+"/new", nil)
-	f.set(`{"result":"in use"}`, false)
-	if resp, text := n.fills(link, newPerson("yuri")); resp.StatusCode != 503 {
-		t.Fatal(resp.StatusCode, text)
+	for answer, want := range map[string]string{`{"result":"in use"}`: "ask the operator for a password", `{"result":"address in use"}`: "There is an account with this email address"} {
+		f.set(answer, false)
+		if resp, text := n.fills(link, newPerson("yuri")); resp.StatusCode != 400 || !strings.Contains(text, want) {
+			t.Fatal(resp.StatusCode, text)
+		}
 	}
 	f.set("", false)
 	n.begins(link, "yuri")

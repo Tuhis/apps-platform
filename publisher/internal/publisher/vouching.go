@@ -249,7 +249,7 @@ func (p *Publisher) vouchFor(ctx context.Context, app, secret, form, earlier str
 					return "", &badPerson{name: n.Username, goOn: true, username: "You have begun with this username. Go on with it, or choose another."}
 				}
 			case !errors.Is(err, registrar.ErrGone):
-				return "", errors.Join(errNewOnly, err)
+				return "", notVouched(err, n.Username, true)
 			}
 			again = true
 		}
@@ -286,15 +286,21 @@ func (p *Publisher) vouchFor(ctx context.Context, app, secret, form, earlier str
 	if place != 0 {
 		p.giveBack(ctx, k, place)
 	}
+	return "", notVouched(err, n.Username, again)
+}
+
+// notVouched is what someone hears of an error of the registrar's. again is whether
+// they may have made that account themselves, a moment ago.
+func notVouched(err error, name string, again bool) error {
 	switch {
 	case errors.Is(err, registrar.ErrInUse) && again:
-		return "", &badPerson{name: n.Username, username: "This username is in use. If you have just made that account yourself, ask the operator for a password. Or choose another username."}
+		return &badPerson{name: name, username: "This username is in use. If you have just made that account yourself, ask the operator for a password. Or choose another username."}
 	case errors.Is(err, registrar.ErrInUse):
-		return "", &badPerson{name: n.Username, username: "This username is in use. Choose another."}
+		return &badPerson{name: name, username: "This username is in use. Choose another."}
 	case errors.Is(err, registrar.ErrAddressInUse):
-		return "", &badPerson{name: n.Username, email: "There is an account with this email address. If it is yours, open the link again and choose “I have an account”."}
+		return &badPerson{name: name, email: "There is an account with this email address. If it is yours, open the link again and choose “I have an account”."}
 	}
-	return "", errors.Join(errNewOnly, err)
+	return errors.Join(errNewOnly, err)
 }
 
 // toLogin begins a trip to the login, which comes back to newPath. Nothing of it is
