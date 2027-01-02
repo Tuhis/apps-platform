@@ -39,17 +39,17 @@ func withRelay(e *env) *relayed {
 		}
 	}
 	r.restart = func() {
-		if before := r.now.Swap(relay.New(relay.Config{Domain: e.cfg.AppsDomain, KeyFile: dir + "/relay"}, slog.New(slog.DiscardHandler))); before != nil {
+		if before := r.now.Swap(relay.New(relay.Config{Domain: e.cfg.AppsDomain, Address: r.computers.URL, KeyFile: dir + "/relay"}, slog.New(slog.DiscardHandler))); before != nil {
 			before.Close()
 		}
 	}
-	r.restart()
 	serve := func(which func(*relay.Relay) http.Handler) *httptest.Server {
 		s := httptest.NewServer(http.HandlerFunc(func(rw http.ResponseWriter, q *http.Request) { which(r.now.Load()).ServeHTTP(rw, q) }))
 		e.t.Cleanup(s.Close)
 		return s
 	}
 	r.computers, r.visits = serve((*relay.Relay).Computers), serve((*relay.Relay).Visits)
+	r.restart()
 	e.cfg.RelayURL, e.cfg.RelayKeyFile, e.cfg.OrdersKeyFile = serve((*relay.Relay).Publisher).URL, dir+"/relay", dir+"/orders"
 	e.cfg.RelayAddress = r.computers.URL
 	e.start()
@@ -455,7 +455,9 @@ func TestTwoNewComputersOfOneName(t *testing.T) {
 
 // Gone from the login, see gone.go.
 func TestADeletedPersonsComputerIsCutOff(t *testing.T) {
-	r := withRelay(setup(t))
+	e, _ := enforced(t) // with a store of its own, as anna's role goes too
+	r := withRelay(e)
+	r.role(bob, access.Creator)
 	r.allow(anna, "1")
 	r.allow(bob, "1")
 	attic, cellar := r.connects(anna, "attic"), r.connects(bob, "cellar")
