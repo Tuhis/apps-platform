@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.10.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.9.0...publisher/v1.10.0) (2027-01-02)
+
+
+### Features
+
+* **publisher:** the relay, and connecting a computer of one's own (R20) ([#150](https://github.com/Tuhis/apps-platform/issues/150)) ([cb1ef71](https://github.com/Tuhis/apps-platform/commit/cb1ef717e918bde8206be9ca21ad4c42d9a05c16))
+
 ## [1.9.0](https://github.com/Tuhis/apps-platform/compare/publisher/v1.8.0...publisher/v1.9.0) (2027-01-02)
 
 
