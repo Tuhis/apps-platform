@@ -1,14 +1,16 @@
 # Builds and tests the VM (nixos/) and the worker in it (cmd/, internal/).
 #
 # - changes: says whether a pull request touches the VM, or only the publisher,
-#   which two of the tests run beside it. The workflow runs on
+#   which a few of the tests run beside it, or only the program for creators' own
+#   computers (home.nix). The workflow runs on
 #   every pull request, without path filters, because main's ruleset requires
 #   changes and check: a workflow that is filtered out never reports, and the
 #   pull request waits forever, while a skipped job counts as passed. Both are
 #   required, or a failed changes job would skip check and let it through.
 # - go and tests (pull requests that touch the VM, and main): the worker's own tests, and
 #   the tests in nixos/tests, which boot the VM. check says whether all of them passed.
-#   A pull request that touches only the publisher gets the two secrets tests alone.
+#   A pull request that touches only the publisher gets the two secrets tests, and one that
+#   touches only the home worker or the relay the two home tests.
 # - image (main only): pushes the disk image as ghcr.io/tuhis/apps-vm:<UTC time>.
 #   It is used only for a new or reset root disk. A running VM gets changes from
 #   comin, which doesn't wait for this workflow.
@@ -58,13 +60,21 @@ jobs:
         run: |
           vm=true
           # The longest first, in case not all of them get a runner at once.
-          checks='["secrets-keys", "secrets-loss", "worker-secrets", "worker-records", "worker-deploys", "worker-toolchain", "network-connections-output", "limits-reboot", "limits-disk-space", "limits-reports", "network-answers", "limits-cpu", "network-speed", "limits-disk-speed", "worker-updates", "network-headers", "isolation", "limits-server", "limits-memory", "system"]'
+          home='"home-apps", "home-network"'
+          checks='["home-apps", "home-network", "secrets-keys", "secrets-loss", "worker-secrets", "worker-records", "worker-deploys", "worker-toolchain", "network-connections-output", "limits-reboot", "limits-disk-space", "limits-reports", "network-answers", "limits-cpu", "network-speed", "limits-disk-speed", "worker-updates", "network-headers", "isolation", "limits-server", "limits-memory", "system"]'
           if [ "$EVENT" = pull_request ]; then
             files=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/nixos :/cmd :/internal :/plugin/templates/go ':/plugin/templates/*/Dockerfile' :/go.mod :/.github/workflows/vm.yml :/.github/actions)
             publisher=$(git diff --name-only --no-renames HEAD^1 HEAD -- :/publisher/go.mod :/publisher/go.sum :/publisher/main.go :/publisher/internal)
-            if [ -z "$files" ]; then
-              checks='["secrets-keys", "secrets-loss"]'
-              [ -n "$publisher" ] || vm=false
+            # What no other test has in it: the program for creators' own computers. And
+            # the relay, which only those tests have from the publisher.
+            others=$(printf %s "$files" | grep -vE '^(cmd/home-worker/|internal/home|nixos/tests/home\.nix$|nixos/tests/testdata/home-)' || true)
+            relay=$(printf %s "$publisher" | grep -E '^publisher/(internal/(relay|check)/|main\.go$|go\.(mod|sum)$)' || true)
+            if [ -z "$others" ]; then
+              checks=
+              [ -z "$publisher" ] || checks='"secrets-keys", "secrets-loss"'
+              [ -z "$files$relay" ] || checks="$home${checks:+, $checks}"
+              [ -n "$checks" ] || vm=false
+              checks="[$checks]"
             fi
           fi
           printf '%s\n' "vm=$vm" "checks=$checks" | tee -a "$GITHUB_OUTPUT"
@@ -111,7 +121,7 @@ jobs:
       # wants of the modules. go.sum already says what they must be, so an old hash
       # is a warning here and not a failure. Only these tests use it, never the VM.
       - name: The hash of the publisher's modules
-        if: startsWith(matrix.check, 'secrets-')
+        if: startsWith(matrix.check, 'secrets-') || startsWith(matrix.check, 'home-')
         run: |
           set -o pipefail
           nix build -L --no-link --no-update-lock-file .#publisher.goModules 2>&1 | tee /tmp/modules && exit
@@ -120,6 +130,17 @@ jobs:
           sed -i -E "s|^( *vendorHash = )\"sha256-.*\";|\1\"$hash\";|" packages.nix
           nix build -L --no-link --no-update-lock-file .#publisher.goModules
           echo "::warning file=nixos/packages.nix::The publisher's Go modules have changed. Set its vendorHash to $hash"
+      # The same for BuildKit's image, whose digest Renovate updates in the home worker.
+      - name: The hash of the home worker's builder
+        if: startsWith(matrix.check, 'home-')
+        run: |
+          set -o pipefail
+          nix build -L --no-link --no-update-lock-file .#homeBuilder 2>&1 | tee /tmp/image && exit
+          hash=$(sed -nE 's/^ *got: *(sha256-[A-Za-z0-9+/=]+)$/\1/p' /tmp/image)
+          [ -n "$hash" ]
+          sed -i -E "s|^( *hash = )\"sha256-.*\"; # of BuildKit's image|\1\"$hash\"; # of BuildKit's image|" packages.nix
+          nix build -L --no-link --no-update-lock-file .#homeBuilder
+          echo "::warning file=nixos/packages.nix::The home worker's builder has changed. Set its hash to $hash"
       # flake.lock belongs to Renovate; CI never rewrites it.
       - name: Build the system
         if: matrix.check == 'system'

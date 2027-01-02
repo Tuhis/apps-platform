@@ -52,11 +52,11 @@ running apps on hardware that one owns, with the same login, sharing and agents.
 |---|---|---|
 | D1 | **Docker on the computer, not a VM of ours.** | A VM takes 3 to 4 GB. The owner asked for something lighter, 2027-01-01. What it costs is under [Containment](#containment) |
 | D2 | **The home worker is a program of its own**, `cmd/home-worker`, and answers the part of the worker's API that the publisher needs for an app. | The worker relies on the VM nearly everywhere: gVisor, disk quotas, slices, the journal, Caddy. What is alike, such as sealed secrets, Docker's API and checking a built image, is shared as packages |
-| D3 | **The home worker decides how a container is confined.** An order says which source, which app and how much memory. There is no field for a mount, a port, a privilege or an option of Docker's. | As in the VM. It is what limits someone who has taken over the publisher |
+| D3 | **The home worker decides how a container is confined.** An order says which source and which app. There is no field for a limit, a mount, a port, a privilege or an option of Docker's, and an order with one more is refused. *Revised 2027-01-02, with HC3: it was to say how much memory too, which D4 leaves to the computer.* | As in the VM. It is what limits someone who has taken over the publisher |
 | D4 | **Limits for all apps together are set on the computer only**: memory, processor, disk. The platform sees them and can't raise them. | The computer does other things too, and it isn't ours |
 | D5 | **Builds use rootless BuildKit, always.** There is no way back to a privileged builder or to `docker build`. If the rootless one can't start, connecting the computer fails and says why. | The owner, 2027-01-02: "sounds like must have". A privileged builder can read the computer's disk, and a step of a plain `docker build` reached the home network ([measured](#the-builder-measured)) |
 | D6 | **Apps and builds reach the public internet only, unless the computer's owner changes that (D15)**, by a firewall rule of our own on the computer, with the VM's rules: ports 80 and 443 and two DNS servers, no private address, not the computer, not each other, and no IPv6. The installer sets it up, and the owner has nothing to do. | Without it, each app is inside the home network. The rule matches only our own networks, so other containers keep what they have |
-| D7 | **No rule, no apps.** The rule is loaded before Docker starts. The home worker looks at it every minute, and stops its apps if it is missing and can't be loaded. Only D15's file turns it off. | It is gone after a reboot, when Docker starts apps by itself. It does survive a restart of Docker |
+| D7 | **No rule, no apps.** Docker starts none of them by itself: the home worker does, after it has seen the rule in place, and it starts again what crashed. It looks every 5 seconds. If the rule was away, it loads it and starts all apps again, as the rule looks only at new connections. If it can't be loaded, apps and builds are stopped. Only D15's file turns it off. *Revised 2027-01-02, with HC3: the rule was to be loaded before Docker starts, and looked at each minute.* | It is gone after a reboot, or when another firewall empties nftables. An order of starting only says what comes first, not that it worked. What it costs: if the home worker isn't running, an app that ends stays down |
 | D8 | **The computer makes its keys when it is connected, and they never leave it**: one to prove who it is, one for secrets. The publisher seals an app's secrets for the computer that the app is on. | No key of the cloud's goes to a home. If the computer is lost, its secrets have to be entered again |
 | D9 | **The computer opens the connection, to a relay.** The publisher's orders are encrypted between it and the home worker, which each know the other's key. The relay can't read or change them. | Home networks let nothing in. The relay is what everybody can reach, so it gets the least trust |
 | D10 | **Each person has a default place for new apps: the cloud, or their computer.** It is the cloud until they change it, in the console only. Connecting a computer asks whether it becomes the default. | The owner, 2027-01-02: apps should be made without asking each time where to run |
@@ -96,7 +96,7 @@ with the VM.
 
 At home there are fewer layers, and OD1 is whether that is enough:
 
-1. An ordinary container: no root, no capabilities, Docker's filter for system calls, a read-only
+1. An ordinary container: no root (an image that wants to be root runs as user 10001, *added 2027-01-02, with HC3*), no capabilities, Docker's filter for system calls, a read-only
    system, and limits for memory, processor and processes.
 2. The firewall rule on the computer (D6). **It doesn't hold against someone who gets root there.**
 
@@ -258,6 +258,8 @@ says so. This needs a change on the private side, and an address there for the r
 Ubuntu keeps ordinary users from making user namespaces, which rootless BuildKit needs. It worked
 with that restriction left on. What the builder's container gets:
 
+- BuildKit's own image, as it is published, pinned by its digest. *Revised 2027-01-02, with HC3: it was to be an image of
+  ours. What we need beside it, a script and the filter, is part of the home worker.*
 - Two capabilities, `SETUID` and `SETGID`, and no others. It isn't privileged.
 - Docker's filter for system calls plus what starting a container takes: `clone`, `clone3`,
   `unshare`, `setns`, `mount`, `umount`, `umount2`, `pivot_root`, `sethostname`, `setdomainname`,
@@ -271,7 +273,8 @@ with that restriction left on. What the builder's container gets:
 once, and `npm install` and `pip install` run again only when the dependencies changed. Each build still gets a new
 container, and builds run one at a time, as BuildKit's state can have only one user. BuildKit removes what was
 least used when the cache is over 10 GB, or a tenth of the disk if that is less. `apps-home cache clear` empties it, and so does
-the home worker when a build can't start with it, after an update for example.
+the home worker when a build can't start with it, after an update for example, or when there is no room for a
+deployment otherwise.
 
 **Go's libraries** come compiled in an image of their own, which `FROM golang:1.27-alpine` then means, so the template's
 Dockerfile stays as it is. The cache alone doesn't spare Go this work: the template compiles everything in one step,
@@ -281,12 +284,25 @@ the computer: with 1 GB, the libraries weren't ready after 7 minutes. Without an
 without it, and take longer. `python` and `node` get no such image, to keep the download small.
 
 The short times for `go` above were measured in this way, with the image made there. `python`, `node` and `go` with
-nothing prepared were each built with an empty cache, so later builds should be faster. HC3 measures that.
+nothing prepared were each built with an empty cache.
 
-**Not tested yet**: the cache's limit. Also a real Raspberry Pi, Ubuntu 24.04, Raspberry Pi OS, a network for each app
-instead of one for all, and a build that runs out of memory or disk. The rule tried here refused private
-addresses and the computer, and didn't yet limit ports or IPv6. `node` was built with the filter off; the
-other templates with the filter above, or with both.
+**As built**, 2027-01-02, with HC3: from the upload until the app answers, by `cmd/home-worker/try.sh`. Ubuntu is
+GitHub's runner, and Debian a virtual machine on a busy computer. Both have four cores.
+
+| | Ubuntu 24.04, x86 | Ubuntu 24.04, ARM | Debian 13, x86 |
+|---|---|---|---|
+| Docker, kernel | 28.0, 7.0 | 28.0, 7.0 | 26.1, 6.12 |
+| `python`, first and after a change | 10 and 13 s | 10 and 13 s | 25 and 18 s |
+| `node`, first and after a change | 12 and 14 s | 12 and 14 s | 34 and 22 s |
+| `go` without its image, first and after a change | 35 and 35 s | 25 and 24 s | 59 and 59 s |
+| `go` with its image, with an empty cache | 11 s | 10 s | 25 s |
+| `go` with its image, after a change | 2 s | 2 s | 5 s |
+
+After a change, `python` and `node` mostly wait for the old version to end: Docker gives it 10 seconds, as in the
+cloud, and these templates don't end when they are asked to.
+
+**Not tested yet**: a real Raspberry Pi and Raspberry Pi OS, which are for M1, and a build that runs out of memory
+or disk.
 
 ### Signed releases
 
@@ -303,8 +319,8 @@ version is in the signed list.
 tests have passed, `home.nix` included. Renovate's updates of Go, BuildKit and the base images are a `fix`
 too (D18), as they are for the publisher's image. The workflow:
 
-1. builds the program, the builder's image and Go's image, all for x86 and ARM,
-2. writes a list with the version and the SHA-256 of each program, each image and the firewall rule,
+1. builds the program and Go's image, both for x86 and ARM. BuildKit's image is pinned in the program,
+2. writes a list with the version and the SHA-256 of each program and each of Go's images. The firewall rule is part of the program,
 3. has GitHub sign the list, and publishes the release.
 
 **An update:**
@@ -313,7 +329,7 @@ too (D18), as they are for the publisher's image. The workflow:
    and its signature, and then what it needs of the rest for its kind of processor.
 2. It checks the signature and who it names, then each file against the list. It refuses a version
    that isn't higher than its own, so an old release with a known flaw can't be put back.
-3. It starts the new version and keeps the old program, images and rule. If the new one isn't connected
+3. It starts the new version and keeps the old program and image. If the new one isn't connected
    within five minutes or can't build a probe, all of them return. Otherwise they are deleted. Apps are Docker's, and keep running meanwhile.
 
 **Until HC5** there are no releases. The owner builds the program and the image from this repo, on a computer

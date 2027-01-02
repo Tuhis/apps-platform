@@ -27,6 +27,7 @@ type Filter struct {
 	Max      int64 // bytes in total
 	MaxFiles int
 	ID       string // valid once Copy has returned without an error
+	Config   string // the same. Docker without containerd's store goes by this one
 
 	out   *tar.Writer
 	blobs map[string]blob // by digest
@@ -291,6 +292,7 @@ func (f *Filter) checkImage() error {
 	if len(manifest.Layers) > maxLayers {
 		return fmt.Errorf("the image has more than %d layers", maxLayers)
 	}
+	f.Config = manifest.Config.Digest
 	// Docker unpacks a layer each time it is listed, unless it already has what
 	// the config says that it unpacks to. An uncompressed one is just that.
 	if len(config.RootFS.DiffIDs) != len(manifest.Layers) {
