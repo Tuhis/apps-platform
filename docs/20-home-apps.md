@@ -180,10 +180,19 @@ The console has a page for the creator's computers. For each: its name, whether 
 limits and rule, and which apps it has. Above them is "New apps run on: the cloud / *name* / …". If
 the computer that is the default is removed or cut off, the default is the cloud again, and the page says so.
 
-Agents' instructions get one paragraph: leave out `run_on` unless the person said where to run the
-app, and say in the end where it runs. `create_app` answers, for example: "Created recipes. It will
-run on your computer *attic*, the default." `run_on: "cloud"` or the computer's name overrides the
-default for that app. Without a computer, neither the parameter nor the paragraph is there.
+Agents are told to leave out `run_on` unless the person said where to run the app, and to say in the
+end where it runs. `create_app` answers, for example: "Created recipes. It will run on the person's
+computer attic, the default." `run_on: "cloud"` or the computer's name overrides the
+default for that app. Without a computer, an agent reads nothing of this.
+
+*Revised 2027-01-02, with HC4:*
+
+- What agents are told is in `create_app`'s description, and was to be a paragraph of the instructions. Claude
+  Code cuts those off after 4,096 characters, and they are almost that long.
+- `create_app` is refused too if the computer is away, and not only the deployment. The app would stay
+  there (D12), so the agent would upload everything for nothing, and then need another name for the cloud.
+- What a computer says about itself is kept each half minute, so the console shows it also while the computer is away.
+  It is what the computer claims, and the publisher decides nothing by it.
 
 ### The firewall rule
 

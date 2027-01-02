@@ -72,9 +72,9 @@ func (p *Publisher) goBackPage(rw http.ResponseWriter, r *http.Request, u User) 
 	case number == s.Live:
 		return refuse("version %d is the one that %s has now", number, app)
 	case s.State == workerAway:
-		return refuse("the app server doesn't answer. Try again in a few minutes")
+		return refuse("%s", s.where("the app server doesn't answer. Try again in a few minutes"))
 	case !s.canGoBackTo(*v):
-		return refuse("the app server can't run version %d any more. Your agent can build it again from its source, if that is still kept", number)
+		return refuse(s.where("the app server")+" can't run version %d any more. Your agent can build it again from its source, if that is still kept", number)
 	}
 	if r.Method == http.MethodPost {
 		if err := p.Rollback(r.Context(), u, app, number); err != nil {

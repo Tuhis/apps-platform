@@ -76,6 +76,9 @@ type fakeWorker struct {
 	losePut  bool                       // the next set is taken, and the answer lost
 	lie      func(*secretSet)           // changes those answers
 	refuseBy map[string]int             // orders that get this status, such as "PUT secrets"
+
+	about  map[string]any // what a computer also tells about itself
+	opened map[string]int // and about its apps
 }
 
 // looked is when the worker's next look is, and so the time of an event that
@@ -160,9 +163,14 @@ func (f *fakeWorker) ServeHTTP(rw http.ResponseWriter, r *http.Request) {
 					about["secrets_error"] = "no key\x1b[2J for them"
 				}
 			}
+			if n := f.opened[name]; n > 0 {
+				about["exceptions"] = n
+			}
 			all = append(all, about)
 		}
-		json.NewEncoder(rw).Encode(map[string]any{"apps": all, "secret_keys": slices.Collect(maps.Keys(f.keys))})
+		answer := map[string]any{"apps": all, "secret_keys": slices.Collect(maps.Keys(f.keys))}
+		maps.Copy(answer, f.about)
+		json.NewEncoder(rw).Encode(answer)
 		return
 	}
 	name, a := parts[1], f.apps[parts[1]]
@@ -1241,7 +1249,7 @@ func TestAgentsAreToldToReadLogs(t *testing.T) {
 	if text := e.must(anna, "deploy", args{"app": "todo", "upload_id": e.upload(anna, "todo", "Dockerfile", "FROM scratch")}); !strings.Contains(text, "Call get_logs") {
 		t.Fatal(text)
 	}
-	text := e.p.instructions()
+	text := e.p.instructions(false)
 	if strings.Contains(text, "{{") || strings.Contains(text, "before the first deploy") {
 		t.Error("the instructions say what isn't true without a public key")
 	}
@@ -1437,7 +1445,7 @@ func TestOthersCantHoldUpAnApp(t *testing.T) {
 	asked := make(chan struct{})
 	go func() {
 		defer close(asked)
-		e.p.CreateApp(t.Context(), User{bob.id, bob.name}, "todo")
+		second(e.p.CreateApp(t.Context(), User{bob.id, bob.name}, "todo", ""))
 	}()
 	select {
 	case <-asked:

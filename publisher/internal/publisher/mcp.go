@@ -70,11 +70,19 @@ func untrusted(what, s string) string {
 
 func (p *Publisher) mcpHandler() http.Handler {
 	log := slog.New(problems{p.log.Handler()})
-	s := mcp.NewServer(&mcp.Implementation{Name: p.cfg.Name, Version: "1"},
-		&mcp.ServerOptions{Logger: log, Instructions: p.instructions()})
-	p.addTools(s)
-	s.AddReceivingMiddleware(p.onlyCreators)
-	h := mcp.NewStreamableHTTPHandler(func(*http.Request) *mcp.Server { return s }, &mcp.StreamableHTTPOptions{
+	// Who has a computer can say where an app runs. Agents of others don't hear of it.
+	servers := map[bool]*mcp.Server{}
+	for _, atHome := range []bool{false, true} {
+		s := mcp.NewServer(&mcp.Implementation{Name: p.cfg.Name, Version: "1"},
+			&mcp.ServerOptions{Logger: log, Instructions: p.instructions(atHome)})
+		p.addTools(s, atHome)
+		s.AddReceivingMiddleware(p.onlyCreators)
+		servers[atHome] = s
+	}
+	h := mcp.NewStreamableHTTPHandler(func(r *http.Request) *mcp.Server {
+		atHome, _ := r.Context().Value(atHomeKey{}).(bool)
+		return servers[atHome]
+	}, &mcp.StreamableHTTPOptions{
 		Stateless: true, JSONResponse: true, Logger: log, MaxRequestBodyBytes: 2 << 20})
 	return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
 		u, ok := userFrom(r.Header)
@@ -88,17 +96,33 @@ func (p *Publisher) mcpHandler() http.Handler {
 			p.failText(rw, r, err)
 			return
 		}
-		h.ServeHTTP(rw, r)
+		theirs, err := p.computers(r.Context(), "owner = $1", u.ID)
+		if err != nil {
+			p.failText(rw, r, err)
+			return
+		}
+		h.ServeHTTP(rw, r.WithContext(context.WithValue(r.Context(), atHomeKey{}, len(theirs) > 0)))
 	})
 }
 
-// instructions says what is true with these settings.
-func (p *Publisher) instructions() string {
+// atHomeKey is where mcpHandler keeps whether someone has a computer.
+type atHomeKey struct{}
+
+// whereToRun is a part of create_app's description, which an agent has read when it
+// makes an app. The instructions have no room: see the test.
+const whereToRun = " It runs where the person chose in the console, which is the cloud or a computer of their own, and stays there. Leave run_on out, unless they said where to run this app, and don't ask them. If their computer doesn't answer, tell them, and don't create the app elsewhere unless they ask for it."
+
+// instructions says what is true with these settings. atHome is for who has a computer.
+func (p *Publisher) instructions(atHome bool) string {
 	before := ""
 	if p.sealer != nil {
 		before = " Works before the first deploy."
 	}
-	return strings.NewReplacer("{{DOMAIN}}", p.cfg.AppsDomain, "{{BEFORE}}", before).Replace(instructions)
+	where := ""
+	if atHome {
+		where = "where the app runs, "
+	}
+	return strings.NewReplacer("{{DOMAIN}}", p.cfg.AppsDomain, "{{BEFORE}}", before, "{{WHERE}}", where).Replace(instructions)
 }
 
 const metadataPath = "/.well-known/oauth-protected-resource"
@@ -155,6 +179,11 @@ type (
 	nameArg struct {
 		Name string `json:"name" jsonschema:"a-z, 0-9 and -, 3 to 40 characters. It becomes the address"`
 	}
+	// createArgs is nameArg for who has a computer.
+	createArgs struct {
+		Name  string `json:"name" jsonschema:"a-z, 0-9 and -, 3 to 40 characters. It becomes the address"`
+		RunOn string `json:"run_on,omitempty" jsonschema:"only if the person said where to run this app: the name of their computer, or cloud. Left out, it runs where they chose in the console"`
+	}
 	appArg struct {
 		App string `json:"app"`
 	}
@@ -198,7 +227,7 @@ func clientOf(ctx context.Context) string {
 	return s
 }
 
-func (p *Publisher) addTools(s *mcp.Server) {
+func (p *Publisher) addTools(s *mcp.Server, atHome bool) {
 	no := false
 	reads := &mcp.ToolAnnotations{ReadOnlyHint: true, OpenWorldHint: &no}
 	adds := &mcp.ToolAnnotations{DestructiveHint: &no, OpenWorldHint: &no}
@@ -215,7 +244,15 @@ func (p *Publisher) addTools(s *mcp.Server) {
 			}
 			var b strings.Builder
 			for _, a := range all {
-				fmt.Fprintf(&b, "%s: %s\n  address: %s\n", a.Name, a.State, p.appURL(a.Name))
+				fmt.Fprintf(&b, "%s: %s\n  address: %s\n", a.Name, a.where(a.State), p.appURL(a.Name))
+				if a.home != nil || atHome {
+					fmt.Fprintf(&b, "  runs %s\n", a.runsOn())
+				}
+				if a.home != nil {
+					if opens := a.home.opens(a.Name, "it"); opens != "" {
+						fmt.Fprintf(&b, "  %s\n", opens)
+					}
+				}
 				if a.Live > 0 {
 					fmt.Fprintf(&b, "  live version: %d\n", a.Live)
 				}
@@ -229,9 +266,11 @@ func (p *Publisher) addTools(s *mcp.Server) {
 					fmt.Fprintf(&b, "  secrets set: %s\n", strings.Join(a.Secrets, " "))
 				}
 				if a.SecretsNote != "" {
-					fmt.Fprintf(&b, "  %s\n", a.SecretsNote)
+					fmt.Fprintf(&b, "  %s\n", a.where(a.SecretsNote))
 				}
-				if a.SecretsError != "" {
+				if a.SecretsError != "" && a.home != nil {
+					b.WriteString("  the computer " + a.home.name + " can't open its secrets. Tell the person" + untrusted("Why", a.SecretsError) + "\n")
+				} else if a.SecretsError != "" {
 					b.WriteString("  the app server can't open its secrets. Tell the person, who can ask the operator" + untrusted("Why", a.SecretsError) + "\n")
 				}
 				if s, err := p.Shared(ctx, u, a.Name); err == nil {
@@ -246,14 +285,23 @@ func (p *Publisher) addTools(s *mcp.Server) {
 			return b.String() + together.String() + p.firstApp(ctx, u), nil
 		})
 
-	add(p, s, &mcp.Tool{Name: "create_app", Annotations: adds,
-		Description: "Reserves a name and address for a new app. Nothing runs until it is deployed."},
-		func(ctx context.Context, u User, in nameArg) (string, error) {
-			if err := p.CreateApp(ctx, u, in.Name); err != nil {
-				return "", err
-			}
-			return fmt.Sprintf("Created %s. Its address will be %s. Next, upload the source: prepare_upload, or put_files if you have no shell with network access.%s", in.Name, p.appURL(in.Name), p.openTo(ctx, u, in.Name)) + p.firstApp(ctx, u), nil
+	create := &mcp.Tool{Name: "create_app", Annotations: adds,
+		Description: "Reserves a name and address for a new app. Nothing runs until it is deployed."}
+	created := func(ctx context.Context, u User, name, on string) (string, error) {
+		where, err := p.CreateApp(ctx, u, name, on)
+		if err != nil {
+			return "", err
+		}
+		return fmt.Sprintf("Created %s.%s Its address will be %s. Next, upload the source: prepare_upload, or put_files if you have no shell with network access.%s", name, where, p.appURL(name), p.openTo(ctx, u, name)) + p.firstApp(ctx, u), nil
+	}
+	if atHome {
+		create.Description += whereToRun
+		add(p, s, create, func(ctx context.Context, u User, in createArgs) (string, error) {
+			return created(ctx, u, in.Name, in.RunOn)
 		})
+	} else {
+		add(p, s, create, func(ctx context.Context, u User, in nameArg) (string, error) { return created(ctx, u, in.Name, "") })
+	}
 
 	add(p, s, &mcp.Tool{Name: "prepare_upload", Annotations: adds,
 		Description: "Returns a shell command that uploads the app's folder. It works once, within 10 minutes. Try this before put_files."},

@@ -518,8 +518,8 @@ func TestSecretBeforeTheFirstDeploy(t *testing.T) {
 	if n := e.restarts("todo"); n != 0 {
 		t.Error("restarts:", n)
 	}
-	if !strings.Contains(e.p.instructions(), "before the first deploy") || len(e.p.instructions()) > 4096 {
-		t.Error("the instructions", len(e.p.instructions()))
+	if !strings.Contains(e.p.instructions(false), "before the first deploy") || len(e.p.instructions(false)) > 4096 {
+		t.Error("the instructions", len(e.p.instructions(false)))
 	}
 }
 

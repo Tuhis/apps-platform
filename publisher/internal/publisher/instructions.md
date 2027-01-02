@@ -4,8 +4,8 @@ This server publishes small web apps at https://<name>.{{DOMAIN}}. The person yo
 
 1. create_app once per app.
 2. Upload the source. From a shell, run the command that prepare_upload returns, in the app's folder. If it can't reach the server, as in a sandbox, use put_files. To change an app, it only needs what changed, with base_version. Source that isn't here: download_source.
-3. deploy with the upload_id. It returns the URL, or the build's or the app's output if it failed. If it still runs, call get_deployment.
-4. Tell the person the URL, and who can open it. You can't open it: it needs their login.
+3. deploy with the upload_id. It returns the URL, or what went wrong. If it still runs, call get_deployment.
+4. Tell the person the URL, {{WHERE}}and who can open it. You can't open it: it needs their login.
 
 # Who can open it
 

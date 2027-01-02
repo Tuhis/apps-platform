@@ -86,11 +86,14 @@ func (e *env) home(w *ways, who as, id string) *fakeWorker {
 	return f
 }
 
-// place creates an app on a computer, which nothing but a test can do yet.
+// place creates an app on a computer, by the ID of that.
 func (e *env) place(who as, app, id string) {
 	e.t.Helper()
-	e.must(who, "create_app", args{"name": app})
-	e.exec(`UPDATE apps SET computer = $1 WHERE name = $2`, id, app)
+	all, err := e.p.computers(e.t.Context(), "id = $1", id)
+	if err != nil || len(all) != 1 {
+		e.t.Fatal(all, err)
+	}
+	e.must(who, "create_app", args{"name": app, "run_on": all[0].name})
 }
 
 func (e *env) deployed(who as, app string) {
@@ -385,3 +388,5 @@ func TestKeysOfComputersArentTheOperators(t *testing.T) {
 		t.Error(apps, err)
 	}
 }
+
+func second[A, B any](_ A, b B) B { return b }

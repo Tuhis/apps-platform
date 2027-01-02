@@ -218,6 +218,8 @@ type state struct {
 	Version  string      `json:"version"`  // of this program
 	Firewall bool        `json:"firewall"` // false: the owner turned it off for apps
 	Problem  string      `json:"problem,omitempty"`
+	Limits   limits      `json:"limits"`    // of each app
+	MemoryMB int64       `json:"memory_mb"` // for all apps together
 }
 
 func (w *Worker) state() *state {
@@ -227,7 +229,9 @@ func (w *Worker) state() *state {
 	}
 	w.mu.Lock()
 	c, allowed := w.config, w.allowed(w.config)
-	s := &state{Apps: []appStatus{}, Keys: append([]string{}, slices.Sorted(maps.Keys(keys))...), Version: w.set.Version, Firewall: c.Firewall}
+	s := &state{Apps: []appStatus{}, Keys: append([]string{}, slices.Sorted(maps.Keys(keys))...), Version: w.set.Version, Firewall: c.Firewall, Limits: w.each(c)}
+	all, _ := w.limits(c)
+	s.MemoryMB = all >> 20
 	if w.closed != nil {
 		s.Problem = w.closed.Error()
 	}

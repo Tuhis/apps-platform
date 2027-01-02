@@ -114,7 +114,7 @@ func TestLimitsHoldAcrossCopies(t *testing.T) {
 	var all sync.WaitGroup
 	for i := range 12 {
 		all.Go(func() {
-			[]*Publisher{first.p, second.p}[i%2].CreateApp(t.Context(), u, fmt.Sprintf("app%d", i))
+			[]*Publisher{first.p, second.p}[i%2].CreateApp(t.Context(), u, fmt.Sprintf("app%d", i), "")
 		})
 	}
 	all.Wait()

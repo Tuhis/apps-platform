@@ -5,12 +5,15 @@ import "time"
 // App is one app's page.
 type App struct {
 	Frame
-	Name   string
-	Open   string // the app's address, or none if there is nothing to open
-	State  State
-	Notice string // what was just done
-	Former bool   // may look and download, and change nothing
-	Panel  *Say   // what is wrong, about "It"
+	Name     string
+	Open     string // the app's address, or none if there is nothing to open
+	State    State
+	Notice   string // what was just done
+	Server   string // who tells about it: "app server", or a computer
+	Computer string // of its author's where it runs, or empty
+	Opens    string // what of a home network it can reach
+	Former   bool   // may look and download, and change nothing
+	Panel    *Say   // what is wrong, about "It"
 
 	Meters  []Meter
 	IOWait  int64 // percent of the last hour

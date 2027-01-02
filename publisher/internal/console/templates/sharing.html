@@ -4,6 +4,7 @@
 <div class="sheet-top"><h2 id="share-title">Share {{template "name" .App}}</h2><a class="close" href="{{.Back}}" aria-label="Close"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></a></div>
 {{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
 {{with .NotYet}}<p class="notice wait" role="status">{{.}}</p>{{end}}
+{{with .Opens}}<p class="notice wait">{{.}}. Whoever opens the app may get there through it.</p>{{end}}
 <div class="who" role="group" aria-label="Who can open it">
 {{if .Everyone}}<form method="post" action="{{.To}}">{{template "sharing-from" .}}<button name="change" value="invited">Only people you add</button></form><span aria-current="true">Everyone here</span>
 {{else}}<span aria-current="true">Only people you add</span><a href="{{.To}}/everyone{{if .OnList}}?from=apps{{end}}">Everyone here</a>{{end}}</div>

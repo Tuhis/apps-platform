@@ -36,6 +36,10 @@ func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, vie
 	if d.runs() {
 		pg.Open = d.URL
 	}
+	pg.Server = "app server"
+	if d.home != nil {
+		pg.Server, pg.Computer, pg.Opens = "computer "+d.home.name, d.home.name, d.home.opens(d.Name, "It")
+	}
 	showUse(pg, d.Page, d.Use != nil)
 	if pg.Panel != nil { // which has said it already
 		pg.Help = slices.DeleteFunc(pg.Help, func(s string) bool {
@@ -52,17 +56,17 @@ func (p *Publisher) showApp(rw http.ResponseWriter, r *http.Request, u User, vie
 	pg.NotYet = d.Shared.notInForce(untilLooked)
 	switch pg.Secrets = d.Secrets; {
 	case d.State == workerAway:
-		pg.NoSecrets = "Not known while the app server doesn’t answer."
+		pg.NoSecrets = d.where("Not known while the app server doesn’t answer.")
 	case d.Stopped: // also if the app server is away
-		pg.NoSecrets = "None that the app server tells of."
+		pg.NoSecrets = d.where("None that the app server tells of.")
 	default:
 		pg.NoSecrets = "None. When the app needs one, your agent gives you a link to enter it."
 	}
-	if pg.NotThere = curly(d.SecretsNote); d.sealed && d.Away {
-		pg.NotThere = "The app server doesn’t answer, so the app may not have the newest of these yet."
+	if pg.NotThere = curly(d.where(d.SecretsNote)); d.sealed && d.Away {
+		pg.NotThere = d.where("The app server doesn’t answer, so the app may not have the newest of these yet.")
 	}
 	if d.SecretsError != "" {
-		pg.NotOpened = console.Words{From: "The app server says", Text: d.SecretsError}
+		pg.NotOpened = console.Words{From: d.where("The app server says"), Text: d.SecretsError}
 	}
 	for _, v := range d.Recent {
 		shown := console.Version{Number: v.Version.Version, State: d.stateOf(v.Version), Time: v.Created, Source: v.Source, Back: !viewer && d.canGoBackTo(v.Version)}
@@ -91,6 +95,17 @@ func (s *Status) withVersion() console.State {
 // panel is what is wrong with an app, on its own page.
 func (s *Status) panel(lastDay []Event, viewer bool) *console.Say {
 	t := s.trouble(lastDay)
+	if s.home != nil && s.home.cutOff {
+		say := &console.Say{Level: "bad", Text: []console.Phrase{{Text: "The computer " + s.home.name + " was cut off."}}}
+		if say.Help = []string{"Nobody can open this app any more, and it can’t be changed. What it has saved is still on the computer. Delete the app here when you no longer need its name."}; viewer {
+			say.Help = []string{"Nobody can open this app any more."}
+		}
+		return say
+	}
+	if t == nil && s.State == workerAway && s.home != nil {
+		return &console.Say{Level: "warn", Text: []console.Phrase{{Text: "The computer " + s.home.name + " doesn’t answer."}},
+			Help: []string{awaySince(s.home) + " The app is back when the computer is on and connected. Until then it can’t be changed, and what stands here is from before."}}
+	}
 	if t == nil && s.State == workerAway {
 		say := &console.Say{Level: "warn", Text: []console.Phrase{{Text: "The app server doesn’t answer right now."}},
 			Help: []string{"So nobody can say how this app is, and it can’t be changed. What stands here is from before. Try again in a few minutes."}}
@@ -144,7 +159,7 @@ func showUse(pg *console.App, use *appUsePage, now bool) {
 		pg.Meters = append(pg.Meters, console.Meter{Name: "Held back by CPU", Value: fmt.Sprintf("%d\u00a0%%", use.HeldBack), Of: "of the last hour", Limited: true, Percent: use.HeldBack})
 	}
 	pg.IOWait, pg.Age, pg.Old, pg.Missing, pg.MayAsk = use.IOWait, use.Age, use.Old, use.Missing, use.MayAsk
-	pg.Why = console.Words{From: "The app server says", Text: use.Why}
+	pg.Why = console.Words{From: "The " + pg.Server + " says", Text: use.Why}
 	pg.Month = use.Span.Days > 1
 	for _, c := range use.Charts {
 		pg.Charts = append(pg.Charts, asChart(c))

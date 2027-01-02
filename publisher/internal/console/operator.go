@@ -117,12 +117,13 @@ func (*OperatorPeople) template() string { return "operator-people" }
 // OperatorPerson is one person.
 type OperatorPerson struct {
 	OperatorFrame
-	Who     OperatorWho
-	Limits  []OperatorLimit // nil for someone who never visited
-	Why     Words
-	Apps    []OperatorApp
-	Invites *OperatorInvites // or nothing
-	By      *OperatorWho     // whose link made them a creator, or nobody's
+	Who       OperatorWho
+	Limits    []OperatorLimit // nil for someone who never visited
+	Why       Words
+	Apps      []OperatorApp
+	Invites   *OperatorInvites   // or nothing
+	Computers *OperatorComputers // or nothing
+	By        *OperatorWho       // whose link made them a creator, or nobody's
 }
 
 // OperatorInvites is whom someone may still invite, and whom they did.
@@ -134,6 +135,13 @@ type OperatorInvites struct {
 }
 
 func (*OperatorPerson) template() string { return "operator-person" }
+
+// OperatorComputers is how many computers of their own someone may connect.
+type OperatorComputers struct {
+	May       int
+	Connected []string
+	Change    bool // they are a creator
+}
 
 // OperatorRepairs is where the record and the app server disagree, and the last
 // rebuild.

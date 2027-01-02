@@ -62,7 +62,13 @@ func (p *Publisher) appsPage(rw http.ResponseWriter, r *http.Request, u User) er
 			return err
 		}
 	}
-	pg := &console.Apps{Frame: f, More: !f.Viewer && len(apps) < maxApps, Shared: p.section(shared, len(apps) == 0), Invites: invites}
+	more := false
+	if !f.Viewer {
+		if more, err = p.mayCreate(r.Context(), u, apps); err != nil {
+			return err
+		}
+	}
+	pg := &console.Apps{Frame: f, More: more, Shared: p.section(shared, len(apps) == 0), Invites: invites}
 	if f.Viewer {
 		pg.Facts = []string{mayAsk, p.isSeen()}
 	}
@@ -135,6 +141,31 @@ func (p *Publisher) tile(s *Status) console.Tile {
 	return t
 }
 
+// mayCreate says whether there is room for another app, in the cloud or at home.
+func (p *Publisher) mayCreate(ctx context.Context, u User, apps []Status) (bool, error) {
+	cloud, home := 0, 0
+	for _, a := range apps {
+		if a.Computer == "" {
+			cloud++
+		} else {
+			home++
+		}
+	}
+	if cloud < maxApps || home >= maxHomeApps {
+		return cloud < maxApps, nil
+	}
+	theirs, err := p.computers(ctx, "owner = $1", u.ID)
+	return len(theirs) > 0, err
+}
+
+// awaySince is for a computer that doesn't answer.
+func awaySince(c *computer) string {
+	if c.seen.IsZero() {
+		return "It hasn’t been here yet."
+	}
+	return "It was last here " + roughly(time.Since(c.seen)) + " ago."
+}
+
 func shownBar(b sharedBar) console.SharedBar {
 	s := console.SharedBar{Meter: console.Meter{Name: b.Name, Value: b.Text, Limited: b.Limited, Percent: b.Percent, Level: b.Level, Warning: b.Warning()}}
 	for _, a := range b.Shares {
@@ -172,8 +203,10 @@ func curly(s string) string { return strings.ReplaceAll(s, "'", "’") }
 
 // The ranks of the table "The sentence" that aren't about one app.
 const (
-	troubleAway  = 1
-	troubleShare = 7
+	troubleAway   = 1
+	troubleHome   = 5
+	troubleCutOff = 4
+	troubleShare  = 7
 )
 
 const (
@@ -200,10 +233,19 @@ type troubled struct {
 // troubles finds the worst of each app, and of all together. The worst is first.
 func troubles(apps []Status, hits map[string][]Event, t *Together) (all []troubled) {
 	away := false
+	homes := map[string]bool{}
 	for i := range apps {
 		s := &apps[i]
-		away = away || s.State == workerAway
-		if found := s.trouble(hits[s.Name]); found != nil {
+		away = away || s.State == workerAway && s.home == nil
+		if h := s.home; h != nil && !homes[h.id] && (h.cutOff || s.State == workerAway) {
+			homes[h.id] = true
+			if h.cutOff {
+				all = append(all, troubled{"", trouble{troubleCutOff, "bad", "The computer " + h.name + " was cut off, so nobody can open the apps there.", "They can’t be changed either. Delete those that you no longer need."}})
+			} else {
+				all = append(all, troubled{"", trouble{troubleHome, "warn", "The computer " + h.name + " doesn't answer.", awaySince(h) + " Its apps are back when it is on and connected."}})
+			}
+		}
+		if found := s.trouble(hits[s.Name]); found != nil && (s.home == nil || !s.home.cutOff) {
 			all = append(all, troubled{s.Name, *found})
 		}
 	}

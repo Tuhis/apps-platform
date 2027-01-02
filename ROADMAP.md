@@ -36,7 +36,7 @@ change on the private side".
 | R17 | [Faster builds](#r17--faster-builds) | ✅ done 2026-12-31: [`docs/17-faster-builds.md`](docs/17-faster-builds.md) |
 | R18 | [Your account](#r18--your-account) | ✅ done 2026-12-31, from [`docs/18`](docs/18-your-account.md) |
 | R19 | [Creators invite creators](#r19--creators-invite-creators) | 🔧 built 2026-12-31, from [`docs/19`](docs/19-creators-invites.md). Left: trying it in production |
-| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` to `HC3` are built 2027-01-02, which nobody notices yet. Next: `HC4` |
+| R20 | [Apps on your own computer](#r20--apps-on-your-own-computer) | 🔧 being built, from [`docs/20`](docs/20-home-apps.md): `HC1` to `HC4` are built 2027-01-02, which nobody notices yet. Left of M1: the relay has to be deployed, and a real Raspberry Pi 5 tried. Next: `HC5` |
 | R21 | [People as the login knows them](#r21--people-as-the-login-knows-them) | ✅ done 2027-01-02, from [`docs/21`](docs/21-people-from-the-login.md) |
 | R22 | [Sharing within a click or two](#r22--sharing-within-a-click-or-two) | ✅ done 2027-01-02, from [`docs/22`](docs/22-share-panel.md) |
 | R23 | [The first app](#r23--the-first-app) | 🔧 built 2027-01-02, from [`docs/23`](docs/23-first-app.md). Left: following each agent's steps by hand, and someone new |
@@ -519,15 +519,16 @@ proxy that sends visits to it.
 **Status**: 🔧 designed 2027-01-02, and the owner answered OD1 to OD9 the same day. The rootless builder was
 tried on Debian and Ubuntu and works.
 
-- `HC1` is built, 2027-01-02. Its tests pass, and so do those of the release before on the new tables. Nothing can
-  place an app at home yet. Left: a look at production after its release.
+- `HC1` is built, 2027-01-02. Its tests pass, and so do those of the release before on the new tables. Left: a look at production after its release.
 - `HC2` is built, 2027-01-02, and its tests pass with the relay, the publisher and the computer's side of the
   connection together. Left: to run it. That needs an address for the relay, its two keys, and a proxy that goes by
   `X-Apps-Place`, all on the private side ([README](README.md#the-relay)). Until then nothing changes for anybody.
 - `HC3` is built, 2027-01-02. Its tests pass in a virtual machine, and it publishes the plugin's templates on Ubuntu, x86
   and ARM, and on Debian. Nothing uses it yet. Left: a real Raspberry Pi, which is for M1, and a build that runs out
   of memory or disk.
-- Next: `HC4`.
+- `HC4` is built, 2027-01-02, and its tests pass. Nobody can connect a computer before the relay runs. Left: M1, which
+  is HC3's refusals on a real Raspberry Pi 5, and an app of the owner's there that a friend opens.
+- Next: `HC5`.
 
 ## R21 — People as the login knows them
 
