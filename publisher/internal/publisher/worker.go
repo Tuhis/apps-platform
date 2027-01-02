@@ -222,12 +222,15 @@ type workerApp struct {
 	SecretsError    string `json:"secrets_error"`    // why they can't be opened: untrusted
 
 	SecretsPlaintext bool `json:"secrets_plaintext"` // it still has them in plaintext too
+
+	Exceptions int // only on a computer: what its owner lets it reach at home
 }
 
 // workerState is what the worker has.
 type workerState struct {
 	apps map[string]workerApp
 	keys map[string]bool // the IDs of the private keys that it holds
+	said claims          // only a computer's home worker does
 }
 
 func (c *workerClient) apps(ctx context.Context) (map[string]workerApp, error) {
@@ -242,6 +245,12 @@ func (c *workerClient) state(ctx context.Context) (*workerState, error) {
 	var a struct {
 		Apps []workerApp
 		Keys []string `json:"secret_keys"`
+
+		Version  string
+		Firewall *bool
+		Problem  string
+		Limits   Limits // of each app
+		MemoryMB int64  `json:"memory_mb"`
 	}
 	if err := c.do(ctx, 10*time.Second, http.MethodGet, "", nil, &a); err != nil {
 		return nil, err
@@ -269,7 +278,24 @@ func (c *workerClient) state(ctx context.Context) (*workerState, error) {
 		app.SecretsError = tail(strings.TrimSpace(clean(app.SecretsError)), 1000)
 		all[app.Name] = app
 	}
-	return &workerState{all, keys}, nil
+	s := &workerState{apps: all, keys: keys}
+	if c.home == nil {
+		return s, nil
+	}
+	s.said = claims{Version: tail(strings.ReplaceAll(clean(cut(a.Version, 40)), "\n", " "), 40), Open: a.Firewall != nil && !*a.Firewall,
+		Problem: tail(strings.TrimSpace(clean(a.Problem)), 1000), Opened: map[string]int{}}
+	if a.Limits.possible() {
+		s.said.Each = a.Limits
+	}
+	if within(maxLimit, a.MemoryMB) {
+		s.said.MemoryMB = a.MemoryMB
+	}
+	for name, app := range all {
+		if app.Exceptions > 0 && appRE.MatchString(name) {
+			s.said.Opened[name] = min(app.Exceptions, 1000)
+		}
+	}
+	return s, nil
 }
 
 const maxKeptLog = 64 << 10

@@ -525,6 +525,12 @@ CREATE TRIGGER max_computers_end AFTER INSERT ON audit FOR EACH ROW
 ALTER TABLE users ADD COLUMN agent_since bigint;
 UPDATE users SET agent_since = made.at FROM (SELECT user_id, min(time) AS at FROM audit WHERE event = 'app.created' GROUP BY user_id) AS made
 	WHERE id = user_id AND removed IS NULL;
+`, `
+-- Where someone's new apps run unless they say otherwise. NULL is the cloud. So is a
+-- computer that is cut off: the console says then that it was their default.
+ALTER TABLE users ADD COLUMN default_computer text COLLATE "C" REFERENCES computers(id);
+-- What a computer last said about itself: see claims in places.go. Its claims.
+ALTER TABLE computers ADD COLUMN said jsonb;
 `}
 
 // openDB returns three pools: one for queries, one for locks, and one for those

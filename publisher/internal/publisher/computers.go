@@ -12,8 +12,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net/http"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -36,6 +38,7 @@ const (
 	computerConnected = "computer.connected"
 	computerCutOff    = "computer.cutoff"
 	computersSet      = "computer.max"
+	computerDefault   = "computer.default" // the audit log's detail is the ID, or "cloud"
 
 	codeLife      = 10 * time.Minute
 	confirmWithin = time.Hour
@@ -181,8 +184,8 @@ func (w *waiting) number() string {
 	return fmt.Sprintf("%03d %03d", n/1000, n%1000)
 }
 
-// confirmComputer makes it one that may run apps.
-func (p *Publisher) confirmComputer(ctx context.Context, u User, id string) error {
+// confirmComputer makes it one that may run apps, and perhaps where new ones go.
+func (p *Publisher) confirmComputer(ctx context.Context, u User, id string, asDefault bool) error {
 	if err := inTx(ctx, p.db, func(tx *sql.Tx) error {
 		if room, err := computerRoom(ctx, tx, u.ID); err != nil {
 			return err
@@ -198,6 +201,11 @@ func (p *Publisher) confirmComputer(ctx context.Context, u User, id string) erro
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO computers (id, owner, name, key, identity, added) VALUES ($1, $2, $3, $4, $5, unixepoch())`, id, u.ID, name, key, identity); err != nil {
 			return err
+		}
+		if asDefault {
+			if err := p.setDefaultIn(ctx, tx, u, id); err != nil {
+				return err
+			}
 		}
 		return p.audit(ctx, tx, u, "", computerConnected, id+" "+name, called(u.Name, u.ID)+" connected a computer, "+name)
 	}); err != nil {
@@ -349,9 +357,13 @@ func (p *Publisher) computerPages(handle func(pattern string, f func(rw http.Res
 			return err
 		}
 	}
-	act := func(f func(ctx context.Context, u User, id string) error) func(rw http.ResponseWriter, r *http.Request, u User) error {
+	act := func(f func(ctx context.Context, u User, r *http.Request) error) func(rw http.ResponseWriter, r *http.Request, u User) error {
 		return func(rw http.ResponseWriter, r *http.Request, u User) error {
-			if err := f(context.WithoutCancel(r.Context()), u, r.PathValue("computer")); err != nil {
+			r.Body = http.MaxBytesReader(rw, r.Body, maxActionForm)
+			if err := r.ParseForm(); err != nil {
+				return refuse("the form didn't arrive whole")
+			}
+			if err := f(context.WithoutCancel(r.Context()), u, r); err != nil {
 				if half := (*halfDone)(nil); errors.As(err, &half) {
 					return errors.Join(refuse("%s", half.text), err)
 				}
@@ -373,8 +385,22 @@ func (p *Publisher) computerPages(handle func(pattern string, f func(rw http.Res
 		}
 		return nil, err
 	}, "A new computer"))
-	handle("POST "+computersPage+"/{computer}/confirm", act(p.confirmComputer))
-	handle("POST "+computersPage+"/{computer}/decline", act(p.declineComputer))
+	handle("POST "+computersPage+"/{computer}/confirm", act(func(ctx context.Context, u User, r *http.Request) error {
+		return p.confirmComputer(ctx, u, r.PathValue("computer"), r.PostForm.Get("default") == "yes")
+	}))
+	handle("POST "+computersPage+"/{computer}/decline", act(func(ctx context.Context, u User, r *http.Request) error {
+		return p.declineComputer(ctx, u, r.PathValue("computer"))
+	}))
+	handle("POST "+computersPage+"/default", act(func(ctx context.Context, u User, r *http.Request) error {
+		// Empty is nobody's computer, or a form that lost its answer would mean the cloud.
+		id := r.PostForm.Get("run")
+		if id == "" {
+			return refuse("choose where new apps run")
+		} else if id == theCloud {
+			id = ""
+		}
+		return p.setDefault(ctx, u, id)
+	}))
 	handle("GET "+computersPage+"/{computer}/cut-off", ask(func(f console.Frame, r *http.Request, u User, id string) (console.Page, error) {
 		all, err := p.computers(r.Context(), "id = $1 AND owner = $2", id, u.ID)
 		if err != nil {
@@ -383,9 +409,15 @@ func (p *Publisher) computerPages(handle func(pattern string, f func(rw http.Res
 			return nil, errNoComputer
 		}
 		apps, err := p.placed(r.Context(), id)
-		return &console.ComputerCutOff{Frame: f, ID: id, Name: all[0].name, Apps: len(apps)}, err
+		if err != nil {
+			return nil, err
+		}
+		def, _, err := p.defaultOf(r.Context(), u, all)
+		return &console.ComputerCutOff{Frame: f, ID: id, Name: all[0].name, Apps: len(apps), Default: def != nil}, err
 	}, "Cut off a computer"))
-	handle("POST "+computersPage+"/{computer}/cut-off", act(func(ctx context.Context, u User, id string) error { return p.cutOff(ctx, u, u.ID, id) }))
+	handle("POST "+computersPage+"/{computer}/cut-off", act(func(ctx context.Context, u User, r *http.Request) error {
+		return p.cutOff(ctx, u, u.ID, r.PathValue("computer"))
+	}))
 }
 
 func (w *waiting) shown() console.NewComputer {
@@ -410,18 +442,57 @@ func (p *Publisher) showComputers(rw http.ResponseWriter, r *http.Request, u Use
 	if err != nil {
 		return err
 	}
+	slices.SortFunc(all, func(a, b *computer) int { return strings.Compare(a.name, b.name) })
+	def, lost, err := p.defaultOf(ctx, u, all)
+	if err != nil {
+		return err
+	}
+	page.Lost = lost
+	page.Places = []console.ComputerPlace{{Value: theCloud, Name: "The cloud", Chosen: def == nil}}
+	var ids []string
 	for _, c := range all {
+		ids = append(ids, c.id)
+		page.Places = append(page.Places, console.ComputerPlace{Value: c.id, Name: c.name, Chosen: c == def})
+	}
+	homes, err := p.homes(ctx, ids)
+	if err != nil {
+		return err
+	}
+	for _, c := range all {
+		h := homes[c.id]
+		if h == nil || h.home.cutOff { // just now
+			continue
+		}
 		apps, err := p.placed(ctx, c.id)
 		if err != nil {
 			return err
 		}
-		page.Computers = append(page.Computers, console.Computer{ID: c.id, Name: c.name, Apps: len(apps), Here: time.Since(c.seen) < answersLately, Seen: c.seen})
+		page.Computers = append(page.Computers, h.shown(slices.Sorted(maps.Keys(apps))))
 	}
 	if page.Frame, err = p.frame(ctx, u, "Your computers", "agent"); err != nil {
 		return err
 	}
 	p.show(rw, http.StatusOK, page)
 	return nil
+}
+
+// shown is a computer as its owner sees it.
+func (h *homeState) shown(apps []string) console.Computer {
+	c := h.home
+	shown := console.Computer{ID: c.id, Name: c.name, Here: h.err == nil, Seen: c.seen, Version: c.said.Version, Heard: c.said.Version != "", Open: c.said.Open}
+	if c.said.Problem != "" {
+		shown.Problem = console.Words{From: "The computer says", Text: c.said.Problem}
+	}
+	if each := c.said.Each; each.MemoryMB > 0 && each.MilliCPU > 0 && each.DataMB > 0 {
+		shown.Limits = fmt.Sprintf("%d MB of memory, %s and %d MB of data for each app", each.MemoryMB, cores(each.MilliCPU), each.DataMB)
+		if c.said.MemoryMB > 0 {
+			shown.Limits += fmt.Sprintf(", and %d MB of memory for all together", c.said.MemoryMB)
+		}
+	}
+	for _, app := range apps {
+		shown.Apps = append(shown.Apps, console.ComputerApp{Name: app, Opened: c.said.Opened[app]})
+	}
+	return shown
 }
 
 // computersRow is the way to that page, for whoever has a computer or may have one.
@@ -477,28 +548,39 @@ func (p *Publisher) adminComputers(ctx context.Context, rw http.ResponseWriter, 
 
 func (p *Publisher) adminSetComputers(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {
 	n, err := strconv.Atoi(r.PathValue("n"))
-	if err != nil || n < 0 || n > mostComputers {
+	if err != nil {
 		return fmt.Errorf("say how many computers they may connect, from 0 to %d", mostComputers)
 	}
 	user, name, err := p.findPerson(ctx, r.PathValue("user"), nil)
 	if err != nil {
 		return err
 	}
+	before, err := p.setComputers(ctx, operator, user, name, n)
+	if err == nil {
+		fmt.Fprintf(rw, "%s may connect %d, was %d. Those that are connected stay\n", called(name, user), n, before)
+	}
+	return err
+}
+
+// setComputers says how many computers a creator may connect.
+func (p *Publisher) setComputers(ctx context.Context, by User, user, name string, n int) (before int, err error) {
+	if n < 0 || n > mostComputers {
+		return 0, refuse("a creator can connect 0 to %d computers", mostComputers)
+	}
 	unlock, err := p.roleLock(ctx) // who loses the role loses this
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer unlock()
 	if n > 0 {
 		now, err := p.standing(ctx)
 		if err != nil {
-			return err
+			return 0, err
 		} else if now.Roles[user] != access.Creator {
-			return refuse("only a creator can connect computers")
+			return 0, refuse("only a creator can connect computers")
 		}
 	}
-	return inTx(ctx, p.db, func(tx *sql.Tx) error {
-		var before int
+	return before, inTx(ctx, p.db, func(tx *sql.Tx) error {
 		err := tx.QueryRowContext(ctx, `SELECT max_computers FROM users WHERE id = $1`, user).Scan(&before)
 		if errors.Is(err, sql.ErrNoRows) {
 			return refuse("they haven't been here yet. They can connect computers after their first visit")
@@ -508,12 +590,68 @@ func (p *Publisher) adminSetComputers(ctx context.Context, rw http.ResponseWrite
 		if _, err := tx.ExecContext(ctx, `UPDATE users SET max_computers = $1 WHERE id = $2`, n, user); err != nil {
 			return err
 		}
-		if err := p.audit(ctx, tx, operator, "", computersSet, fmt.Sprintf("%s %d", user, n), ""); err != nil {
-			return err
-		}
-		fmt.Fprintf(rw, "%s may connect %d, was %d. Those that are connected stay\n", called(name, user), n, before)
-		return nil
+		return p.audit(ctx, tx, by, "", computersSet, fmt.Sprintf("%s %d", user, n),
+			news(by, "let %s connect %d of their own computers, was %d", called(name, user), n, before))
 	})
+}
+
+// The same on the operator's pages.
+
+func (p *Publisher) askComputers(ctx context.Context, r *http.Request) (*console.OperatorChange, error) {
+	page, err := p.asksAboutPerson(ctx, r)
+	if err != nil {
+		return nil, err
+	}
+	who := page.Who
+	if who.Name == "" || who.Role != roleTexts[access.Creator] {
+		return nil, refuse("only a creator who has been here can connect computers")
+	}
+	card, err := p.computersCard(ctx, who)
+	if err != nil {
+		return nil, err
+	}
+	value := strconv.Itoa(max(card.May, 1)) // who gets here wants to allow it
+	if r.PostForm.Has("computers") {
+		value = r.PostForm.Get("computers")
+	}
+	now := fmt.Sprintf("Now %d", card.May)
+	if n := len(card.Connected); n > 0 {
+		now += ", and " + numbered(n, "is", "are") + " connected"
+	}
+	page.Heading = []console.Phrase{phrase("How many computers may"), {Name: who.Shown(), Text: " connect?"}}
+	page.Lines = [][]console.Phrase{{phrase("Their apps can run on a computer of their own then, with an address here.")}}
+	page.Fields = []console.OperatorField{{Name: "computers", Label: fmt.Sprintf("Computers, 0 to %d", mostComputers), Now: now, Value: value}}
+	page.Button = []console.Phrase{phrase("Save")}
+	page.Facts = append(page.Facts, fact(phrase("What is connected stays, also with a smaller number.")),
+		fact(phrase("They aren’t told, so tell them. They find it under Your agent.")), notified)
+	return page, nil
+}
+
+// saveComputers is the form of askComputers.
+func (p *Publisher) saveComputers(ctx context.Context, r *http.Request, u User) (string, error) {
+	id, name, err := p.operatorsPerson(ctx, r.PathValue("id"))
+	if err != nil {
+		return "", err
+	}
+	n, err := strconv.Atoi(strings.TrimSpace(r.PostForm.Get("computers")))
+	if err != nil || n < 0 || n > mostComputers {
+		return "", retry(fmt.Sprintf("Enter a whole number from 0 to %d.", mostComputers))
+	}
+	_, err = p.setComputers(ctx, u, id, name, n)
+	return operatorPerson(id), err
+}
+
+// computersCard is for a person's page.
+func (p *Publisher) computersCard(ctx context.Context, who *console.OperatorWho) (*console.OperatorComputers, error) {
+	card := &console.OperatorComputers{Change: who.Role == roleTexts[access.Creator]}
+	if err := p.db.QueryRowContext(ctx, `SELECT max_computers FROM users WHERE id = $1`, who.ID).Scan(&card.May); err != nil {
+		return nil, err
+	}
+	all, err := p.computers(ctx, "owner = $1", who.ID)
+	for _, c := range all {
+		card.Connected = append(card.Connected, c.name)
+	}
+	return card, err
 }
 
 func (p *Publisher) adminCutOff(ctx context.Context, rw http.ResponseWriter, r *http.Request) error {

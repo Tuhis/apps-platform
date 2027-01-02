@@ -641,12 +641,17 @@ The computer's side is in `internal/home`, in the root module. `publisher/intern
 
 `apps-home` (`cmd/home-worker`) runs on a creator's own computer, beside whatever else is there, with the computer's
 ordinary Docker. [`docs/20`](docs/20-home-apps.md) says why it is as it is, and what an app there is *not* kept from.
-It isn't in use yet: nothing can place an app at home.
+Nobody can connect one yet, as the relay isn't deployed.
 
 It takes the part of the worker's API that makes sense there (`internal/homeworker/api.go`) from the publisher, through
 the relay. It decides by itself how a container is confined (`start` in `container.go`, `readyBuild` in `builder.go`).
 What the computer's owner wrote in `/etc/apps-home/config.toml` goes before any order: limits, and what
-the firewall rule (`firewall.go`) leaves open. No order can change that or read it.
+the firewall rule (`firewall.go`) leaves open. No order can change that, and it tells only whether the rule is on and how
+many addresses each app can reach.
+
+An operator says how many computers a creator may connect, on that person's page or with `admin computers`. The creator
+connects one under *Your agent*, and chooses on the same page where new apps run. Agents of whoever has a computer can
+say `run_on` in `create_app`, and those of others don't hear of it.
 
 | Command | Does |
 |---|---|

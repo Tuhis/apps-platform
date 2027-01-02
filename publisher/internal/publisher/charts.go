@@ -80,7 +80,7 @@ func newSharedBar(name string, used, limitMB int64, apps []Status, of func(*AppU
 	}
 	rest := used
 	for i, a := range apps {
-		if a.Use != nil {
+		if a.Use != nil && a.Computer == "" {
 			add(a.Name, of(a.Use), i%maxApps+1)
 			rest -= of(a.Use)
 		}

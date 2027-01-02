@@ -82,6 +82,8 @@ func init() {
 	add("operator-person-unsure", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: unsure, Limits: together})
 	add("operator-person-invites", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: inviter, Limits: together, By: &alex,
 		Invites: &console.OperatorInvites{Left: 3, Open: "1 link is open", Change: true, Came: []console.Phrase{{Name: "toni", Link: "/operator/people/toni"}, {Name: Awful, Link: "/operator/people/mika"}}}})
+	add("operator-person-computers", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: robin, Limits: together, Computers: &console.OperatorComputers{May: 2, Connected: []string{"attic", Awful}, Change: true}})
+	add("operator-person-no-computers", &console.OperatorPerson{OperatorFrame: operates("a person", "people"), Who: robin, Limits: together, Computers: &console.OperatorComputers{Change: true}})
 	invited := toni
 	invited.Role, invited.InvitedBy = "Creator", "robin"
 	add("operator-people-invited", &console.OperatorPeople{OperatorFrame: operates("people", "people"), Say: console.Say{Text: text("Two people.", "Nobody is waiting for a role.")}, People: []console.OperatorWho{inviter, invited}})

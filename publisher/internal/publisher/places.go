@@ -1,13 +1,16 @@
 package publisher
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"maps"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 )
@@ -23,6 +26,31 @@ type computer struct {
 	key             string    // what its apps' secrets are sealed for
 	identity        string    // with which it proves who it is, in base64. Empty for none
 	seen            time.Time // when it last answered. Zero for never
+	said            claims    // then
+	cutOff          bool
+}
+
+// claims are what a computer says about itself. It is for its owner to read, and
+// nothing is decided by it.
+type claims struct {
+	Version  string         `json:"version,omitempty"`   // empty if it hasn't said anything yet
+	Open     bool           `json:"open,omitempty"`      // its owner turned the firewall rule off for apps
+	Problem  string         `json:"problem,omitempty"`   // why it runs no apps
+	Each     Limits         `json:"each"`                // of one app
+	MemoryMB int64          `json:"memory_mb,omitempty"` // for all of them together
+	Opened   map[string]int `json:"opened,omitempty"`    // by app: devices and ports that its owner lets it reach
+}
+
+// opens says what an app can reach in the home network, or nothing. who begins
+// the sentence.
+func (c *computer) opens(app, who string) string {
+	switch n := c.said.Opened[app]; {
+	case c.said.Open:
+		return who + " can reach everything in the home network that the computer " + c.name + " can: its owner turned the firewall rule off there"
+	case n > 0:
+		return who + " can reach " + numbered(n, "address", "addresses") + " in the home network of the computer " + c.name + ", as its owner allowed there"
+	}
+	return ""
 }
 
 // place is where an app runs.
@@ -58,12 +86,20 @@ func (e *awayError) Unwrap() error { return e.err }
 
 // told is for whoever wanted something from it.
 func (e *awayError) told() error {
-	since := "It has never answered"
-	if !e.home.seen.IsZero() {
-		since = "It last answered at " + e.home.seen.UTC().Format(timeFormat)
+	if e.home.cutOff {
+		return refuse("the computer %s, where this app runs, was cut off. The app can only be deleted", e.home.name)
 	}
-	return refuse("the computer %s, where this app runs, doesn't answer. %s. Try again when it is on and connected", e.home.name, since)
+	return refuse("the computer %s, where this app runs, doesn't answer. %s. Try again when it is on and connected", e.home.name, e.home.lastSeen())
 }
+
+func (c *computer) lastSeen() string {
+	if c.seen.IsZero() {
+		return "It has never answered"
+	}
+	return "It last answered at " + c.seen.UTC().Format(timeFormat)
+}
+
+var errCutOff = errors.New("the computer was cut off")
 
 // awayFor is how long a deployment waits for a computer that is away.
 const awayFor = time.Hour
@@ -93,7 +129,8 @@ func (p *Publisher) homeOf(c *computer) (*place, error) {
 func (p *Publisher) placeOf(ctx context.Context, app string) (*place, error) {
 	c := &computer{}
 	var seen int64
-	err := p.db.QueryRowContext(ctx, `SELECT id, c.owner, c.name, c.key, CASE WHEN c.cut_off IS NULL THEN coalesce(c.identity, '') ELSE '' END, c.seen FROM apps JOIN computers AS c ON c.id = computer WHERE apps.name = $1`, app).Scan(&c.id, &c.owner, &c.name, &c.key, &c.identity, &seen)
+	var said []byte
+	err := p.db.QueryRowContext(ctx, `SELECT id, c.owner, c.name, c.key, CASE WHEN c.cut_off IS NULL THEN coalesce(c.identity, '') ELSE '' END, c.seen, c.said, c.cut_off IS NOT NULL FROM apps JOIN computers AS c ON c.id = computer WHERE apps.name = $1`, app).Scan(&c.id, &c.owner, &c.name, &c.key, &c.identity, &seen, &said, &c.cutOff)
 	if errors.Is(err, sql.ErrNoRows) {
 		return p.cloud(), nil
 	} else if err != nil {
@@ -102,7 +139,18 @@ func (p *Publisher) placeOf(ctx context.Context, app string) (*place, error) {
 	if seen > 0 {
 		c.seen = time.Unix(seen, 0)
 	}
+	if err := c.remembers(said); err != nil {
+		return nil, err
+	}
 	return p.homeOf(c)
+}
+
+// remembers reads what the database has of its words.
+func (c *computer) remembers(said []byte) error {
+	if said == nil {
+		return nil
+	}
+	return json.Unmarshal(said, &c.said)
 }
 
 // at is placeOf for one order. If the place isn't known, the order fails.
@@ -116,7 +164,12 @@ func (p *Publisher) at(ctx context.Context, app string) *place {
 
 // computers are those that may be used. which is a condition of ours.
 func (p *Publisher) computers(ctx context.Context, which string, args ...any) ([]*computer, error) {
-	rows, err := p.db.QueryContext(ctx, `SELECT id, owner, name, key, coalesce(identity, ''), seen FROM computers WHERE cut_off IS NULL AND `+which+` ORDER BY id`, args...)
+	return p.allComputers(ctx, "cut_off IS NULL AND "+which, args...)
+}
+
+// allComputers has those that were cut off too.
+func (p *Publisher) allComputers(ctx context.Context, which string, args ...any) ([]*computer, error) {
+	rows, err := p.db.QueryContext(ctx, `SELECT id, owner, name, key, coalesce(identity, ''), seen, said, cut_off IS NOT NULL FROM computers WHERE `+which+` ORDER BY id`, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -125,7 +178,11 @@ func (p *Publisher) computers(ctx context.Context, which string, args ...any) ([
 	for rows.Next() {
 		c := &computer{}
 		var seen int64
-		if err := rows.Scan(&c.id, &c.owner, &c.name, &c.key, &c.identity, &seen); err != nil {
+		var said []byte
+		if err := rows.Scan(&c.id, &c.owner, &c.name, &c.key, &c.identity, &seen, &said, &c.cutOff); err != nil {
+			return nil, err
+		}
+		if err := c.remembers(said); err != nil {
 			return nil, err
 		}
 		if seen > 0 {
@@ -145,12 +202,13 @@ type homeState struct {
 }
 
 // homes asks computers, by ID, all at the same time. One that hangs is given up
-// after a few seconds, as a person waits for the page.
+// after a few seconds, as a person waits for the page. One that was cut off isn't
+// asked, and its err says so.
 func (p *Publisher) homes(ctx context.Context, ids []string) (map[string]*homeState, error) {
 	if len(ids) == 0 {
 		return nil, nil
 	}
-	found, err := p.computers(ctx, "id = ANY($1)", ids)
+	found, err := p.allComputers(ctx, "id = ANY($1)", ids)
 	if err != nil {
 		return nil, err
 	}
@@ -165,13 +223,17 @@ func (p *Publisher) homes(ctx context.Context, ids []string) (map[string]*homeSt
 		}
 		h := &homeState{place: pl, state: &workerState{}, use: &usage{}}
 		all[c.id] = h
+		if c.cutOff {
+			h.err = errCutOff
+			continue
+		}
 		asking.Go(func() {
 			state, err := pl.state(ctx)
 			if err != nil {
 				h.err = err
 				return
 			}
-			h.state = state
+			h.state, c.said = state, state.said
 			if use, err := pl.usage(ctx); err == nil && use != nil {
 				h.use = use
 			}
@@ -250,7 +312,11 @@ func (p *Publisher) tendHome(ctx context.Context, c *computer, peaks map[string]
 	if err != nil {
 		return peaks, err
 	}
-	if _, err := p.db.ExecContext(ctx, `UPDATE computers SET seen = $1 WHERE id = $2`, time.Now().Unix(), c.id); err != nil {
+	heard, err := json.Marshal(w.said)
+	if err != nil {
+		return peaks, err
+	}
+	if _, err := p.db.ExecContext(ctx, `UPDATE computers SET seen = $1, said = $2 WHERE id = $3`, time.Now().Unix(), heard, c.id); err != nil {
 		return peaks, err
 	}
 	failed := p.removeLeftovers(ctx, pl)
@@ -313,6 +379,11 @@ func (p *Publisher) removeLeftover(ctx context.Context, pl *place, app string) e
 		return err
 	}
 	defer unlock()
+	return p.removeLeftoverLocked(ctx, pl, app)
+}
+
+// removeLeftoverLocked needs the app's lock.
+func (p *Publisher) removeLeftoverLocked(ctx context.Context, pl *place, app string) error {
 	// Again, now that nothing else changes it: the name may be in use there again.
 	var still bool
 	if err := p.db.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM computer_leftovers WHERE computer = $1 AND app = $2)
@@ -322,7 +393,7 @@ func (p *Publisher) removeLeftover(ctx context.Context, pl *place, app string) e
 	if err := pl.delete(ctx, app); err != nil && !isStatus(err, http.StatusNotFound) {
 		return fmt.Errorf("deleting %s: %w", app, err)
 	}
-	_, err = p.db.ExecContext(ctx, `DELETE FROM computer_leftovers WHERE computer = $1 AND app = $2`, pl.home.id, app)
+	_, err := p.db.ExecContext(ctx, `DELETE FROM computer_leftovers WHERE computer = $1 AND app = $2`, pl.home.id, app)
 	return err
 }
 
@@ -338,4 +409,145 @@ func (p *Publisher) gaveUp(ctx context.Context, app string, version int, err err
 		return ""
 	}
 	return fmt.Sprintf("the computer %s didn't answer for an hour. Deploy again when it is on and connected", away.home.name)
+}
+
+// Where new apps run.
+
+const (
+	theCloud    = "cloud" // what an agent calls it. No computer can have the name
+	maxHomeApps = 10      // of one user, on all their computers together
+)
+
+// defaultOf is the computer among theirs where someone's new apps run, or nil for
+// the cloud. lost is the one that it was until it was cut off, or "".
+func (p *Publisher) defaultOf(ctx context.Context, u User, theirs []*computer) (c *computer, lost string, err error) {
+	var id, name string
+	err = p.db.QueryRowContext(ctx, `SELECT computers.id, computers.name FROM users JOIN computers ON computers.id = default_computer WHERE users.id = $1`, u.ID).Scan(&id, &name)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, "", nil
+	} else if err != nil {
+		return nil, "", err
+	}
+	for _, c := range theirs {
+		if c.id == id {
+			return c, "", nil
+		}
+	}
+	return nil, name, nil
+}
+
+// setDefault takes a computer's ID, or "" for the cloud. Only the console calls
+// it: an agent can't change where apps go by themselves.
+func (p *Publisher) setDefault(ctx context.Context, u User, id string) error {
+	return inTx(ctx, p.db, func(tx *sql.Tx) error { return p.setDefaultIn(ctx, tx, u, id) })
+}
+
+func (p *Publisher) setDefaultIn(ctx context.Context, tx *sql.Tx, u User, id string) error {
+	if id != "" {
+		if err := stillTheirs(ctx, tx, u, id); err != nil {
+			return err
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE users SET default_computer = nullif($1, '') WHERE id = $2`, id, u.ID); err != nil {
+		return err
+	}
+	return p.audit(ctx, tx, u, "", computerDefault, cmp.Or(id, theCloud), "")
+}
+
+// stillTheirs refuses for a computer that isn't someone's, or was cut off. It can't
+// be until the transaction ends.
+func stillTheirs(ctx context.Context, tx *sql.Tx, u User, id string) error {
+	err := tx.QueryRowContext(ctx, `SELECT id FROM computers WHERE id = $1 AND owner = $2 AND cut_off IS NULL FOR SHARE`, id, u.ID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return errNoComputer
+	}
+	return err
+}
+
+// newPlace is where a new app will run.
+type newPlace struct {
+	*place
+	byDefault bool // nobody said where
+	choice    bool // they have a computer
+}
+
+// placeNew finds it. on is what the agent said: a computer's name, "cloud", or
+// nothing for the default. Somebody else's computer is as good as none.
+func (p *Publisher) placeNew(ctx context.Context, u User, on string) (*newPlace, error) {
+	theirs, err := p.computers(ctx, "owner = $1", u.ID)
+	if err != nil {
+		return nil, err
+	}
+	n := &newPlace{place: p.cloud(), byDefault: on == "", choice: len(theirs) > 0}
+	var c *computer
+	switch on {
+	case "":
+		if c, _, err = p.defaultOf(ctx, u, theirs); err != nil {
+			return nil, err
+		}
+	case theCloud:
+	default:
+		names := []string{theCloud}
+		for _, t := range theirs {
+			names = append(names, t.name)
+			if t.name == on {
+				c = t
+			}
+		}
+		if c == nil {
+			return nil, refuse("there is no computer with that name. run_on can be: %s", strings.Join(names, ", "))
+		}
+	}
+	if c != nil {
+		n.place, err = p.homeOf(c)
+	}
+	return n, err
+}
+
+// makeRoomFor asks a computer whether a new app can be there. It needs the app's
+// lock. The name can be left from a deleted app, if the computer was away then.
+func (n *newPlace) makeRoomFor(ctx context.Context, p *Publisher, app string) error {
+	if n.home == nil {
+		return nil
+	}
+	if err := p.removeLeftoverLocked(ctx, n.place, app); err != nil {
+		return n.cant(err)
+	}
+	there, err := n.apps(ctx)
+	if err != nil {
+		return n.cant(err)
+	}
+	if _, ok := there[app]; ok {
+		return refuse("the computer %s has an app called %s that the platform doesn't know. Choose another name", n.home.name, app)
+	}
+	return nil
+}
+
+// cant says it at once, and not when everything is uploaded: an app stays where it
+// was created.
+func (n *newPlace) cant(err error) error {
+	away := (*awayError)(nil)
+	if !errors.As(err, &away) {
+		return told(err)
+	}
+	which := ""
+	if n.byDefault {
+		which = ", where new apps run by default,"
+	}
+	return errors.Join(refuse(`the computer %s%s doesn't answer, so nothing was created. %s. Tell the person. It works again when the computer is on and connected. Only if they want this app in the cloud instead, say run_on "cloud"`, n.home.name, which, n.home.lastSeen()), err)
+}
+
+// String is for the answer to the agent. It is empty for who has no computer.
+func (n *newPlace) String() string {
+	if !n.choice {
+		return ""
+	}
+	s := " It will run in the cloud"
+	if n.home != nil {
+		s = " It will run on the person's computer " + n.home.name
+	}
+	if n.byDefault {
+		s += ", the default"
+	}
+	return s + "."
 }

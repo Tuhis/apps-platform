@@ -471,7 +471,14 @@ func (p *Publisher) sharePanel(rw http.ResponseWriter, r *http.Request, u User, 
 	if err != nil {
 		return nil, err
 	}
+	pl, err := p.placeOf(r.Context(), app)
+	if err != nil {
+		return nil, err
+	}
 	panel := &console.SharePanel{}
+	if pl.home != nil { // not asked: what it said last is less than a minute old, or it is away
+		panel.Opens = pl.home.opens(app, "It")
+	}
 	if !link.Off {
 		panel.Link = &console.SharingLink{App: app, OnList: onList, URL: link.URL, Room: link.Room, Why: link.Why}
 	}

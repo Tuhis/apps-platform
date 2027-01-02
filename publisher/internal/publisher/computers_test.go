@@ -354,7 +354,7 @@ func TestAppsOnAConnectedComputer(t *testing.T) {
 	}
 	r.waitFor("the others", func() bool { return r.answers(cellar) && r.answers(other) })
 	out()
-	r.refused(anna, "deploy", args{"app": "recipes", "upload_id": r.upload(anna, "recipes", "Dockerfile", "FROM scratch")}, "the computer attic, where this app runs, doesn't answer")
+	r.refused(anna, "deploy", args{"app": "recipes", "upload_id": r.upload(anna, "recipes", "Dockerfile", "FROM scratch")}, "the computer attic, where this app runs, was cut off. The app can only be deleted")
 	if text := r.visitConsole(anna); strings.Contains(text, "attic") || !strings.Contains(text, "cellar") {
 		t.Error(text)
 	}

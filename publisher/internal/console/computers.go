@@ -10,16 +10,35 @@ type Computers struct {
 	Frame
 	Room      int // how many more one can connect
 	New       []NewComputer
+	Places    []ComputerPlace // where new apps can run
+	Lost      string          // the computer that was the default until it was cut off
 	Computers []Computer
 }
 
 func (*Computers) template() string { return "computers" }
 
+// ComputerPlace is one that new apps can run on by default.
+type ComputerPlace struct {
+	Value, Name string
+	Chosen      bool
+}
+
+// Computer is one as it is now or, while it is away, as it was last.
 type Computer struct {
 	ID, Name string
-	Apps     int
-	Here     bool      // it answered a moment ago
+	Here     bool      // it answers
 	Seen     time.Time // when it last did, or zero
+	Heard    bool      // the rest is known
+	Version  string    // of the platform's program there
+	Limits   string
+	Open     bool  // its firewall rule is off for apps
+	Problem  Words // why it runs none
+	Apps     []ComputerApp
+}
+
+type ComputerApp struct {
+	Name   string
+	Opened int // addresses at home that it can reach
 }
 
 // NewComputer has used a code and isn't confirmed yet.
@@ -54,6 +73,7 @@ type ComputerCutOff struct {
 	Frame
 	ID, Name string
 	Apps     int
+	Default  bool // new apps run on it
 }
 
 func (*ComputerCutOff) template() string { return "computer-cut-off" }

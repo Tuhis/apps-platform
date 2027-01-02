@@ -42,7 +42,7 @@ func TestAnAppAtItsLimitInTheConsole(t *testing.T) {
 	e.hasNot(e.page("/apps/todo"), "What happened", `class="mark"`, "Close to", `class="say`)
 
 	e.points("todo", 5*time.Hour, 20*time.Minute, 100<<20)
-	at := time.Now().Add(-2 * time.Hour).Unix()
+	at := time.Now().Add(-2 * time.Hour).Truncate(10 * time.Minute).Unix() // so that both are in one step of the chart
 	e.app("todo", func(a *fakeApp) {
 		a.use = args{"memory": 430 << 20, "data": 1024 << 20, "held_back": 0.25, "io_wait": 0.1, "events": []Event{{at, "memory", 512}, {at + 1, "memory", 512}}}
 	})

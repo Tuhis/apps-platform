@@ -1,6 +1,6 @@
 {{define "app"}}{{template "top" .}}{{$app := .Name}}
 <a class="back" href="/">Your apps</a>
-<header class="hero">{{template "icon" .Name}}<div><h1>{{template "name" .Name}}</h1><p>{{template "state" .State}}</p></div>
+<header class="hero">{{template "icon" .Name}}<div><h1>{{template "name" .Name}}</h1><p>{{template "state" .State}}</p>{{if .Computer}}<p class="soft">On {{if .Former}}the{{else}}your{{end}} computer {{template "name" .Computer}}</p>{{end}}</div>
 {{if or .Sharers .Open}}<div class="acts">{{with .Sharers}}<a class="button sharing" href="/apps/{{$app}}/sharing"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="4"/><path d="M2 20c.6-4 3.2-6 7-6s6.4 2 7 6M19 7v6M16 10h6"/></svg>Share{{template "sharers" .}}{{with .More}}<small>+{{.}}</small>{{end}}</a>{{end}}{{with .Open}}<a class="button" href="{{.}}">Open app</a>{{end}}</div>{{end}}</header>
 {{with .Share}}<div class="sheet-at">{{template "share" .}}</div>{{end}}
 {{with .Notice}}<p class="notice" role="status">{{.}}</p>{{end}}
@@ -15,6 +15,7 @@
 {{end}}</ul>
 {{else}}<p>Only {{if .Former}}its author{{else}}you{{end}}.</p>{{end}}
 {{with .NotYet}}<p class="notice" role="status">{{.}}</p>{{end}}
+{{with .Opens}}<p class="notice wait">{{.}}.</p>{{end}}
 {{if not .Former}}<p class="help"><a class="link" href="/apps/{{$app}}/sharing">Change who can open it</a></p>{{end}}</section>
 {{if .Events}}<section class="card{{if not .Former}} three{{end}}"><h2>What happened</h2>
 <ul class="rows">{{range .Events}}<li><span>{{.Text}}<small>{{template "time" .Time}}</small></span></li>
@@ -27,7 +28,7 @@
 {{if not .Fixed}}<p class="help">Replacing or removing one restarts the app.</p>{{end}}
 {{else}}<p>{{.NoSecrets}}</p>{{end}}
 {{with .NotThere}}<p>{{.}}</p>{{end}}
-{{if .NotOpened.Text}}<p>The app server can’t open them, so the app can’t start with them. Tell the operator.</p>{{template "words" .NotOpened}}{{end}}</section>{{end}}
+{{if .NotOpened.Text}}<p>The {{.Server}} can’t open them, so the app can’t start with them.{{if not .Computer}} Tell the operator.{{end}}</p>{{template "words" .NotOpened}}{{end}}</section>{{end}}
 <section class="card four"><h2>Versions</h2>
 {{if .Versions}}<ul class="rows">{{range .Versions}}<li><span>Version {{.Number}}{{with .State}}, {{.}}{{end}}<small>{{template "time" .Time}}</small></span>
 <span class="links">{{if .Back}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/go-back" aria-label="Go back to version {{.Number}}">Go back</a>{{end}}{{if .Source}}<a class="link" href="/apps/{{$app}}/versions/{{.Number}}/source" aria-label="Source of version {{.Number}}">Source</a>{{end}}</span>
@@ -45,7 +46,7 @@
 {{define "app-use"}}<section class="card"><h2 class="unseen">Use and limits</h2>
 {{if .Meters}}<div class="meters">{{range .Meters}}{{template "meter" .}}{{end}}</div>
 {{if .IOWait}}<p class="help">It waited for the disk in {{.IOWait}} % of the last hour.</p>{{end}}
-<p class="help{{if .Old}} old{{end}}">{{if .Old}}The app server hasn’t said anything newer: these{{else}}These{{end}} numbers are {{.Age}}.</p>
+<p class="help{{if .Old}} old{{end}}">{{if .Old}}The {{.Server}} hasn’t said anything newer: these{{else}}These{{end}} numbers are {{.Age}}.</p>
 {{else if .Why.Text}}<p>What the app uses isn’t known right now.</p>
 {{else}}<p>Nothing measured yet. Numbers appear a minute or so after the app is first deployed.</p>{{end}}
 {{if .Why.Text}}{{template "words" .Why}}{{end}}</section>

@@ -439,6 +439,13 @@ func (p *Publisher) operatorPerson(rw http.ResponseWriter, r *http.Request, u Us
 		if page.Invites, err = p.invitesCard(r.Context(), who); err != nil {
 			return err
 		}
+		if p.relay != nil {
+			if card, err := p.computersCard(r.Context(), who); err != nil {
+				return err
+			} else if card.Change || card.Connected != nil {
+				page.Computers = card
+			}
+		}
 		if by, _, err := p.inviterOf(r.Context(), who.ID); err != nil {
 			return err
 		} else if by != nil {

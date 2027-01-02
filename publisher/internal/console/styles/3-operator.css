@@ -52,3 +52,11 @@
   .pills a, .face, .op-wrong, .op-check { border: 1px solid; }
   .pills a[aria-current] { border-width: 3px; }
 }
+.pick legend { margin-bottom: .6rem; padding: 0; }
+.pick + .button { margin-top: 1rem; }
+
+/* Somebody's own computers. */
+.check { display: flex; align-items: start; gap: .75rem; margin: 1.1rem 0; font-weight: 400; cursor: pointer; }
+.check input { width: 1.35rem; height: 1.35rem; margin: .1rem 0 0; flex: none; accent-color: var(--ink); }
+.computer .rows { margin: .5rem 0; }
+.computer .notice { margin: .75rem 0; }

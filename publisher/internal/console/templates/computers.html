@@ -6,7 +6,21 @@
 {{range .New}}<section class="section card"><h2>{{template "name" .Name}} wants to connect</h2>
 <p>Look at it before it can do anything.</p>
 <a class="button" href="/computers/{{.ID}}/confirm" aria-label="Look at it: {{.Name}}">Look at it</a></section>{{end}}
-{{if .Computers}}<section class="section"><div class="card"><ul class="rows">{{range .Computers}}<li><span>{{template "name" .Name}}<small>{{if .Here}}Connected{{else if .Seen.IsZero}}Hasn’t been here yet{{else}}Away. Last here {{template "time" .Seen}}{{end}}. {{if .Apps}}{{.Apps}} {{if eq .Apps 1}}app{{else}}apps{{end}}{{else}}No apps{{end}}</small></span><a class="link" href="/computers/{{.ID}}/cut-off" aria-label="Cut off {{.Name}}">Cut off</a></li>{{end}}</ul></div></section>{{end}}
+{{if .Lost}}<p class="notice section" role="status">New apps ran on {{template "name" .Lost}}, which was cut off. So they run in the cloud again.</p>{{end}}
+{{if .Computers}}<form class="section card" method="post" action="/computers/default"><fieldset class="pick"><legend><h2>New apps run on</h2></legend>{{range .Places}}<label><input type="radio" name="run" value="{{.Value}}" required{{if .Chosen}} checked{{end}}><span><b>{{template "name" .Name}}</b></span></label>{{end}}</fieldset>
+<button class="button quiet">Save</button>
+<p class="help">Unless you tell your agent otherwise for one app. Those that you have stay where they are.</p></form>{{end}}
+{{range .Computers}}<section class="section card computer"><h2>{{template "name" .Name}}</h2>
+<p>{{if .Here}}Connected{{else if .Seen.IsZero}}Hasn’t been here yet{{else}}Away. Last here {{template "time" .Seen}}{{end}}.</p>
+{{if .Problem.Text}}<p class="notice wait">It runs no apps right now.</p>{{template "words" .Problem}}{{end}}
+{{if .Open}}<p class="notice wait">Its firewall rule is turned off. Its apps can reach everything in your home network, and so may whoever opens them.</p>{{end}}
+<ul class="rows">
+{{range .Apps}}<li><span>{{template "name" .Name}}{{if .Opened}}<small>Can reach {{.Opened}} {{if eq .Opened 1}}address{{else}}addresses{{end}} in your home network</small>{{end}}</span><a class="link" href="/apps/{{.Name}}" aria-label="See {{.Name}}">See</a></li>
+{{else}}<li><span>No apps</span></li>
+{{end}}{{if .Heard}}{{if not .Open}}<li><span>Firewall rule<small>On. Apps reach only the internet{{range .Apps}}{{if .Opened}}, except as above{{break}}{{end}}{{end}}</small></span></li>{{end}}
+{{with .Limits}}<li><span>Limits<small>{{.}}</small></span></li>{{end}}
+<li><span>Program<small>Version {{template "name" .Version}}</small></span></li>{{end}}</ul>
+<p class="help"><a class="link" href="/computers/{{.ID}}/cut-off" aria-label="Cut off {{.Name}}">Cut off</a></p></section>{{end}}
 {{if .Room}}<form class="section" method="post" action="/computers/code"><button class="button{{if or .New .Computers}} quiet{{end}}">Connect a computer</button></form>
 <ul class="facts"><li>It needs Linux and Docker, and has to stay on. Nothing has to be opened in your router.</li></ul>{{end}}
 </div>
@@ -34,7 +48,9 @@
 <li>What your apps do on the internet comes from your home’s connection.</li>
 <li>When you share an app that runs there, its visitors don’t learn your home’s address.</li>
 </ul>
-<form method="post" action="/computers/{{.Computer.ID}}/confirm"><button class="button">Connect it</button></form>
+<form method="post" action="/computers/{{.Computer.ID}}/confirm">
+<label class="check"><input type="checkbox" name="default" value="yes"><span><b>Run new apps on it</b> from now on, unless you say otherwise for one. Without this they run in the cloud, and you can change it later.</span></label>
+<button class="button">Connect it</button></form>
 <form method="post" action="/computers/{{.Computer.ID}}/decline"><button class="button quiet">It isn’t mine</button></form>
 </div>
 <p class="cancel"><a class="link" href="/computers">Not now</a></p>
@@ -47,6 +63,7 @@
 <form class="card" method="post" action="/computers/{{.ID}}/cut-off"><button class="button delete">Cut it off</button></form>
 <p class="cancel"><a class="link" href="/computers">Keep it</a></p>
 <ul class="facts"><li>What is on the computer stays there. Its apps run on until you remove them on the computer.</li>
+{{if .Default}}<li>New apps run on it now. They will run in the cloud again.</li>{{end}}
 <li>You can connect it again, as a new computer without apps.</li></ul>
 </div>
 {{template "bottom" .}}{{end}}

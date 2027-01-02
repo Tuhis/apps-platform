@@ -191,6 +191,9 @@ func (p *Publisher) operatorRoutes(mux *http.ServeMux) (patterns []string) {
 		return creatorLinksPage, p.endCreatorLink(ctx, u, r.PathValue("link"))
 	})
 	change("/operator/people/{id}/invites", p.askInvites, p.saveInvites)
+	if p.relay != nil {
+		change("/operator/people/{id}/computers", p.askComputers, p.saveComputers)
+	}
 	change("/operator/people/{id}/limits", p.askUserLimits, func(ctx context.Context, r *http.Request, u User) (string, error) {
 		set, err := limitsFrom(r, userAllowances)
 		if err != nil {

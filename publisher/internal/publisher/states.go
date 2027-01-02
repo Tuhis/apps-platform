@@ -2,6 +2,7 @@ package publisher
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/Tuhis/apps-platform/publisher/internal/console"
 )
@@ -12,6 +13,26 @@ import (
 const notKnown = "Not known"
 
 // shown is an app's state, for its tile and its page.
+// runsOn is where, for after "runs".
+func (s *Status) runsOn() string {
+	switch {
+	case s.home == nil:
+		return "in the cloud"
+	case s.home.cutOff:
+		return "on the person's computer " + s.home.name + ", which was cut off: nobody can open the app, and it can only be deleted"
+	}
+	return "on the person's computer " + s.home.name
+}
+
+// where puts the computer's name into a sentence of ours about the app server, if
+// the app is on one.
+func (s *Status) where(text string) string {
+	if s.home == nil {
+		return text
+	}
+	return strings.NewReplacer("The app server", "The computer "+s.home.name, "the app server", "the computer "+s.home.name).Replace(text)
+}
+
 func (s *Status) shown() console.State {
 	if v := s.Latest; v != nil && !v.done() && !s.Stopped && !s.paused && s.State != workerAway {
 		switch v.State {
@@ -35,7 +56,7 @@ func (s *Status) shown() console.State {
 	case "stopped":
 		return console.State{Kind: "stopped", Text: "Stopped"}
 	case notOnWorker:
-		return console.State{Kind: "stopped", Text: "Not on the app server"}
+		return console.State{Kind: "stopped", Text: s.where("Not on the app server")}
 	case neverWorked:
 		return console.State{Kind: "stopped", Text: "No version has worked yet"}
 	case neverDeployed:

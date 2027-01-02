@@ -306,7 +306,16 @@ func (p *Publisher) Called(ctx context.Context, u User, full string) error {
 	return err
 }
 
-func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
+// CreateApp reserves a name. on is where the app will run, or "" for the default.
+func (p *Publisher) CreateApp(ctx context.Context, u User, name, on string) (*newPlace, error) {
+	where, err := p.placeNew(ctx, u, on)
+	if err == nil {
+		err = p.createApp(ctx, u, name, where)
+	}
+	return where, err
+}
+
+func (p *Publisher) createApp(ctx context.Context, u User, name string, where *newPlace) error {
 	if !appRE.MatchString(name) {
 		return refuse("bad app name: 3 to 40 of a-z, 0-9 and -, starting with a letter and not ending with -")
 	}
@@ -338,6 +347,9 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 		}
 		return taken
 	}
+	if err := where.makeRoomFor(ctx, p, name); err != nil {
+		return err
+	}
 	// OpenFGA may know the name from before a restored backup, so its access is
 	// new only with a higher revision than it has. Under the lock, as a comparison
 	// may raise that until the app is in the record.
@@ -365,11 +377,23 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 		case known && !deleted:
 			return refuse("you already have %s", name)
 		}
-		var apps, names int
-		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE deleted IS NULL), count(*) FROM apps WHERE owner = $1`, u.ID).Scan(&apps, &names); err != nil {
+		computer := ""
+		if where.home != nil {
+			computer = where.home.id
+			if err := stillTheirs(ctx, tx, u, computer); err != nil {
+				return err
+			}
+		}
+		var apps, atHome, names int
+		if err := tx.QueryRowContext(ctx, `SELECT count(*) FILTER (WHERE deleted IS NULL AND computer IS NULL), count(*) FILTER (WHERE deleted IS NULL AND computer IS NOT NULL), count(*) FROM apps WHERE owner = $1`, u.ID).Scan(&apps, &atHome, &names); err != nil {
 			return err
 		}
-		if apps >= maxApps {
+		switch {
+		case computer != "" && atHome >= maxHomeApps:
+			return overLimit("apps on their own computers", "you have %d apps on your own computers, which is the most one person can have there. Delete one first", atHome)
+		case computer == "" && apps >= maxApps && where.choice:
+			return overLimit("apps at the same time", "you have %d apps in the cloud, which is the most one person can have there. Delete one first", apps)
+		case computer == "" && apps >= maxApps:
 			return overLimit("apps at the same time", "you have %d apps, which is the most one person can have. Delete one first", apps)
 		}
 		if !known && names >= maxNames {
@@ -383,20 +407,23 @@ func (p *Publisher) CreateApp(ctx context.Context, u User, name string) error {
 			return err
 		}
 		if known { // the trigger renews the other revisions
-			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = $1, everyone = false, access_rev = $2 WHERE name = $3`, time.Now().Unix(), rev, name)
+			_, err = tx.ExecContext(ctx, `UPDATE apps SET deleted = NULL, created = $1, everyone = false, access_rev = $2, computer = nullif($4, '') WHERE name = $3`, time.Now().Unix(), rev, name, computer)
 		} else {
-			_, err = tx.ExecContext(ctx, `INSERT INTO apps (name, owner, created, everyone, access_rev, owner_rev, everyone_rev) VALUES ($1, $2, $3, false, $4, $4, $4)`, name, u.ID, time.Now().Unix(), rev)
+			_, err = tx.ExecContext(ctx, `INSERT INTO apps (name, owner, created, everyone, access_rev, owner_rev, everyone_rev, computer) VALUES ($1, $2, $3, false, $4, $4, $4, nullif($5, ''))`, name, u.ID, time.Now().Unix(), rev, computer)
 		}
 		if err != nil {
 			return err
 		}
-		return p.audit(ctx, tx, u, name, "app.created", "", "")
+		return p.audit(ctx, tx, u, name, "app.created", computer, "")
 	})
 	if err != nil {
 		return p.noted(ctx, u, "", err)
 	}
 	if _, _, err := p.copyLocked(ctx, name); err != nil {
 		p.log.Warn("a new app's access waits", "err", err) // the leader goes on, and deploy waits for it
+	}
+	if where.home != nil {
+		p.tellRelayNow(ctx)
 	}
 	return nil
 }
@@ -418,8 +445,9 @@ const (
 // Status is an app as list_apps shows it.
 type Status struct {
 	App
-	Computer string // where it runs, or "" for the cloud: an ID
-	State    string // what the worker says
+	Computer string    // where it runs, or "" for the cloud: an ID
+	home     *computer // that one, or nil
+	State    string    // what the worker says
 	Latest   *Version
 	Versions []int    // those that rollback can use
 	Secrets  []string // names
@@ -500,10 +528,7 @@ func (p *Publisher) statuses(ctx context.Context, which string, args ...any) (al
 		if s.Computer != "" {
 			delete(there, s.Name)
 			h := homes[s.Computer]
-			if h == nil { // cut off
-				h = &homeState{state: &workerState{}, use: &usage{}, err: errNotNow}
-			}
-			state, use, away = h.state, h.use, h.err != nil
+			s.home, state, use, away = h.home, h.state, h.use, h.err != nil
 		}
 		s.Use, s.Away = use.Apps[s.Name], away
 		if s.Newest > 0 {

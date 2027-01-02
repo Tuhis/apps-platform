@@ -711,7 +711,7 @@ func TestManyChangesAtOnce(t *testing.T) {
 	var creating sync.WaitGroup
 	for i := range 40 {
 		creating.Go(func() {
-			err := e.p.CreateApp(t.Context(), User{anna.id, anna.name}, fmt.Sprintf("app-%d", i))
+			err := second(e.p.CreateApp(t.Context(), User{anna.id, anna.name}, fmt.Sprintf("app-%d", i), ""))
 			var told *userError
 			if err != nil && !errors.As(err, &told) {
 				t.Error(err)

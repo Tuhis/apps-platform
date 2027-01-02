@@ -12,6 +12,7 @@ type SharePanel struct {
 	Notice    string       // what was just done
 	Suggested []Guest      // some of CanAdd, each one click away
 	Link      *SharingLink // nil while links are switched off
+	Opens     string       // what of a home network the app can reach
 }
 
 // Back is the page below it.
